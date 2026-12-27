@@ -53,6 +53,12 @@ its gate. Actual first-dispatched model evidence identifies supported
 OpenAI/Anthropic families; unknown mappings block. Requested high effort is not
 a reported effective reasoning setting; host defaults remain inherited.
 
+The structured `verdict` field is the terminal status; summary or finding prose
+that reads as approval never upgrades a REVISE/FAIL field, and a report without
+a valid field is rejected rather than inferred from text. A native receipt is
+one review context and counts once toward the two final-review charges in
+`gates/rubric.md`; its prompt does not yet assign a charge.
+
 PASS consumes native evidence once. Replay, stale source/declarations/policy/
 holds, wrong scope, altered bytes or a coordinator-labelled file cannot create
 a current PASS. Older receipts remain historical and no longer satisfy current
