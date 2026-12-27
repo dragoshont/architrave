@@ -267,7 +267,7 @@ def cli(argv: Sequence[str] | None = None) -> int:
                 gate_id=f"invariants-{args.run_id}",
                 task_id=args.task_id,
                 gate_type="deterministic",
-                status="PASS" if result["status"] == "pass" else "FAIL",
+                status="PASS" if result["status"] == "pass" else "BLOCKED" if result["status"] == "not_verified" else "FAIL",
                 evidence_refs=[f"artifact:{artifact_id}"],
             )
         print(serialized, end="")
