@@ -82,6 +82,12 @@ exactly one kept or broken contract. Required source patterns must all match.
 Mapped/module source absence, empty matches, unavailable/mismatched tools,
 unsupported contract types, dynamic imports, star imports and unevaluated checks
 are not verified. Import Linter's explicit allowed/ignored imports remain visible.
+The bounded preflight rejects imports of `importlib`, `builtins`, `runpy`,
+`pkgutil`, `zipimport` and legacy `imp`, including aliases, and explicit
+`__builtins__`/`__import__` names, attributes or literal lookup keys. It does not
+execute those facilities to discover dependencies; their presence cannot establish
+a static pass. This intentionally conservative screen can also reject unused
+facility imports or literal keys.
 This is bounded static import coverage, not detection of arbitrary runtime
 metaprogramming, reflection or all possible dependency mechanisms.
 

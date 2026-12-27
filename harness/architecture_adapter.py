@@ -279,13 +279,18 @@ def dependency_check(repo: Path, declaration: dict[str, Any], checker: str | Non
                "closedWorld": bool(declaration.get("closedWorld", False))}
     if not required or missing or not files:
         return claim("not verified", "required source coverage is empty or missing", **details)
+    dynamic_modules = {"importlib", "builtins", "runpy", "pkgutil", "zipimport", "imp"}
+    dynamic_builtins = {"__builtins__", "__import__"}
     for path in files:
         tree = ast.parse(read_text(local_path(repo, path)), filename=path)
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom) and any(alias.name == "*" for alias in node.names):
                 return claim("not verified", f"star import is outside declared static coverage: {path}", **details)
-            if (isinstance(node, ast.Import) and any(alias.name.split(".")[0] in {"importlib", "builtins"} for alias in node.names)
-                    or isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] in {"importlib", "builtins"}):
+            if (isinstance(node, ast.Import) and any(alias.name.split(".")[0] in dynamic_modules for alias in node.names)
+                    or isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] in dynamic_modules
+                    or isinstance(node, ast.Name) and node.id in dynamic_builtins
+                    or isinstance(node, ast.Attribute) and node.attr in dynamic_builtins
+                    or isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value in dynamic_builtins):
                 return claim("not verified", f"dynamic import facilities are outside declared static coverage: {path}", **details)
             if isinstance(node, ast.Call) and (
                 isinstance(node.func, ast.Name) and node.func.id in {"__import__", "eval", "exec"}

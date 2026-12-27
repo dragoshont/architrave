@@ -15,7 +15,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "harness"))
-from architecture_adapter import evaluate
+from architecture_adapter import dependency_check, evaluate
 from architrave_runtime import normalize_work_packet
 
 
@@ -323,6 +323,39 @@ class ArchitectureTests(unittest.TestCase):
             stream.write("\nfrom builtins import __import__ as load\nload('resource_app.notifications')\n")
         result = self.check()
         self.assertEqual("not verified", self.status(result, "dependencyConformance"))
+
+    def test_dynamic_facilities_and_aliases_cannot_establish_static_conformance(self):
+        source = self.repo / "resource_app/api.py"
+        original = source.read_text()
+        declaration = self.artifact()["dependencyChecks"][0]
+        for snippet in (
+            "import runpy as loader\nloader.run_module('resource_app.notifications')",
+            "from runpy import run_path as load\nload('resource_app/notifications.py')",
+            "from pkgutil import resolve_name as load\nload('resource_app.notifications')",
+            "import pkgutil as loader\nloader.get_loader('resource_app.notifications').load_module()",
+            "from pkgutil import find_loader as load\nload('resource_app.notifications')",
+            "import zipimport as loader\nloader.zipimporter('app.zip').load_module('resource_app.notifications')",
+            "from zipimport import zipimporter as load\nload('app.zip')",
+            "import imp as loader\nloader.load_source('notifications', 'resource_app/notifications.py')",
+            "from imp import load_module as load\nload('notifications', None, 'resource_app/notifications.py', ())",
+            "globals()['__builtins__']['__import__']('resource_app.notifications')",
+            "__builtins__['__import__']('resource_app.notifications')",
+            "load = __import__\nload('resource_app.notifications')",
+            "key = '__import__'\nload = vars(__builtins__)[key]\nload('resource_app.notifications')",
+            "getattr(__builtins__, '__import__')('resource_app.notifications')",
+        ):
+            with self.subTest(source=snippet):
+                source.write_text(original + "\n" + snippet + "\n")
+                result = dependency_check(self.repo, declaration, TOOLS["checker"])
+                self.assertEqual("not verified", result["status"], result)
+                self.assertIn("dynamic import", result["reason"])
+                self.assertEqual(declaration["id"], result["id"])
+                self.assertIn("resource_app/api.py", result["scope"]["files"])
+                self.assertNotIn("exitCode", result)
+        source.write_text(original)
+        self.assertEqual("pass", dependency_check(self.repo, declaration, TOOLS["checker"])["status"])
+        source.write_text(original + "\nfrom . import notifications\n")
+        self.assertEqual("violation", dependency_check(self.repo, declaration, TOOLS["checker"])["status"])
 
     def test_malformed_artifact_fails_explicitly_before_tools(self):
         artifact = self.artifact()
