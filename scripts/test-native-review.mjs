@@ -8,6 +8,180 @@ import { spawn, spawnSync } from "node:child_process";
 import vm from "node:vm";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
+if (process.argv.includes("--incremental-replay")) {
+    await replayIncremental();
+    process.exit(0);
+}
+
+async function replayIncremental() {
+    const fixture = JSON.parse(await readFile(join(ROOT, "benchmarks/fixtures/incremental-dispatch/backlog.json"), "utf8"));
+    let baselineSource = "";
+    for await (const chunk of process.stdin) baselineSource += chunk;
+    const source = await readFile(join(ROOT, "extensions/architrave-native/bridge.mjs"), "utf8");
+    const begin = source.indexOf("export async function incrementalDispatch(");
+    assert.ok(begin >= 0, "candidate has no genuine incremental dispatcher");
+    const core = source.slice(begin, source.indexOf("// workers.maxParallel", begin)).replace("export ", "");
+    const failure = error => ({ status: "failed", error: { code: "NATIVE_HOST_FAILED", message: String(error) } });
+    const incremental = vm.runInNewContext(core + "; incrementalDispatch", { thrownFailure: failure });
+    const batchStart = baselineSource.indexOf('name: "architrave_native_batch"');
+    const handlerStart = baselineSource.indexOf("handler: async", batchStart) + "handler: ".length;
+    const handlerEnd = baselineSource.indexOf("\n});", handlerStart);
+    assert.ok(batchStart >= 0 && handlerEnd > handlerStart, "unchanged baseline batch seam missing");
+    const baselineHandler = baselineSource.slice(handlerStart, handlerEnd).trim().replace(/,$/, "");
+    const trials = [];
+    const controls = [];
+    for (let repetition = 0; repetition < fixture.repetitions; repetition++) {
+        for (const arm of ["baseline-fixed-wave", "incremental"]) trials.push(await trial(arm, repetition));
+    }
+    for (const control of ["no-resource", "permission", "quota", "throttle", "long-qualification", "missing-owner"])
+        controls.push(await trial("incremental", 0, control));
+    const positive = trials.filter(row => row.arm === "incremental");
+    assert.ok(positive.every(row => row.firstStart < row.planningComplete), "ready subset must start before complete planning");
+    assert.ok(positive.every(row => row.maxActive === fixture.capacity && row.completed === 32));
+    assert.ok(trials.every(row => row.duplicates === 0 && row.conflicts === 0 && row.falseReadiness === 0));
+    assert.ok(controls.filter(row => ["no-resource", "permission", "long-qualification"].includes(row.control))
+        .every(row => row.started === 0));
+    assert.ok(controls.filter(row => ["quota", "throttle"].includes(row.control))
+        .every(row => row.failedRequests === 1 && row.held > 0));
+    assert.ok(controls.find(row => row.control === "missing-owner").missingOwnerRecovery === null);
+    const summary = {};
+    for (const arm of ["baseline-fixed-wave", "incremental"]) {
+        const rows = trials.filter(row => row.arm === arm);
+        summary[arm] = Object.fromEntries(["latencyMedian", "latencyP95", "occupancy", "completedPerHour", "acceptedPerHour"]
+            .map(key => [key, { min: Math.min(...rows.map(row => row[key])),
+                median: quantile(rows.map(row => row[key]), 0.5), max: Math.max(...rows.map(row => row[key])) }]));
+    }
+    const report = JSON.stringify({ evidence: "deterministic synthetic virtual seconds; no model/host speed or cost evidence",
+        graphItems: fixture.tasks.length, independentScopes: 20, capacity: fixture.capacity, repetitions: fixture.repetitions,
+        baseline: "unchanged native batch handler, modeled full-plan/fixed-wave coordinator policy (not required by baseline code)",
+        candidate: "actual incrementalDispatch core, same graph/delays/resources/acceptance",
+        cost: null, summary, trials, controls }, null, 2);
+    await new Promise((resolve, reject) => process.stdout.write(report + "\n", error => error ? reject(error) : resolve()));
+
+    function quantile(values, q) {
+        const sorted = values.slice().sort((a, b) => a - b);
+        return sorted[Math.max(0, Math.ceil(q * sorted.length) - 1)] ?? null;
+    }
+    async function trial(arm, repetition, control = null) {
+        let now = 0, analyzed = 0, planningComplete = null, finished = false, failureValue;
+        let active = 0, maxActive = 0, area = 0, areaAt = 0, failedRequests = 0;
+        const events = [], traces = new Map(), liveScopes = new Set(), attempts = new Set();
+        const completed = new Set(fixture.tasks.filter(task => task.completed).map(task => task.id));
+        let duplicates = 0, conflicts = 0, falseReadiness = 0;
+        const capacity = ["no-resource", "long-qualification"].includes(control) ? 0 : fixture.capacity;
+        const schedule = (at, action) => events.push({ at, action });
+        const account = () => { area += active * (now - areaAt); areaAt = now; };
+        const readyAt = task => !(task.depends || []).length ? 0 :
+            (task.depends || []).every(id => completed.has(id)) ?
+                Math.max(...task.depends.map(id => traces.get(id)?.acceptance ?? 0)) : null;
+        const inspect = ids => new Promise(resolve => {
+            const next = Math.min(fixture.tasks.length, analyzed + (analyzed ? 3 : 12));
+            schedule(now + (next - analyzed) * fixture.planningDelay, () => {
+                analyzed = next;
+                if (analyzed === fixture.tasks.length) planningComplete ??= now;
+                const selectedScopes = new Set();
+                const ready = [], held = [];
+                for (const task of fixture.tasks) {
+                    if (!ids.includes(task.id)) continue;
+                    const reason = control === "permission" ? "permission" : task.hold || (task.completed ? "completed" : null) ||
+                        (fixture.tasks.indexOf(task) >= analyzed ? "planning" : null) ||
+                        (readyAt(task) === null ? "dependency" : null) ||
+                        (liveScopes.has(task.scope) || selectedScopes.has(task.scope) ? "overlap" : null) ||
+                        (!capacity ? control : null);
+                    if (reason) held.push({ taskId: task.id, code: reason, reason });
+                    else {
+                        selectedScopes.add(task.scope);
+                        ready.push({ taskId: task.id, reqs: [], mutablePaths: [task.scope],
+                            ownerHandle: task.idleOwner ? `idle-${task.id}` : null });
+                    }
+                }
+                resolve({ ready, held, slots: Math.max(0, capacity - active) });
+            });
+        });
+        const dispatch = packet => {
+            const task = fixture.tasks.find(task => task.id === packet.taskId);
+            if (attempts.has(task.id)) duplicates++;
+            attempts.add(task.id);
+            assert.ok(attempts.size <= fixture.budget.maxDispatches &&
+                task.duration + fixture.ackDelay + fixture.startDelay < fixture.budget.maxTaskSeconds,
+                "both arms retain the same finite dispatch/task budget");
+            const trace = { taskId: task.id, discovery: 0, dependencyReady: readyAt(task), reservation: now,
+                dispatchRequest: now, acknowledgement: null, actualStart: null, usefulOutcome: null, acceptance: null,
+                reusedOwner: Boolean(packet.ownerHandle) };
+            traces.set(task.id, trace);
+            if (["quota", "throttle", "missing-owner"].includes(control) && attempts.size === 1) {
+                failedRequests++;
+                return Promise.resolve({ status: "failed", error: { code: control === "missing-owner" ?
+                    "NATIVE_RECOVERY_PENDING" : "NATIVE_HOST_FAILED", message: control } });
+            }
+            return new Promise(resolve => schedule(now + fixture.ackDelay + repetition % 3, () => {
+                trace.acknowledgement = now;
+                schedule(now + fixture.startDelay, () => {
+                    if (task.hold || readyAt(task) === null || control === "permission") falseReadiness++;
+                    if (liveScopes.has(task.scope)) conflicts++;
+                    liveScopes.add(task.scope);
+                    account(); active++; maxActive = Math.max(maxActive, active);
+                    trace.actualStart = now;
+                    schedule(now + task.duration + (repetition + Number(task.id.slice(1))) % 3, () => {
+                        account(); active--; liveScopes.delete(task.scope);
+                        trace.usefulOutcome = trace.acceptance = now;
+                        completed.add(task.id);
+                        resolve({ status: "ok", result: { status: "candidate" } });
+                    });
+                });
+            }));
+        };
+        const run = async () => {
+            if (arm === "incremental") return incremental(fixture.tasks.map(task => task.id), inspect, dispatch);
+            await new Promise(resolve => schedule(fixture.tasks.length * fixture.planningDelay, () => {
+                analyzed = fixture.tasks.length; planningComplete = now; resolve();
+            }));
+            const batch = vm.runInNewContext("(" + baselineHandler + ")", {
+                tools: [{ handler: (args) => dispatch({ taskId: args.task_id }).then(value => ({
+                    textResultForLlm: JSON.stringify(value), resultType: value.status === "failed" ? "failure" : "success" })) }],
+                result: value => ({ textResultForLlm: JSON.stringify(value), resultType: "failure" }), thrownFailure: failure,
+            });
+            const remaining = new Set(fixture.tasks.map(task => task.id));
+            while (remaining.size) {
+                const reading = await inspect([...remaining]);
+                const wave = reading.ready.slice(0, capacity);
+                if (!wave.length) break;
+                for (const packet of wave) remaining.delete(packet.taskId);
+                await batch({ repo: "synthetic", run_id: "synthetic", task_ids: wave.map(packet => packet.taskId) }, {});
+            }
+            return { remainingTaskIds: [...remaining] };
+        };
+        const pending = run().then(value => { finished = true; return value; }, error => { finished = true; failureValue = error; });
+        let ticks = 0;
+        while (!finished) {
+            await new Promise(resolve => setImmediate(resolve));
+            if (finished) break;
+            assert.ok(events.length && ticks++ < 10000, "replay stalled without a modeled event");
+            events.sort((a, b) => a.at - b.at);
+            const event = events.shift(); now = event.at; event.action();
+        }
+        const output = await pending;
+        if (failureValue) throw failureValue;
+        account();
+        const started = [...traces.values()].filter(trace => trace.actualStart !== null);
+        const latencies = started.map(trace => trace.actualStart - trace.dependencyReady);
+        const count = started.filter(trace => trace.acceptance !== null).length;
+        return { arm, repetition, control, elapsed: now, firstStart: started.length ? Math.min(...started.map(t => t.actualStart)) : null,
+            planningComplete, latencyMedian: quantile(latencies, 0.5), latencyP95: quantile(latencies, 0.95),
+            occupancy: capacity && now ? area / (capacity * now) : 0, started: started.length, maxActive,
+            completed: count, accepted: count, completedPerHour: now ? count * 3600 / now : 0,
+            acceptedPerHour: now ? count * 3600 / now : 0, duplicates, conflicts, falseReadiness, failedRequests,
+            held: output.remainingTaskIds.length, missingOwnerRecovery: null,
+            regression: { readySubsetBeforePlanning: started.length > 0 &&
+                Math.min(...started.map(t => t.actualStart)) < planningComplete,
+                refillBeforeSlowPeer: (traces.get("t11")?.actualStart ?? Infinity) <
+                    (traces.get("t01")?.usefulOutcome ?? -Infinity) },
+            reusedOwners: started.filter(trace => trace.reusedOwner).length,
+            recoveryLimit: "No invented terminal proof; missing-owner reconciliation is held, not automatically retried",
+            traces: [...traces.values()] };
+    }
+}
+
 const root = await realpath(await mkdtemp(join(tmpdir(), "native-semantic-sdk-")));
 const trust = join(root, "trust");
 const repo = join(root, "repo");
@@ -131,6 +305,83 @@ s.add_task('review',{'id':'source','objective':'Read source','acceptanceCriteria
         }, { context });
     });
     await module.evaluate();
+    if (process.argv.includes("--incremental-only")) {
+        const setup = spawnSync(python, ["-c", `
+import sys,json,subprocess
+from pathlib import Path
+sys.path.insert(0,str(Path(sys.argv[1])/'harness'))
+from architrave_runtime import RunStore
+r=Path(sys.argv[2])
+c=json.loads((r/'architrave.config.json').read_text());c['workers']['maxParallel']=2
+(r/'architrave.config.json').write_text(json.dumps(c))
+subprocess.run(['git','add','.'],cwd=r,check=True,capture_output=True)
+subprocess.run(['git','commit','-qm','two-slot incremental fixture'],cwd=r,check=True,capture_output=True)
+s=RunStore(r)
+for run in ['incremental','claims']:
+ s.create(run_id=run,goal='Incremental native dispatch',outcome='Useful candidates without duplicate owners',criteria=[{'id':'FIX','description':'Read source','scope':'fixture','risk':'R0','verificationType':'deterministic','blocking':True}])
+ for i in range(5 if run=='incremental' else 2):
+  s.add_task(run,{'id':f't{i}','objective':'Read README','acceptanceCriteria':['FIX'],'risk':'R0','workerProfile':'native','pushback':'KEEP:fixture','workPacket':{'budget':{'timeoutSeconds':30,'maxTurns':4,'maxOutputBytes':800}}})
+s.add_task('incremental',{'id':'dependent','objective':'Wait for acceptance','dependencies':['t0'],'acceptanceCriteria':['FIX'],'risk':'R0','workerProfile':'native','pushback':'KEEP:fixture'})
+s.add_task('incremental',{'id':'denied','objective':'Edit without a grant is held','mutablePaths':['src/denied.py'],'acceptanceCriteria':['FIX'],'risk':'R0','workerProfile':'native','pushback':'KEEP:fixture'})
+`, ROOT, repo], { encoding: "utf8" });
+        assert.equal(setup.status, 0, setup.stderr);
+        const tool = options.tools.find(tool => tool.name === "architrave_native_incremental");
+        assert.ok(tool, "baseline has no incremental admission tool"); assertions++;
+        const failedRead = await module.namespace.incrementalDispatch(["unread"], async () => {
+            throw new Error("NATIVE_HOST_FAILED: unavailable host listing");
+        }, async () => { throw new Error("must not dispatch"); });
+        ok(failedRead.error?.code === "NATIVE_HOST_FAILED" && failedRead.outcomes.length === 0,
+            "failed inspection must not return success-shaped work");
+        let starts = 0, maxRunning = 0, releaseSlow;
+        const trace = [];
+        taskRpc.cancel = async ({ id }) => {
+            if (tasks.has(id)) tasks.get(id).status = "cancelled";
+            return { cancelled: true };
+        };
+        taskRpc.startAgent = async args => {
+            const id = `incremental-owner-${++starts}`;
+            tasks.set(id, { id, type: "agent", status: "running", prompt: args.prompt, description: args.description });
+            maxRunning = Math.max(maxRunning, [...tasks.values()].filter(task => task.status === "running").length);
+            trace.push({ id, phase: "start", at: Date.now(), name: args.name });
+            emit({ type: "assistant.turn_start", agentId: id, timestamp: new Date().toISOString() });
+            const complete = () => {
+                if (!tasks.has(id)) return;
+                tasks.get(id).status = "idle";
+                tasks.get(id).latestResponse = "Synthetic RPC candidate; not product acceptance.";
+                trace.push({ id, phase: "outcome", at: Date.now() });
+                emit({ type: "subagent.completed", agentId: id, id: `done-${id}`,
+                    timestamp: new Date().toISOString(), data: { firstDispatchedModel: "gpt-fixture" } });
+            };
+            if (args.name.includes(" t0 ") && args.prompt.includes("Current Run: incremental."))
+                releaseSlow = complete;
+            else setTimeout(complete, 50);
+            if (starts === 3 && releaseSlow) setTimeout(releaseSlow, 50);
+            return { agentId: id };
+        };
+        const invoke = (run_id, task_ids, label) => tool.handler({ repo, run_id, task_ids },
+            { sessionId: "owner-one", toolCallId: label }).then(reply => JSON.parse(reply.textResultForLlm));
+        const output = await invoke("incremental", ["t0","t1","t2","t3","t4","dependent","denied"], "incremental");
+        ok(output.status === "ok" && output.outcomes.length === 5, JSON.stringify(output));
+        ok(starts === 5 && maxRunning === 2);
+        ok(output.held.some(item => item.taskId === "dependent") && output.held.some(item => item.taskId === "denied"));
+        const slowOwner = trace.find(row => row.phase === "start" && row.name.includes(" t0 ")).id;
+        const slow = trace.find(row => row.phase === "outcome" && row.id === slowOwner);
+        ok(trace.some(row => row.phase === "start" && row.id === "incremental-owner-3" && row.at < slow.at),
+            "freed slot must refill before the slow wave peer completes");
+        for (const item of output.outcomes) {
+            ok(Boolean(item.discoveredAt && item.readinessObservedAt));
+            const observation = item.outcome.result.hostObservation;
+            ok(Boolean(observation.dispatchRequestedAt && observation.acknowledgedAt && observation.actualStartedAt));
+            ok(observation.startEvidence.includes("joined"));
+        }
+        const noRedispatch = await invoke("incremental", ["t0","t1","t2","t3","t4"], "held-candidates");
+        ok(noRedispatch.outcomes.length === 0 && starts === 5, "candidate is not acceptance or automatic retry");
+        const claims = await Promise.all([invoke("claims", ["t0","t1"], "claim-one"),
+            invoke("claims", ["t0","t1"], "claim-two")]);
+        ok(starts === 7 && maxRunning === 2, JSON.stringify(claims));
+        ok(tasks.size === 0 && listeners.size === 0, "fixture owners must be cleaned up");
+        console.log(`PASS incremental joined-RPC fixtures: ${assertions} assertions; synthetic RPC, not live host qualification`);
+    } else {
     assert.throws(() => module.namespace.semanticReviewPrompt("Bound subject", Array.from({ length: 4096 },
         (_, index) => join(repo, "source-" + index + "-" + "x".repeat(120) + ".py"))),
         error => error.message.includes("SEMANTIC_PROMPT_TOO_LARGE")); assertions++;
@@ -1067,6 +1318,7 @@ print(closed.binding['workerId'])
         process.exit(1);
     }
     console.log(`PASS native semantic SDK fixtures: ${assertions} assertions; not live host qualification`);
+    }
 } catch (error) {
     console.error(error);
     throw error;

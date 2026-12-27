@@ -246,6 +246,75 @@ Each route's `timeline` gives `detectedAt`, `admittedAt`, `acknowledgedAt` and `
 existing artifact, lease, worker and gate timestamps, so routing delay can be measured. Direct host
 sessions and tools are not observed.
 
+### Incremental native dispatch (#96)
+
+`architrave_native_incremental` accepts `repo`, `run_id` and one to fifty distinct
+`task_ids` already recorded in that Run. It does not decompose tasks or require the
+rest of a programme to be planned. It inspects only enough eligible packets to
+fill currently observed capacity, then reserves each through the existing
+`begin_native_worker` / locked `task.started` transaction before requesting its
+joined-host owner. An actual terminal dispatch outcome frees a slot immediately;
+the tool re-reads readiness and refills without waiting for a slow wave peer.
+`workers.maxParallel` remains a ceiling, not a forced worker minimum.
+
+Readiness is not reservation. The returned `outcomes`, `held` and
+`remainingTaskIds` distinguish attempted candidates from dependency, permission,
+budget, capacity and ownership holds. Uninspected packets are not declared ready.
+Dependencies must be COMPLETED/SKIPPED, not merely have a worker candidate.
+Overlapping scopes are sequenced; authoritative admission rechecks resources,
+grants, retries and current source. One incremental invocation owns this Run's
+local dispatch scope; a competing invocation sends no duplicate requests.
+An eligible idle owner is reused only when its canonical task, objective and
+joined-host identity already match. A candidate alone never reopens that task.
+
+An attempted task is never automatically retried. Missing/late acknowledgements
+retain the existing native reservation and require supported cancellation/recovery
+proof before redispatch. Provider/transport failures stop new requests in that
+invocation; permission, exhausted budgets and legitimate long-running work do not
+become retry signals. A frozen native semantic review holds incremental admission.
+Cancellation stops new requests and lets already admitted dispatches perform their
+normal bounded cleanup. No new task database, timer or orchestration hierarchy is
+introduced.
+
+Existing Run lease/admission/artifact timestamps remain authoritative. Native
+incremental outcomes include canonical `discoveredAt` and `readinessObservedAt`.
+candidate `hostObservation` additionally reports `dispatchRequestedAt`,
+`acknowledgedAt`, `actualStartedAt` and `startEvidence` from the joined RPC observer.
+An acknowledgement is not actual start: the latter needs an observed running
+listing or `assistant.turn_start`; absent evidence stays null. A candidate and its
+terminal worker result remain separate from integration, qualification and acceptance.
+
+The original complete-plan bottleneck is unproven. Baseline code permits single
+dispatch and preselected concurrent batches; it requires no full-programme plan.
+The deterministic comparison models a full-plan/fixed-wave coordinator policy
+using the unchanged baseline batch handler, versus this incremental seam. Run:
+
+```bash
+python scripts/test-incremental-dispatch.py --output <session-files>/incremental-matched.json
+```
+
+The 45-item fixture has twenty independent scopes, dependent/completed/held tasks
+and eligible idle owners. Five matched repetitions report virtual-second latency,
+occupancy, useful completed/accepted throughput, duplicates/conflicts/false
+readiness and explicit no-resource, permission, quota/throttle, overlap,
+missing-owner and long-qualification controls. Same-time acceptance is synthetic;
+neither throughput nor virtual time is real model/host performance. Cost and
+unproven missing-owner recovery remain unavailable, not invented measurements.
+The focused joined-RPC fixture exercises actual native admission/persistence with
+a simulated SDK, not paid agents or product acceptance.
+
+This capability requires a host exposing the joined structured tasks RPC. Default
+sidebar session messages are incremental guidance, not a guarantee of launching
+while their coordinator is busy. Selected lifecycle state still forbids competing
+legacy Run task dispatch; use supported host/session tools and canonical lifecycle
+claims there. No second lifecycle store is created to bypass that boundary.
+Real-host acceptance is held until separately authorized: record discovery,
+readiness, reservation, request, host acknowledgement, actual start, useful
+outcome and independent acceptance on an actual supported session, with its
+capacity/permission/quota observations. An individual worker's start is not proof
+of the whole dispatcher. #96 integration/live qualification follows #95 original
+delivery; isolated source checks do not change the frozen #95 qualification.
+
 Then invoke `architrave_native_gate` (same repo/Run/task, `recipe` =
 `test`, `build`, `quick` or `ci`) or the public CLI:
 

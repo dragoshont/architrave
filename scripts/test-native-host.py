@@ -27,10 +27,96 @@ from worker_adapters import command_for, execute_work_packet
 from workspaces import WorkspaceManager
 from architrave_runtime import find_task
 from native_host import (_owner_hold, actionable_routes, blocker_routes, ownership_report, routing_observation, requirements_kickoff,
-                         refuse_unreconciled_native_workers)
+                         refuse_unreconciled_native_workers, incremental_readiness)
 
 
 class NativeHostTests(unittest.TestCase):
+    def test_incremental_reserves_ready_subset_without_inspecting_whole_backlog(self):
+        run, task_id = self.task()
+        self.store.add_task(run, {"id": "slow-plan", "objective": "Not yet reconciled",
+            "workerProfile": "native", "risk": "R0", "acceptanceCriteria": ["FIX"]})
+        original = self.store.native_dispatch_readiness
+        def inspect(state, task, events):
+            self.assertNotEqual("slow-plan", task["id"], "whole-backlog admission barrier returned")
+            return original(state, task, events)
+        with mock.patch.object(self.store, "native_dispatch_readiness", side_effect=inspect):
+            reading = incremental_readiness(self.store, run, [task_id, "slow-plan"], "host", [], 1)
+        self.assertEqual([task_id], [item["taskId"] for item in reading["ready"]])
+        self.assertEqual(["slow-plan"], reading["uninspectedTaskIds"])
+
+    def test_incremental_subset_preserves_dependency_and_permission_holds(self):
+        run, task_id = self.task(max_attempts=2)
+        self.store.add_task(run, {"id": "dependent", "objective": "Wait for accepted producer",
+            "dependencies": [task_id], "workerProfile": "native", "risk": "R0", "acceptanceCriteria": ["FIX"]})
+        self.store.add_task(run, {"id": "denied", "objective": "Edit only with permission",
+            "mutablePaths": ["src/denied.py"], "workerProfile": "native", "risk": "R0", "acceptanceCriteria": ["FIX"]})
+        reading = incremental_readiness(self.store, run, [task_id, "dependent", "denied"], "host", [])
+        self.assertEqual([task_id], [item["taskId"] for item in reading["ready"]])
+        self.assertEqual({"dependent": "TASK_NOT_READY", "denied": "MUTATION_DENIED"},
+                         {item["taskId"]: item["code"] for item in reading["held"]})
+        self.assertEqual(0, find_task(self.store.load(run), task_id)["attempts"])
+
+    def test_incremental_pending_ack_retains_owner_and_independent_capacity(self):
+        run, task_id = self.task(max_attempts=2)
+        self.store.add_task(run, {"id": "independent", "objective": "Independent read",
+            "workerProfile": "native", "risk": "R0", "acceptanceCriteria": ["FIX"]})
+        ticket = self.store.begin_native_worker(run, task_id, host_owner="host")
+        reading = incremental_readiness(self.store, run, [task_id, "independent"], "host", [])
+        self.assertEqual(["independent"], [item["taskId"] for item in reading["ready"]])
+        self.assertEqual(1, len(reading["held"]))
+        self.assertEqual("RUNNING", find_task(self.store.load(run), task_id)["status"])
+        self.assertIsNone(ticket.binding["hostTaskId"])
+        self.store.bind_native_owner(ticket, "late-ack")
+        self.store.accept_native_candidate(ticket, host_task_id="late-ack", host_status="completed", text="Candidate")
+        reading = incremental_readiness(self.store, run, [task_id], "host",
+            [{"id": "late-ack", "type": "agent", "status": "running", "description": ""}])
+        self.assertEqual([], reading["ready"])
+        self.assertEqual("NATIVE_RECOVERY_PENDING", reading["held"][0]["code"])
+
+    def test_incremental_reuses_idle_owner_only_after_existing_authority_releases_task(self):
+        run, task_id = self.task(max_attempts=2)
+        ticket = self.store.begin_native_worker(run, task_id, host_owner="host")
+        self.store.bind_native_owner(ticket, "idle-owner")
+        self.store.accept_native_candidate(ticket, host_task_id="idle-owner", host_status="completed", text="Candidate")
+        host_tasks = [{"id": "idle-owner", "type": "agent", "status": "idle", "description": ""}]
+        self.assertEqual([], incremental_readiness(self.store, run, [task_id], "host", host_tasks)["ready"])
+        _, challenge = self.store.wait_external(run, checkpoint_id="owner-correction", task_id=task_id,
+            checkpoint_type="HUMAN_JUDGMENT_REQUIRED", principal="fixture-owner", provider="fixture",
+            reason="Synthetic owner correction releases a new bounded attempt")
+        proof = self.store.run_dir(run) / "correction-proof.json"
+        proof.write_text(json.dumps({"checkpointId": "owner-correction", "principal": "fixture-owner",
+                                     "provider": "fixture"}), encoding="utf-8")
+        self.store._record_external_proof(run, artifact_id="correction-proof",
+            path=proof.relative_to(self.store.repository).as_posix(), evidence_refs=[f"task:{task_id}"])
+        self.store.resolve_external(run, checkpoint_id="owner-correction", challenge=challenge,
+            resolution_ref="artifact:correction-proof", actor="human:fixture-owner")
+        [packet] = incremental_readiness(self.store, run, [task_id], "host", host_tasks)["ready"]
+        self.assertEqual("idle-owner", packet["ownerHandle"])
+        [foreign] = incremental_readiness(self.store, run, [task_id], "different-host", host_tasks)["ready"]
+        self.assertIsNone(foreign["ownerHandle"])
+
+    def test_incremental_sequences_scopes_and_checks_dependency_even_if_ready(self):
+        run, producer = self.task()
+        self.store.add_task(run, {"id": "dependent", "objective": "Do not trust stale READY label",
+            "dependencies": [producer], "workerProfile": "native", "risk": "R0", "acceptanceCriteria": ["FIX"]})
+        state = self.store.load(run)
+        dependent = find_task(state, "dependent")
+        dependent["status"] = "READY"
+        with self.assertRaises(RuntimeFailure) as error:
+            self.store.native_dispatch_readiness(state, dependent, self.store.events(run))
+        self.assertEqual("DEPENDENCY_NOT_READY", error.exception.code)
+        for name in ["scope-one", "scope-two"]:
+            if name == "scope-one":
+                self.store.create(run_id="scopes", goal="Exclusive scopes", outcome="No conflicts",
+                    policy_allow=[{"scope": "repository", "operations": ["edit"]}],
+                    criteria=[{"id": "FIX", "description": "No conflicting starts", "scope": "fixture",
+                               "risk": "R0", "verificationType": "deterministic", "blocking": True}])
+            self.store.add_task("scopes", {"id": name, "objective": "One exclusive scope",
+                "mutablePaths": ["src/shared.py"], "workerProfile": "native", "risk": "R0", "acceptanceCriteria": ["FIX"]})
+        reading = incremental_readiness(self.store, "scopes", ["scope-one", "scope-two"], "host", [])
+        self.assertEqual(["scope-one"], [item["taskId"] for item in reading["ready"]])
+        self.assertEqual("SCOPE_SEQUENCED", reading["held"][0]["code"])
+
     def test_host_visibility_is_unknown_not_idle_and_stale_source_is_not_current_stall(self):
         run_id, task_id = self.task("shell")
         summary = state_summary(self.store.load(run_id))

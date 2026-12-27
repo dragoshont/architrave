@@ -3444,7 +3444,7 @@ class RunStore:
     def _admission_checks(
         self, state: dict[str, Any], task: dict[str, Any], events: Sequence[dict[str, Any]], *,
         baseline: Callable[[], None], target: Callable[[], None], retry_hypothesis: str | None = None,
-        retry_evidence: Sequence[str] = (), confirmed: bool = False,
+        retry_evidence: Sequence[str] = (), confirmed: bool = False, preparing_workspace: bool = False,
     ) -> None:
         """The one ordered list of task-start refusals (#49).
 
@@ -3479,13 +3479,16 @@ class RunStore:
             raise RuntimeFailure("LANE_DEFERRED", "task lane is not active")
         if task["status"] != "READY":
             raise RuntimeFailure("TASK_NOT_READY", f"task {task['id']} is {task['status']}")
+        if not dependencies_completed(state, task):
+            raise RuntimeFailure("DEPENDENCY_NOT_READY", "task dependencies are not completed or skipped")
         if task_has_pending_checkpoint(state, task["id"]):
             raise RuntimeFailure("EXTERNAL_CHECKPOINT_PENDING", "task still has an unresolved external checkpoint")
         target()
-        self._assert_task_resources(state, task, confirmed=confirmed)
+        self._assert_task_resources(state, task, confirmed=confirmed, preparing_workspace=preparing_workspace)
 
     def _assert_task_resources(
         self, state: dict[str, Any], task: dict[str, Any], *, confirmed: bool = False,
+        preparing_workspace: bool = False,
     ) -> None:
         if task["attempts"] >= task["retryPolicy"]["maxAttempts"]:
             raise RuntimeFailure("RETRY_EXHAUSTED", f"task {task['id']} exhausted its retry policy")
@@ -3499,7 +3502,7 @@ class RunStore:
             raise RuntimeFailure("PARALLELISM_EXCEEDED", f"configured workers.maxParallel={max_parallel} concurrent task limit reached")
         if task["mutablePaths"]:
             mutating = [other for other in running if other["mutablePaths"]]
-            if mutating and not task.get("workspace"):
+            if mutating and not task.get("workspace") and not preparing_workspace:
                 raise RuntimeFailure("WORKSPACE_ISOLATION_REQUIRED", "concurrent mutating tasks require isolated assigned workspaces")
             conflicting = [other["id"] for other in mutating
                            if mutable_scopes_overlap(task["mutablePaths"], other["mutablePaths"])]
@@ -3516,6 +3519,20 @@ class RunStore:
             require_mutation_allowed(state, "repository", "edit", confirmed=confirmed)
         if task["sideEffect"] is not None:
             require_mutation_allowed(state, task["sideEffect"]["target"], task["sideEffect"]["operation"], confirmed=confirmed)
+
+    def native_dispatch_readiness(self, state: dict[str, Any], task: dict[str, Any],
+                                  events: Sequence[dict[str, Any]]) -> None:
+        """Read-only native preflight; preparation and locked start still recheck actual authority."""
+        if task["workerProfile"] not in {"native", "copilot", "claude", "codex"}:
+            raise RuntimeFailure("NATIVE_PROFILE_REQUIRED", "task is not a native agent WorkPacket")
+        if task["sideEffect"] is not None:
+            raise RuntimeFailure("NATIVE_SIDE_EFFECT_DENIED", "native candidates cannot execute registered side effects")
+        if task["workPacket"].get("execution"):
+            raise RuntimeFailure("NATIVE_EXECUTION_DENIED", "agent WorkPackets cannot carry shell execution recipes")
+        if TARGET_OPERATIONS.intersection(task.get("operations") or []):
+            raise RuntimeFailure("TARGET_IDENTITY_REQUIRED", "target identity needs the trusted executor")
+        self._admission_checks(state, task, events, baseline=lambda: self._assert_repository_baseline(state),
+                               target=lambda: None, preparing_workspace=True)
 
     def start_task(
         self,

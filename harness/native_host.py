@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from architrave_runtime import (ROUTED_ACK_RE, TERMINAL_TASK_STATUSES, RunStore, RuntimeFailure, find_task, map_effort,
                                 require_mutation_allowed,
                                 primary_criterion_status, redact, requested_effort, safe_relative_path,
-                                sha256_file, sha256_value, state_summary)
+                                sha256_file, sha256_value, state_summary, mutable_scopes_overlap, utc_now)
 from worker_adapters import path_allowed, render_prompt
 
 BLOCKER_MARK = "ARCHITRAVE-BLOCKER "
@@ -583,6 +583,58 @@ def routing_observation(requested, effective, reused_owner=False):
     return {"requestedModel": requested, "effectiveModel": effective, "fallback": fallback}
 
 
+def incremental_readiness(store: RunStore, run_id: str, task_ids: object, host_owner: str,
+                          host_tasks: list[dict], max_candidates: int = 20) -> dict:
+    """Inspect only the supplied canonical scope; never reserve, retry, reconcile or accept work."""
+    if (not isinstance(task_ids, list) or not 1 <= len(task_ids) <= 50
+            or any(not isinstance(task_id, str) for task_id in task_ids)
+            or len(set(task_ids)) != len(task_ids)):
+        raise RuntimeFailure("NATIVE_SCOPE_INVALID", "incremental dispatch needs one to fifty distinct task ids")
+    if type(max_candidates) is not int or not 1 <= max_candidates <= 20:
+        raise RuntimeFailure("NATIVE_SCOPE_INVALID", "incremental selection must fit one to twenty available slots")
+    state, events = store.load(run_id), store.events(run_id)
+    ready, held = [], []
+    idle = {task["id"] for task in host_tasks if task["status"] == "idle"}
+    for task_id in task_ids:
+        if len(ready) >= max_candidates:
+            break
+        task = find_task(state, task_id)
+        try:
+            late = late_host_sessions(state, host_tasks, task_id)
+            if late:
+                raise RuntimeFailure("NATIVE_RECOVERY_PENDING", "closed attempt still has a live host owner",
+                                     details=late[0])
+            store.native_dispatch_readiness(state, task, events)
+        except RuntimeFailure as error:
+            held.append({"taskId": task_id, "code": error.code, "reason": str(error),
+                         "details": {**(error.details or {}), "dependencies": [
+                             {"taskId": dependency, "status": find_task(state, dependency)["status"],
+                              "owner": (find_task(state, dependency).get("lease") or {}).get("owner")}
+                             for dependency in task["dependencies"]],
+                             "owner": (task.get("lease") or {}).get("owner")},
+                         "nextAction": "Resolve this exact Run/host refusal; do not automatically retry this task"})
+            continue
+        owners = [worker["nativeBinding"]["hostTaskId"] for worker in reversed(state["workers"])
+                  if worker.get("taskId") == task_id and worker["status"] != "RUNNING"
+                  and (worker.get("nativeBinding") or {}).get("owner") == host_owner
+                  and worker["nativeBinding"]["objectiveVersion"] == state["objective"]["version"]
+                  and worker["nativeBinding"]["hostTaskId"] in idle]
+        conflict = next((packet["taskId"] for packet in ready
+                         if mutable_scopes_overlap(task["mutablePaths"], packet["mutablePaths"])), None)
+        if conflict:
+            held.append({"taskId": task_id, "code": "SCOPE_SEQUENCED",
+                         "reason": "Scope overlaps an earlier eligible packet", "details": {"after": conflict}})
+            continue
+        ready.append({"taskId": task_id, "reqs": task.get("reqs", []),
+                      "mutablePaths": task["mutablePaths"], "ownerHandle": owners[0] if owners else None,
+                      "discoveredAt": next((event["timestamp"] for event in events
+                          if event["type"] == "task.created" and event.get("taskId") == task_id), None),
+                      "readinessObservedAt": utc_now()})
+    inspected = {item["taskId"] for item in ready + held}
+    return {"ready": ready, "held": held, "uninspectedTaskIds": [task_id for task_id in task_ids if task_id not in inspected],
+            "revision": state["revision"], "limit": ROUTE_LIMIT}
+
+
 def main():
     if sys.argv[1:] == ["--help"]:
         print("Architrave native host bridge: owned by the installed Copilot extension's joined tasks RPC.")
@@ -616,6 +668,11 @@ def main():
             emit({"status": "ok", "result": {
                 "unresolvedAttemptIds": unresolved_native_reservations(store, tasks),
             }})
+            return 0
+        if action == "incremental-ready":
+            emit({"status": "ok", "result": incremental_readiness(
+                store, run_id, request.get("taskIds"), request["owner"],
+                host_task_inventory(request.get("hostTasks")), request.get("maxCandidates", 20))})
             return 0
         if action in {"native-cancel", "recover"}:
             tasks = host_task_inventory(request.get("hostTasks"))
@@ -734,7 +791,8 @@ def main():
         required_observation = {"hostTaskId", "hostStatus", "text"}
         optional_observation = {"reusedOwner", "requestedModel", "effectiveModel", "usageTotal",
                                 "totalToolCalls", "turnsObserved", "budgetStop",
-                                "cancellationConfirmed", "removalConfirmed"}
+                                "cancellationConfirmed", "removalConfirmed",
+                                "dispatchRequestedAt", "acknowledgedAt", "actualStartedAt", "startEvidence"}
         if not required_observation.issubset(observed) or set(observed) - required_observation - optional_observation:
             raise RuntimeFailure("NATIVE_TRANSPORT_INVALID", "native completion frame has an invalid shape")
         reused_owner = observed.get("reusedOwner", False)
@@ -755,7 +813,8 @@ def main():
             host_status=observed["hostStatus"], text=observed.get("text", ""),
             host_observation={key: observed.get(key) for key in (
                 "requestedModel", "effectiveModel", "usageTotal", "totalToolCalls", "turnsObserved", "budgetStop",
-                "cancellationConfirmed", "removalConfirmed")},
+                "cancellationConfirmed", "removalConfirmed",
+                "dispatchRequestedAt", "acknowledgedAt", "actualStartedAt", "startEvidence")},
         )
         result["routing"] = routing_observation(observed.get("requestedModel"), observed.get("effectiveModel"),
                                                 reused_owner)
