@@ -1,5 +1,14 @@
 # Roadmap
 
+## Optional architecture integration (#88, unreleased)
+
+Implementation written: the optional `architrave_cli.py architecture verify`
+adapter, restricted pinned Structurizr parsing, explicit bindings, Import Linter
+conformance, declared event compatibility and a synthetic Python fixture, with
+the Java helper bundled and hashed in the native-host kit. Ordinary work without
+an artifact is unchanged. Held: integrated reviews, live Copilot comparisons,
+matched overhead evidence, native Windows and production qualification.
+
 ## Quantitative domain correction (1.2.2)
 
 PR #91 clarifies the interrupted benchmark's quantity and calculation basis

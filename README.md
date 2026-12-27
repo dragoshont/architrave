@@ -831,6 +831,7 @@ Everything Architrave ships, grouped by area. Paths point at the source of truth
 - Default-deny mutation: infrastructure and runtime changes need scoped grants, target attestation, receipts, reconciliation of uncertain side effects and live verification — `harness/architrave_runtime.py` (`policy-check`, `reconcile-side-effect`, `target-attest`).
 - Worker adapters (native host, command, external) and git-backed isolated workspaces with collect, integrate and cleanup — `harness/worker_adapters.py`, `harness/workspaces.py`.
 - Invariant engine for declarative product and safety invariants — `harness/invariant_engine.py`.
+- Optional architecture check (`architrave_cli.py architecture verify --artifact <file>`): restricted Structurizr model, explicit bindings, Import Linter conformance and event compatibility. Without an artifact it is not applicable. Pinned tools are supplied locally; nothing is installed — [guide](docs/architecture-integration.md).
 - Run v1 to v2 migration — `docs/migration-run-v1-v2.md`; validation — `harness/validate_run_v2.py`, `harness/architrave_cli.py validate-run`.
 - Long-build runtime guidance — `docs/longbuild.md`.
 
