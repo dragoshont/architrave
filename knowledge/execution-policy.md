@@ -349,6 +349,30 @@ exclusive ownership, the acceptance observation, a stop condition that includes
 an honest-conflict exit (report the conflict rather than silently reinterpret
 the ask) and a bounded evidence-return route (for example a reply to the
 assigning session).
+
+When a kickoff or follow-up relies on the owner's original approval, make the
+relay verifiable (`docs/delivery-authenticity.md`): cite the owner message as
+`host:<owner event id>` or quote whole owner sentences verbatim. Never elide
+inside a cited sentence; quote separate complete sentences instead. Before
+sending, run `python <kit>/gates/gate_runner.py delivery-audit --relay-check
+--session <coordinator-uuid> --draft <draft-delegation.txt>`. When it blocks,
+correct the citation or state that one limitation; do not ask the owner to
+repeat unchanged scope. A verified relay carries direction only: protected
+approvals keep the existing strict owner-words rule and host permission stays separate.
+
+A sidebar worker that hits a misowned blocker (a defect or missing decision
+owned by another lane or the owner) does not edit that owner's paths. It
+reports one structured blocker with the same fields as the native
+`ARCHITRAVE-BLOCKER` (`docs/runtime-v2.md`, Misowned blockers): owner or path
+scope, exact requirement, evidence, minimal remedy and what it blocks. It then
+continues independent assigned work. The coordinator routes each blocker,
+deduplicated by path, requirement and remedy, once to the owning lane's
+existing session as a source-linked task correction. When that owner is busy,
+terminal or unavailable, it holds the blocker with the exact reason; unowned,
+ambiguous and external blockers go to the coordinator or the owner. Never
+resolve a blocker by silence or a timer, and never let the reporter edit the
+other owner's paths. This adds no ledger or stage.
+
 Verify needed files, guidance, capabilities and permissions rather than assuming
 the child's cwd or inherited context. Use host limits; do not invent per-child budget,
 receipt or planning fields for a brief lookup. Return the answer or change,

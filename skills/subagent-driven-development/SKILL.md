@@ -29,6 +29,11 @@ attempt-scoped `--worker` result/evidence/observation commands, and never
 revise intent or authority. The coordinator alone writes shared authority, reconciles
 terminal ownership and integrates candidates on the frozen base under the
 governing policy. Prior evidence stays with the candidate and inputs it checked.
+A child that hits a misowned blocker reports it structured (owner or path
+scope, exact requirement, evidence, minimal remedy, what it blocks) without
+editing the other owner's paths and continues independent work; the
+coordinator routes it once to that owner's existing session or holds it with
+the exact reason, never by silence or a timer.
 
 **Narration:** between tool calls, narrate at most one short line — the
 ledger and the tool results carry the record.
