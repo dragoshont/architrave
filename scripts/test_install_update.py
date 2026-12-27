@@ -19,6 +19,7 @@ import sys
 import time
 import unittest
 import uuid
+import tempfile
 from unittest import mock
 
 
@@ -274,7 +275,7 @@ class InstallUpdateTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "adoption baseline SHA256 mismatch"):
                 adoption_baseline(relative)
 
-    def test_native_host_bundle_hashes_architecture_helper_with_adapter(self) -> None:
+    def native_host_kit(self) -> Path:
         kit = self.workspace / "kit"
         for relative in ["plugin.json", "extensions/architrave-native/bridge.mjs",
                          "extensions/architrave-native/pool_replenishment.mjs", "harness/StructurizrIndex.java",
@@ -282,6 +283,10 @@ class InstallUpdateTests(unittest.TestCase):
                          *(path.relative_to(ROOT).as_posix() for path in (ROOT / "harness").glob("*.py"))]:
             (kit / relative).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / relative, kit / relative)
+        return kit
+
+    def test_native_host_bundle_hashes_architecture_helper_with_adapter(self) -> None:
+        kit = self.native_host_kit()
         state = self.workspace / "user" / ".architrave"
         state.parent.mkdir()
 
@@ -306,6 +311,76 @@ class InstallUpdateTests(unittest.TestCase):
             self.module.install_native_host(kit)
         (kit / "harness" / "architecture_adapter.py").unlink()
         self.assertFalse(any(path.endswith(".java") for path in install()["files"]))
+
+    def native_session_dir(self) -> Path:
+        session = self.workspace.resolve() / "session-state" / "12345678-1234-1234-1234-123456789abc"
+        session.mkdir(parents=True)
+        return session
+
+    def stage_native(self, kit: Path, session: Path) -> dict:
+        output = io.StringIO()
+        with mock.patch.object(self.module, "trusted_user_state_root",
+                               side_effect=AssertionError("Session staging must not inspect or write user profile")), \
+                contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(0, self.module.install_native_host(kit, session_dir=session))
+        return json.loads(output.getvalue())
+
+    def test_native_host_session_stage_pins_only_session_files(self) -> None:
+        kit, session = self.native_host_kit(), self.native_session_dir()
+        marker = session / "existing-session-data"
+        marker.write_text("unchanged", encoding="utf-8")
+        result = self.stage_native(kit, session)
+        self.assertEqual("staged", result["status"])
+        active = session / "extensions" / "architrave-native"
+        self.assertEqual(str(active), result["extension"])
+        self.assertEqual((kit / "extensions/architrave-native/bridge.mjs").read_bytes(),
+                         (active / "extension.mjs").read_bytes())
+        for path, expected in result["files"].items():
+            self.assertTrue(Path(path).is_relative_to(session))
+            self.assertEqual(expected, digest(Path(path)))
+        self.assertEqual("unchanged", marker.read_text(encoding="utf-8"))
+
+    def test_native_host_session_stage_idempotent_and_rejects_unmanaged_destination(self) -> None:
+        kit, session = self.native_host_kit(), self.native_session_dir()
+        first = self.stage_native(kit, session)
+        self.assertEqual(first, self.stage_native(kit, session))
+        active = Path(first["extension"])
+        before = (active / "extension.mjs").read_bytes()
+        (active / "unmanaged-data").write_text("must not overwrite", encoding="utf-8")
+        with self.assertRaisesRegex(self.module.InstallerError, "unmanaged files"):
+            self.stage_native(kit, session)
+        self.assertEqual(before, (active / "extension.mjs").read_bytes())
+
+    def test_native_host_session_stage_rejects_non_session_and_symlink_targets(self) -> None:
+        kit = self.native_host_kit()
+        for destination in (Path("relative/session"), self.workspace.resolve(), kit.resolve()):
+            with self.subTest(destination=destination), \
+                    self.assertRaisesRegex(self.module.InstallerError, "session-state directory"):
+                self.module.install_native_host(kit, session_dir=destination)
+        session = self.native_session_dir()
+        extensions = session / "extensions"
+        extensions.mkdir()
+        active = extensions / "architrave-native"
+        try:
+            active.symlink_to(self.workspace / "missing-target", target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("Host does not permit symlink fixture")
+        with self.assertRaisesRegex(self.module.InstallerError, "destination is unsafe"):
+            self.stage_native(kit, session)
+        self.assertFalse((self.workspace / "missing-target").exists())
+
+    def test_native_host_session_stage_cli_produces_unactivated_entry(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="native-session-stage-") as directory:
+            session = Path(directory).resolve() / "session-state" / "12345678-1234-1234-1234-123456789abc"
+            session.mkdir(parents=True)
+            result = subprocess.run([sys.executable, str(CLI), "native-host-stage", str(session)],
+                                    capture_output=True, text=True)
+            self.assertEqual(0, result.returncode, result.stderr)
+            output = json.loads(result.stdout)
+            self.assertEqual("staged", output["status"])
+            self.assertEqual(str(session / "extensions" / "architrave-native"), output["extension"])
+            manifest = Path(output["extension"]) / "installation.json"
+            self.assertEqual(output["extensionSha256"], json.loads(manifest.read_text())["extensionSha256"])
 
     def test_executor_install_uses_private_user_state_and_pins_exact_target(self) -> None:
         state = self.workspace / "user state" / ".architrave"
