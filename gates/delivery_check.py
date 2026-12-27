@@ -170,11 +170,17 @@ def caller_repository(path: Path) -> Path | None:
 RELAY_TOOLS = {"create_session": "kickoff", "send_session_message": "message"}
 RELAY_HEADER = re.compile(r"\A(?:<current_datetime>[^<\n]*</current_datetime>\s*)?"
                           r"<cross_session_message>\n(.*?)\n</cross_session_message>", re.S)
-RELAY_SOURCE = re.compile(r"agent-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})")
+UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+RELAY_SOURCE = re.compile(rf"agent-({UUID})")
+# The host's own delegation results name the session that received the text.
+RELAY_RECIPIENT = {"create_session": re.compile(rf"\(id: ({UUID})\)"),
+                   "send_session_message": re.compile(rf"Session ID: ({UUID})\.")}
+HOST_SOURCE = re.compile(rf"\bhost:({UUID})\b")
 QUOTED = re.compile(r"\u201c([^\u201c\u201d]+)\u201d|\"([^\"\n]+)\"")
 MIN_QUOTE_WORDS = 4
-RELAY_UNSUPPORTED = ("relayed owner direction is not verifiable: {}. Quote the owner's own words "
-                     "verbatim in the delegation, or bring only a genuinely new decision to the owner; "
+BULLET = re.compile(r"(?:[-*\u2022]|\d+[.)])?")
+RELAY_UNSUPPORTED = ("relayed owner direction is not verifiable: {}. Quote complete owner sentences or "
+                     "cite host:<owner event id>, or bring only a genuinely new decision to the owner; "
                      "no host permission is implied")
 
 
@@ -192,97 +198,180 @@ def owner_quotes(text: str) -> list[str]:
     return found
 
 
-REVOCATION = re.compile(
-    r"\b(?:cancel\w*|revok\w*|withdraw\w*|retract\w*|rescind\w*|disregard\w*|abort\w*|undo\b"
-    r"|never\s*mind|scratch\s+that|changed\s+my\s+mind|no\s+longer|instead\b|hold\s+off|on\s+hold"
-    r"|forget\s+(?:that|this|it|about)\b|ignore\s+(?:that|this|it|my|the\s+(?:previous|earlier|above|last))\b"
-    r"|stop\s+(?:that|this|it|the|doing|work\w*|all)\b"
-    r"|(?:don'?t|do\s+not)\s+(?:do|proceed|continue|start|implement|run|ship)\b)", re.I)
-SUPERSEDE_OVERLAP = 0.6
+def complete_statement(quote: str, content: str) -> bool:
+    """Whether ``quote`` occurs as whole sentences/lines of ``content``, not a clipped clause."""
+    lined = re.sub(r"[^\S\n]+", " ", re.sub(r"\s*\n\s*", "\n", content.strip()))
+    flat = lined.replace("\n", " ")
+    at = flat.find(quote)
+    while at >= 0:
+        last = lined[:at].rstrip(" ").split("\n")[-1].strip()
+        after = lined[at + len(quote):].lstrip(" ")
+        if ((not last or BULLET.fullmatch(last) or last[-1] in ".!?;:")
+                and (quote[-1] in ".!?;" or not after or after[0] in ".!?;\n")):
+            return True
+        at = flat.find(quote, at + 1)
+    return False
 
 
-def _content_words(text: str) -> set[str]:
-    return {w for w in re.findall(r"[a-z0-9#][a-z0-9#'/-]{3,}", text.lower())}
+def choice_record(event: dict, log: list[dict]) -> dict:
+    """A host-recorded owner answer to an ask_user question, kept whole.
 
-
-def superseding_text(earlier: str, later: str) -> str:
-    """Later owner text minus standing passages already present in the earlier message."""
-    earlier = _words(earlier)
-    parts = re.split(r"(?<=[.;!?])\s+|\n+", later)
-    return " ".join(p for p in (_words(part) for part in parts) if p and p not in earlier)
-
-
-def revokes(quote: str, earlier: str, later: str) -> bool:
-    """Fail-closed cue: a later owner message may revoke or reword the quoted direction.
-
-    Deterministic, not semantic entailment: an explicit revocation cue, or a
-    rewording that shares most of the quote's content words without repeating
-    it, stops the relay so the sender quotes the owner's current direction.
+    Supported evidence: ``human_response.recorded`` with actor ``human_response``
+    and responseKind ``ask_user``, tied to one successful ask_user call.
     """
-    fresh = superseding_text(earlier, later)
-    if not fresh:
-        return False
-    if REVOCATION.search(fresh):
-        return True
-    wanted = _content_words(quote)
-    return (bool(wanted) and quote not in _words(later)
-            and len(wanted & _content_words(fresh)) / len(wanted) >= SUPERSEDE_OVERLAP)
+    data = event.get("data") or {}
+    response = data.get("response") or {}
+    content = response.get("content")
+    if (event.get("type") != "human_response.recorded" or data.get("actor") != "human_response"
+            or response.get("responseKind") != "ask_user" or not str(data.get("requestId", "")).strip()
+            or not isinstance(content, dict) or not content):
+        raise ValueError("event is not a host-recorded owner answer")
+    start, _ = tool_evidence(data.get("toolCallId"), log)
+    if start["data"].get("toolName") != "ask_user":
+        raise ValueError("the owner answer is not tied to an ask_user question")
+    if sum(e.get("type") == "human_response.recorded" and e["data"].get("toolCallId") == data["toolCallId"]
+           for e in log) != 1:
+        raise ValueError("the owner answer is ambiguous")
+    question = {"message": response.get("message"), "requestedSchema": response.get("requestedSchema")}
+    text = (f"Owner confirmed choice (host:{event['id']}). Question asked by the agent: "
+            f"{response.get('message')}\nOptions: {json.dumps(response.get('requestedSchema'), sort_keys=True)}"
+            f"\nOwner answer: {json.dumps(content, sort_keys=True, ensure_ascii=False)}")
+    value = {k: event.get(k) for k in ("id", "timestamp", "type")}
+    value["data"] = {k: data.get(k) for k in ("requestId", "toolCallId", "actor", "response")}
+    return {"reference": {"event_id": event["id"], "sha256": audit.digest(value), "attachments": [],
+                          "choice": {"request_id": data["requestId"], "tool_call_id": data["toolCallId"]}},
+            "text": text, "question": question}
 
 
-def resolve_owner_quotes(text: str, log: list[dict], before: datetime) -> tuple[list[dict], list[str]]:
-    """Bind every quoted passage to a direct owner message sent no later than ``before``.
+def owner_inputs(log: list[dict]) -> list[dict]:
+    """Every attributable owner input in a log, in host order: direct messages and confirmed choices.
 
-    A passage the owner never wrote (paraphrase, assistant scope, pasted approval
-    claim, a later or system message) fails closed; it is never partial authority.
-    So does a passage a later direct owner message (before or after the
-    delegation, read live) may revoke or supersede.
+    Confirmed choices count only in a session no other session coordinates; there an
+    answer could have been supplied by an agent, which this host record does not show.
+    """
+    coordinated = any(e.get("type") == "user.message" and RELAY_SOURCE.fullmatch(str(e["data"].get("source", "")))
+                      for e in log)
+    found = []
+    for index, event in enumerate(log):
+        try:
+            when = timestamp(event.get("timestamp"))
+            if event.get("type") == "user.message":
+                text = direct_owner_content(event)
+                found.append({"id": event["id"], "at": (when, index), "text": text, "event": event})
+            elif event.get("type") == "human_response.recorded" and not coordinated:
+                record = choice_record(event, log)
+                found.append({"id": event["id"], "at": (when, index), "text": record["text"],
+                              "event": event, "choice": record})
+        except (ValueError, KeyError, TypeError):
+            continue
+    return found
+
+
+def canonical_state() -> dict | None:
+    """The caller repository's selected lifecycle state, or None when none is selected."""
+    root = caller_repository(Path.cwd())
+    if root is None:
+        return None
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "harness"))
+    from lifecycle import StateStore
+    store = StateStore(root)
+    return store.read() if store.selected() else None
+
+
+def resolve_owner_sources(text: str, log: list[dict], before: datetime) -> tuple[list[dict], list[str], list[str]]:
+    """Bind a delegation to complete owner sources sent no later than ``before``.
+
+    Sources are complete quoted owner sentences or ``host:<event id>`` citations of a
+    direct owner message or confirmed choice. Each binds whole, so conditions,
+    exclusions and order travel with it. Later owner input, read live, must be cited
+    too or recorded in canonical state; canonical supersession or cancellation of
+    cited scope binds and must be cited. Anything else fails closed.
     """
     quotes = owner_quotes(text)
-    if not quotes:
-        raise ValueError("it quotes no owner instruction (a summary or approval label is not the owner's words)")
-    direct = []
-    for index, event in enumerate(log):
-        if event.get("type") != "user.message":
-            continue
-        try:
-            content = direct_owner_content(event)
-            when = timestamp(event.get("timestamp"))
-        except (ValueError, KeyError):
-            continue
-        direct.append((when, index, event, content))
-    owners = []
-    for when, index, event, content in direct:
-        if when > before:
-            continue
-        try:
-            reference = owner_reference(event["id"], log)
-        except (ValueError, KeyError, OSError):
-            continue
-        owners.append((when, index, reference, content))
-    bound = {}
+    cited_ids = list(dict.fromkeys(HOST_SOURCE.findall(text)))
+    if not quotes and not cited_ids:
+        raise ValueError("it quotes or cites no owner instruction (a summary or approval label is not the owner's words)")
+    inputs = owner_inputs(log)
+    earlier = [item for item in inputs if item["at"][0] <= before]
+    cited = {}
     for quote in quotes:
-        hits = [item for item in owners if quote in _words(item[3])]
+        hits = [item for item in earlier if "choice" not in item and quote in _words(item["text"])]
         if not hits:
             raise ValueError(f"\u201c{quote[:80]}\u201d is not in an earlier direct owner message")
-        # Identical owner wording repeated in several messages binds the latest statement.
-        when, index, latest, earlier = max(hits, key=lambda item: (item[0], item[1]))
-        for later_when, later_index, later, content in direct:
-            if (later_when, later_index) > (when, index) and revokes(quote, earlier, content):
-                raise ValueError(f"a later owner message ({later['id']}) may revoke or supersede "
-                                 f"\u201c{quote[:80]}\u201d; quote the owner's current direction")
-        bound[latest["event_id"]] = latest
-    return [bound[key] for key in sorted(bound)], quotes
+        whole = [item for item in hits if complete_statement(quote, item["text"])]
+        if not whole:
+            raise ValueError(f"\u201c{quote[:80]}\u201d clips an owner sentence; quote it whole so its "
+                             "conditions travel, or cite host:<event id>")
+        latest = max(whole, key=lambda item: item["at"])
+        cited[latest["id"]] = latest
+    for event_id in cited_ids:
+        hits = [item for item in earlier if item["id"] == event_id]
+        if len(hits) != 1:
+            raise ValueError(f"host:{event_id} is not one earlier owner message or confirmed choice in the sender's log")
+        cited[event_id] = hits[0]
+    for item in cited.values():
+        if "choice" in item:
+            for later in inputs:
+                if (later["at"] > item["at"] and "choice" in later
+                        and later["choice"]["question"] == item["choice"]["question"]):
+                    raise ValueError(f"host:{item['id']} was superseded by the owner's later answer "
+                                     f"host:{later['id']} to the same question")
+    state = canonical_state()
+    recorded = {}
+    if state:
+        for sid, source in state["sources"].items():
+            if source.get("kind") == "owner" and str(source.get("reference", "")).startswith("host:"):
+                recorded.setdefault(source["reference"][5:], set()).add(sid)
+    first = min(item["at"] for item in cited.values())
+    for item in inputs:
+        if item["at"] > first and item["id"] not in cited and item["id"] not in recorded:
+            raise ValueError(f"later owner input host:{item['id']} is neither cited nor recorded in canonical "
+                             "state, so its effect on the cited direction is unknown")
+    corrections = []
+    if state:
+        cited_sources = set().union(*(recorded.get(i, set()) for i in cited))
+        by_source = {sid: ref for ref, sids in recorded.items() for sid in sids}
+        for row in state["decisions"].values():
+            if row.get("superseded_by") and set(row["resolution_sources"] or row["source_refs"]) & cited_sources:
+                current = row
+                while current.get("superseded_by"):
+                    current = state["decisions"][current["superseded_by"]]
+                binding = [c for c in state["corrections"]
+                           if c.get("collection") == "decisions" and c.get("target") == row["id"]
+                           and c.get("kind") == "supersede"]
+                refs = {by_source.get(r) for c in binding for r in c["source_refs"]}
+                refs |= {by_source.get(r) for r in current["resolution_sources"]}
+                if not refs - {None} or not (refs - {None}) <= set(cited):
+                    raise ValueError(f"canonical decision {row['id']} from the cited direction was superseded by "
+                                     f"{current['id']}; cite the owner's current answer")
+                corrections.append(f"Owner superseded decision {row['id']} ({row['question']}: {row['resolution']}) "
+                                   f"with {current['id']}: {current['resolution']}")
+        for collection in ("goals", "tasks", "constraints"):
+            for row in state[collection].values():
+                if (row.get("disposition") in ("cancelled", "retired")
+                        and set(row.get("source_refs", [])) & cited_sources):
+                    stops = [c for c in state["corrections"] if c.get("collection") == collection
+                             and c.get("target") == row["id"]]
+                    refs = {by_source.get(r) for c in stops for r in c["source_refs"]} - {None}
+                    if not refs or not refs <= set(cited):
+                        raise ValueError(f"canonical {collection[:-1]} {row['id']} from the cited direction is now "
+                                         f"{row['disposition']}; cite the owner's stop with it")
+                    corrections.append(f"Owner {row['disposition']} {collection[:-1]} {row['id']}")
+    ordered = sorted(cited.values(), key=lambda item: item["at"])
+    owners = [item["choice"]["reference"] if "choice" in item else owner_reference(item["id"], log)
+              for item in ordered]
+    statements = [item["text"] for item in ordered]
+    return owners, statements + [f"Binding canonical correction: {c}" for c in sorted(corrections)], quotes
 
 
-def relay_reference(event: dict) -> dict:
-    """Bind an agent-relayed message to the owner's own earlier words in the sender's log.
+def relay_reference(event: dict, log: list[dict]) -> dict:
+    """Bind an agent-relayed message to the owner's complete earlier direction in the sender's log.
 
     Supported seam: the host sets ``source: agent-<sender>`` and prefixes a
     ``<cross_session_message>`` header naming the sender's delegation tool call.
     The sender's local log must record that exact successful create_session or
-    send_session_message text, and each quoted passage must come from a direct
-    owner message in that log no later than the delegation. One hop only; the
-    relay grants intent scope, never host permission.
+    send_session_message text, and the host result must name this session as its
+    recipient. One hop only; the relay grants intent scope, never host permission.
     """
     data = event["data"]
     content = data.get("content")
@@ -298,11 +387,14 @@ def relay_reference(event: dict) -> dict:
         call = fields.get("source_tool_call_id", "")
         if fields.get("from_session_id") != sender or not call.strip():
             raise ValueError("the host relay header does not name the sender and its delegation call")
+        starts = [e["data"].get("sessionId") for e in log if e.get("type") == "session.start"]
+        if len(starts) != 1 or not starts[0]:
+            raise ValueError("this session's host start record is missing, so the recipient is unproven")
         try:
             sender_log = events(sender)
         except (ValueError, OSError) as exc:
             raise ValueError(f"the sender's session log is not available here ({exc})") from None
-        start, _ = tool_evidence(call, sender_log)
+        start, end = tool_evidence(call, sender_log)
         tool = start["data"].get("toolName")
         arguments = start["data"].get("arguments")
         sent = arguments.get(RELAY_TOOLS.get(tool, "")) if isinstance(arguments, dict) else None
@@ -310,24 +402,29 @@ def relay_reference(event: dict) -> dict:
             sent = sent.get("prompt")
         if tool not in RELAY_TOOLS or sent != content:
             raise ValueError("the relayed text differs from the sender's recorded delegation")
+        result = end["data"].get("result")
+        result = result.get("content") if isinstance(result, dict) else result
+        named = RELAY_RECIPIENT[tool].findall(str(result or ""))
+        if named != [starts[0]]:
+            raise ValueError("the host delegation result names a different or no recipient session")
         sent_at = timestamp(start.get("timestamp"))
         if timestamp(event.get("timestamp")) < sent_at:
             raise ValueError("the relay predates its recorded delegation")
-        owners, quotes = resolve_owner_quotes(content, sender_log, sent_at)
+        owners, statements, quotes = resolve_owner_sources(content, sender_log, sent_at)
     except ValueError as exc:
         raise ValueError(RELAY_UNSUPPORTED.format(exc)) from None
     value = {k: event.get(k) for k in ("id", "timestamp", "type")}
     value["data"] = {k: data.get(k) for k in ("content", "source")}
     return {"event_id": event["id"], "sha256": audit.digest(value),
             "attachments": [item for owner in owners for item in owner["attachments"]],
-            "relay": {"session_id": sender, "tool_call_id": call, "tool": tool,
-                      "owner_requests": owners, "excerpts": quotes}}
+            "relay": {"session_id": sender, "tool_call_id": call, "tool": tool, "recipient": starts[0],
+                      "owner_requests": owners, "excerpts": quotes, "statements": statements}}
 
 
 def owner_words(reference: dict, event: dict) -> str:
-    """The owner's own words behind a reference; a relay contributes only verified quotes."""
+    """The owner's own words behind a reference; a relay contributes its complete cited sources."""
     if "relay" in reference:
-        return "\n".join(reference["relay"]["excerpts"])
+        return "\n\n".join(reference["relay"]["statements"])
     return event["data"]["content"]
 
 
@@ -363,7 +460,7 @@ def owner_reference(event_id: str, log: list[dict], *, relay: bool = False) -> d
     event = matches[0]
     data = event["data"]
     if relay and RELAY_SOURCE.fullmatch(str(data.get("source", ""))):
-        return relay_reference(event)
+        return relay_reference(event, log)
     direct_owner_content(event)
     attachments = data.get("attachments") or []
     value = {k: event.get(k) for k in ("id", "timestamp", "type")}
@@ -885,7 +982,7 @@ def write_report(path: Path, report: dict, *, create: bool = False) -> None:
 
 
 def relay_command(args) -> int:
-    """Read-only: does a relay (received, or a coordinator's draft) carry the owner's own words?"""
+    """Read-only: does a relay (received, or a coordinator's draft) carry complete owner direction?"""
     try:
         sid = (args.session or os.environ.get("COPILOT_AGENT_SESSION_ID", "")).lower()
         session_report_path(sid)
@@ -895,7 +992,7 @@ def relay_command(args) -> int:
         if args.draft:
             text = Path(args.draft).read_text(encoding="utf-8-sig")
             try:
-                owners, quotes = resolve_owner_quotes(text, log, datetime.now(timezone.utc))
+                owners, statements, _ = resolve_owner_sources(text, log, datetime.now(timezone.utc))
             except ValueError as exc:
                 raise ValueError(RELAY_UNSUPPORTED.format(exc)) from None
         else:
@@ -907,15 +1004,15 @@ def relay_command(args) -> int:
                 print("delivery-audit: OWNER direct original owner message in this session; "
                       "no relay to verify and no host permission implied")
                 return 0
-            owners, quotes = relay["owner_requests"], relay["excerpts"]
+            owners, statements = relay["owner_requests"], relay["statements"]
     except (ValueError, OSError, KeyError, TypeError, UnicodeError) as exc:
         print(f"delivery-audit: BLOCK - {exc}", file=sys.stderr)
         return 2
-    print(f"delivery-audit: RELAY-VERIFIED {len(quotes)} owner passage(s) from "
-          f"{', '.join(o['event_id'] for o in owners)}; unquoted text remains sender guidance; "
+    print(f"delivery-audit: RELAY-VERIFIED {len(owners)} complete owner source(s) "
+          f"{', '.join(o['event_id'] for o in owners)}; other delegation text remains sender guidance; "
           "host permissions are separate and unchanged")
-    for quote in quotes:
-        print(f"OWNER \u201c{quote}\u201d")
+    for statement in statements:
+        print("OWNER " + statement.replace("\n", "\n      "))
     return 0
 
 

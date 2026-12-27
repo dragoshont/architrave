@@ -114,8 +114,8 @@ def collect_session(sid: str, turn: str | None = None, snapshot_bytes: int | Non
         if event["type"] != "user.message":
             continue
         try:
-            # A verified relay contributes only the owner's quoted words, not the sender's text.
-            reference = owner_reference(event["id"], [event], relay=True)
+            # A verified relay contributes only its complete cited owner sources, not the sender's text.
+            reference = owner_reference(event["id"], events, relay=True)
         except ValueError as exc:
             warnings.append(f"Owner attribution unavailable for {event['id']}: {exc}")
             continue

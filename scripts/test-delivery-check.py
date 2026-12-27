@@ -1045,6 +1045,8 @@ class DeliveryChecks(DeliveryFixture):
 
 COORDINATOR = "33333333-3333-4333-8333-333333333333"
 OWNER_WORDS = "Run a Windows pilot instead, clearly recorded as a platform deviation."
+CHOICE = "44444444-4444-4444-8444-444444444444"
+LATER = "55555555-5555-4555-8555-555555555555"
 HOST_TAIL = "\n\n<system_notification>\nhost preference\n</system_notification>\n\n<system_reminder>\nhost\n</system_reminder>"
 
 
@@ -1063,13 +1065,15 @@ class RelayedOwnerDirection(DeliveryFixture):
              "data": {"toolCallId": "delegate", "toolName": "create_session",
                       "arguments": {"name": "pilot", "kickoff": {"mode": "interactive", "prompt": self.kickoff}}}},
             {"type": "tool.execution_complete", "timestamp": "2026-01-01T09:55:01Z",
-             "data": {"toolCallId": "delegate", "success": True, "result": {"content": f"Created {SESSION}"}}},
+             "data": {"toolCallId": "delegate", "success": True,
+                      "result": {"content": f'Created session "pilot" (id: {SESSION}) in project "demo".'}}},
         ]
         self.write_log(COORDINATOR, self.coordinator)
         self.relay = {"id": "relay", "timestamp": "2026-01-01T09:59:00Z", "type": "user.message",
                       "data": {"content": self.kickoff, "source": f"agent-{COORDINATOR}",
                                "transformedContent": self.envelope(COORDINATOR, "delegate") + self.kickoff}}
-        self.log.insert(0, self.relay)
+        self.log[:0] = [{"id": "start", "type": "session.start", "timestamp": "2026-01-01T09:58:00Z",
+                         "data": {"sessionId": SESSION}}, self.relay]
         self.write_log(SESSION, self.log)
 
     @staticmethod
@@ -1137,7 +1141,7 @@ class RelayedOwnerDirection(DeliveryFixture):
 
     def test_ambiguous_or_later_owner_event_is_rejected(self):
         self.write_log(COORDINATOR, self.coordinator + [self.coordinator[0]])
-        self.assert_unverifiable("is not in an earlier direct owner message")
+        self.assert_unverifiable("original owner event is absent or ambiguous")
         later = dict(self.coordinator[0], timestamp="2026-01-01T09:56:00Z")
         self.write_log(COORDINATOR, [later] + self.coordinator[1:])
         self.assert_unverifiable("is not in an earlier direct owner message")
@@ -1148,27 +1152,146 @@ class RelayedOwnerDirection(DeliveryFixture):
         return {"id": event_id, "timestamp": when, "type": "user.message",
                 "data": {"content": text, "transformedContent": text + HOST_TAIL}}
 
-    def test_revoked_or_superseded_owner_direction_is_stale(self):
-        cases = {
-            "revoked after delegation": ("2026-01-01T09:57:00Z", "Cancel the Windows pilot, we ship Linux first."),
-            "revoked before delegation": ("2026-01-01T09:52:00Z", "Never mind that, keep the current platform."),
-            "reworded without cue": ("2026-01-01T09:57:00Z",
-                                     "Run a Linux pilot, clearly recorded as a platform deviation."),
-        }
-        for name, (when, text) in cases.items():
-            with self.subTest(name):
-                self.write_log(COORDINATOR, self.coordinator + [self.owner_says("owner-later", when, text)])
-                self.assert_unverifiable(r"a later owner message \(owner-later\) may revoke or supersede")
+    @property
+    def original(self):
+        return f"Implement #89. Owner decision verbatim: \u201c{OWNER_WORDS}\u201d Use isolated worktree."
 
-    def test_unrelated_later_direction_and_repeated_standing_text_do_not_revoke(self):
-        standing = "Never invent prerequisites; hold off on deploys until approved."
-        self.coordinator[0] = self.owner_says("owner-decision", "2026-01-01T09:50:00Z",
-                                              f"{standing}\n{OWNER_WORDS}")
-        later = [self.owner_says("owner-later", "2026-01-01T09:57:00Z",
-                                 f"{standing}\nAlso add a changelog entry for #89."),
-                 self.owner_says("owner-again", "2026-01-01T09:58:00Z", OWNER_WORDS)]
-        self.write_log(COORDINATOR, self.coordinator + later)
-        self.assertEqual(self.relay_reference()["relay"]["excerpts"], [OWNER_WORDS])
+    def redelegate(self, text, events=(), position=None):
+        self.kickoff = text
+        self.coordinator[2]["data"]["arguments"]["kickoff"]["prompt"] = text
+        items = list(self.coordinator)
+        items[position if position is not None else len(items):0] = list(events)
+        self.write_log(COORDINATOR, items)
+        self.relay["data"]["content"] = text
+        self.relay["data"]["transformedContent"] = self.envelope(COORDINATOR, "delegate") + text
+        self.write_log(SESSION, self.log)
+
+    def choice(self, event_id, call, answer, when="2026-01-01T09:52:00Z", actor="human_response"):
+        question = "Which platform should the pilot target?"
+        schema = {"properties": {"platform": {"type": "string", "enum": ["Windows", "Linux"]}}}
+        return [
+            {"type": "tool.execution_start", "timestamp": when,
+             "data": {"toolCallId": call, "toolName": "ask_user",
+                      "arguments": {"message": question, "requestedSchema": schema}}},
+            {"id": event_id, "type": "human_response.recorded", "timestamp": when,
+             "data": {"requestId": "req-" + call, "toolCallId": call, "actor": actor,
+                      "response": {"responseKind": "ask_user", "content": {"platform": answer},
+                                   "message": question, "requestedSchema": schema}}},
+            {"type": "tool.execution_complete", "timestamp": when,
+             "data": {"toolCallId": call, "success": True, "result": {"content": f"platform: {answer}"}}},
+        ]
+
+    def canonical(self, *commands):
+        sys.path.insert(0, str(ROOT / "harness"))
+        from lifecycle import StateStore
+
+        prior = os.getcwd()
+        os.chdir(self.repo)
+        self.addCleanup(os.chdir, prior)
+        store = StateStore(self.repo)
+        store.initialize("demo")
+        for number, (operation, payload) in enumerate(commands):
+            store.apply(dict(project_id="demo", command_id=f"c{number}", expected_revision=number,
+                             operation=operation, payload=payload))
+
+    def test_confirmed_choice_binds_whole_question_options_and_answer(self):
+        self.redelegate(f"Implement the pilot per owner choice host:{CHOICE}.",
+                        self.choice(CHOICE, "ask-1", "Linux"), position=2)
+        statement = self.relay_reference()["relay"]["statements"][0]
+        for part in ("Which platform", '"enum": ["Windows", "Linux"]', 'Owner answer: {"platform": "Linux"}'):
+            self.assertIn(part, statement)
+
+    def test_choice_without_supported_host_evidence_is_rejected(self):
+        forged = self.choice(CHOICE, "ask-1", "Linux", actor="assistant")
+        unlinked = self.choice(CHOICE, "ask-1", "Linux")[1:]
+        for name, events in (("assistant result", forged), ("no ask_user call", unlinked),
+                             ("assistant message", [{"id": CHOICE, "type": "assistant.message",
+                                                     "timestamp": "2026-01-01T09:52:00Z",
+                                                     "data": {"content": "Owner chose Linux."}}])):
+            with self.subTest(name):
+                self.redelegate(f"Owner choice host:{CHOICE}.", events, position=2)
+                self.assert_unverifiable(f"host:{CHOICE} is not one earlier owner message or confirmed choice")
+        coordinated = self.choice(CHOICE, "ask-1", "Linux") + [
+            {"id": "upstream", "timestamp": "2026-01-01T09:40:00Z", "type": "user.message",
+             "data": {"content": "x", "source": f"agent-{REVIEWER}"}}]
+        self.redelegate(f"Owner choice host:{CHOICE}.", coordinated, position=2)
+        self.assert_unverifiable("is not one earlier owner message or confirmed choice")
+
+    def test_superseded_or_later_owner_input_makes_relay_stale(self):
+        later_answer = self.choice(LATER, "ask-2", "Windows", when="2026-01-01T09:57:00Z")
+        self.redelegate(f"Owner choice host:{CHOICE}.", self.choice(CHOICE, "ask-1", "Linux") + later_answer,
+                        position=2)
+        self.assert_unverifiable(f"superseded by the owner's later answer host:{LATER}")
+        self.redelegate(self.original, [self.owner_says(LATER, "2026-01-01T09:57:00Z", "Pause that, wait for me.")])
+        self.assert_unverifiable(f"later owner input host:{LATER} is neither cited nor recorded")
+
+    def test_canonical_supersession_binds_until_cited_and_unrelated_decision_does_not(self):
+        stop = self.owner_says(LATER, "2026-01-01T09:53:00Z", "Use Linux for the pilot after all.")
+        self.redelegate(self.original, [stop], position=2)
+        source = lambda sid, event: ("record_source", dict(id=sid, kind="owner", reference=f"host:{event}",
+                                                           excerpt="x", available=True))
+        task = lambda tid: dict(id=tid, goal_id="g", title=tid, source_refs=["s1"], depends_on=[], criteria=[],
+                                progress="", disposition="active", activation="automatic", paths=[])
+        question = lambda did, tid, src: ("record_question", dict(
+            id=did, question="Platform?", alternatives=["Windows", "Linux"], affected=[tid], source_refs=[src],
+            resolution=None, resolution_sources=[]))
+        self.canonical(
+            source("s1", "owner-decision"), source("s2", LATER),
+            ("record_request", dict(goal=dict(id="g", outcome="pilot", source_refs=["s1"], disposition="active"),
+                                    tasks=[task("pilot"), task("docs")], criteria=[], constraints=[])),
+            question("d1", "pilot", "s1"), ("resolve_decision", dict(id="d1", resolution="Windows", source_refs=["s1"])),
+            question("d2", "pilot", "s2"), ("resolve_decision", dict(id="d2", resolution="Linux", source_refs=["s2"])),
+            ("supersede_decision", dict(id="d1", replacement="d2", source_refs=["s2"])),
+            question("d3", "docs", "s2"), ("resolve_decision", dict(id="d3", resolution="Linux", source_refs=["s2"])))
+        self.assert_unverifiable("decision d1 from the cited direction was superseded by d2")
+        self.redelegate(self.original + f" Correction host:{LATER}.", [stop], position=2)
+        statements = self.relay_reference()["relay"]["statements"]
+        self.assertEqual(statements[-1], "Binding canonical correction: Owner superseded decision d1 "
+                                         "(Platform?: Windows) with d2: Linux")
+
+    def test_canonical_scoped_stop_stays_binding_without_revival(self):
+        stop = self.owner_says(LATER, "2026-01-01T09:53:00Z", "Stop the pilot task for now.")
+        self.redelegate(self.original, [stop], position=2)
+        self.canonical(
+            ("record_source", dict(id="s1", kind="owner", reference="host:owner-decision", excerpt="x", available=True)),
+            ("record_source", dict(id="s2", kind="owner", reference=f"host:{LATER}", excerpt="x", available=True)),
+            ("record_request", dict(goal=dict(id="g", outcome="pilot", source_refs=["s1"], disposition="active"),
+                                    tasks=[dict(id="pilot", goal_id="g", title="pilot", source_refs=["s1"],
+                                                depends_on=[], criteria=[], progress="", disposition="active",
+                                                activation="automatic", paths=[])],
+                                    criteria=[], constraints=[])),
+            ("apply_correction", dict(collection="tasks", target="pilot", changes={"disposition": "cancelled"},
+                                      source_refs=["s2"], kind="cancel")))
+        self.assert_unverifiable("task pilot from the cited direction is now cancelled")
+        self.redelegate(self.original + f" Stop host:{LATER}.", [stop], position=2)
+        self.assertEqual(self.relay_reference()["relay"]["statements"][-1],
+                         "Binding canonical correction: Owner cancelled task pilot")
+
+    def test_unrelated_recorded_clarification_does_not_revoke_scope(self):
+        clarification = self.owner_says(LATER, "2026-01-01T09:57:00Z", "Also add a changelog entry for #89.")
+        self.redelegate(self.kickoff, [clarification])
+        self.canonical(("record_source", dict(id="s1", kind="owner", reference="host:owner-decision",
+                                              excerpt="x", available=True)),
+                       ("record_source", dict(id="s2", kind="owner", reference=f"host:{LATER}",
+                                              excerpt="x", available=True)))
+        self.assertEqual(self.relay_reference()["relay"]["statements"], [OWNER_WORDS])
+
+    def test_clipped_quote_omitting_a_condition_is_rejected_and_whole_sentence_carries_it(self):
+        owner = "Run a Windows pilot, but only after the backup check passes. Keep Linux untouched."
+        self.coordinator[0] = self.owner_says("owner-decision", "2026-01-01T09:50:00Z", owner)
+        self.redelegate("Owner said \u201cRun a Windows pilot\u201d now.")
+        self.assert_unverifiable("clips an owner sentence")
+        self.redelegate("Owner said \u201cRun a Windows pilot, but only after the backup check passes.\u201d")
+        self.assertEqual(self.relay_reference()["relay"]["statements"], [owner])
+
+    def test_relay_to_a_different_recipient_or_without_start_record_is_rejected(self):
+        self.coordinator[3]["data"]["result"]["content"] = f'Created session "pilot" (id: {REVIEWER}).'
+        self.write_log(COORDINATOR, self.coordinator)
+        self.assert_unverifiable("names a different or no recipient session")
+        self.coordinator[3]["data"]["result"]["content"] = f'Created session "pilot" (id: {SESSION}).'
+        self.write_log(COORDINATOR, self.coordinator)
+        del self.log[0]
+        self.assert_unverifiable("recipient is unproven")
 
     def test_unavailable_sender_log_is_reported_once_as_unsupported_transfer(self):
         (check.session_report_path(COORDINATOR).parents[1] / "events.jsonl").unlink()
@@ -1180,7 +1303,7 @@ class RelayedOwnerDirection(DeliveryFixture):
 
         owners = session_audit.collect_session(SESSION)["owners"]
         self.assertEqual([(o["event_id"], o["text"]) for o in owners],
-                         [("relay", OWNER_WORDS), ("owner-event", self.log[1]["data"]["content"])])
+                         [("relay", OWNER_WORDS), ("owner-event", self.log[2]["data"]["content"])])
 
     def test_relay_check_command_verifies_received_relay_and_coordinator_draft(self):
         result = self.command("--relay-check", "--request", "relay")
@@ -1200,7 +1323,7 @@ class RelayedOwnerDirection(DeliveryFixture):
              "--relay-check", "--session", COORDINATOR, "--draft", str(draft)],
             capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(coordinator.returncode, 2)
-        self.assertIn("quotes no owner instruction", coordinator.stderr)
+        self.assertIn("quotes or cites no owner instruction", coordinator.stderr)
 
 
 if __name__ == "__main__":

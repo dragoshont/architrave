@@ -58,7 +58,7 @@ No private message contents are copied into source control.
 ### Owner direction carried from a coordinator
 
 A delegated session can cite the coordinator's kickoff or follow-up message as
-`--request` when the owner's own words can be traced through the actual
+`--request` when the owner's own direction can be traced through the actual
 supported Copilot relay. It is verified, not trusted, and only when all of
 these hold:
 
@@ -68,39 +68,57 @@ these hold:
 2. The sender's local `events.jsonl` has exactly one successful
    `create_session` (kickoff prompt) or `send_session_message` call with that
    ID, and its text is byte-identical to the relayed content.
-3. Each passage in curly or straight double quotes of four or more words
-   appears verbatim (whitespace-normalized) in a direct owner message in the
-   sender's log no later than that call. Identical owner wording repeated
-   across messages binds the latest such statement. One hop only.
-4. No later direct owner message in the sender's log, before or after the
-   delegation and read live at check time, may revoke or supersede a quoted
-   passage. Standing text the later message repeats from the quoted message
-   (a habitual preamble) is ignored. The rest fails the relay when it has an
-   explicit revocation cue (`cancel`, `revoke`, `withdraw`, `never mind`,
-   `scratch that`, `instead`, `no longer`, `hold off`, `on hold`, `stop
-   that`, `don't proceed` and similar) or rewords most of a passage's content
-   words without repeating it.
+3. The host's result for that call names this session as the recipient
+   (`(id: <uuid>)` for `create_session`, `Session ID: <uuid>.` for
+   `send_session_message`), matching this session's single `session.start`.
+4. The delegation names at least one owner source no later than the call,
+   one hop only:
+   - a quoted passage (curly or straight double quotes, four or more words)
+     of whole sentences or lines of a direct owner message. A clipped clause
+     that drops the rest of its sentence fails; or
+   - `host:<event uuid>` citing a direct owner message or a confirmed choice.
+     A confirmed choice is the host's `human_response.recorded` event with
+     actor `human_response` and responseKind `ask_user`, tied to exactly one
+     successful `ask_user` call. It counts only in a sender no other session
+     coordinates, because the host record does not show whether an agent
+     supplied an answer relayed into a coordinated session.
+5. Each cited source is still current, read live at check time:
+   - a confirmed choice must be the latest answer to that exact question and
+     options;
+   - every later owner input (a direct message or confirmed choice after the
+     earliest cited source) must be cited too, or be recorded as an owner
+     source (`reference: host:<event uuid>`) in the caller repository's
+     selected `.architrave/state.yaml`;
+   - when a canonical decision resolved from a cited source was superseded,
+     or a goal, task or constraint it sourced was cancelled or retired, the
+     owner sources of that correction must also be cited. A canonical decision
+     or correction that touches no cited source is unrelated and changes
+     nothing.
 
-The reference binds the relay event, the sender call and the owner references
-(including their attachments). Only the quoted owner passages are owner
-authority. Unquoted coordinator text stays sender guidance. Any unresolved
-quote fails the whole reference, as do a paraphrase, a pasted "the user
-approved" claim, assistant-authored scope, a later or system message, a
-duplicate owner or call ID, altered relay text, a forged header and an
-unavailable sender log (for example a cloud or remote coordinator).
-Coordinators should put non-owner literals in backticks, not quotes.
-A withdrawal through a relay must quote those verified passages.
+The reference binds the relay event, sender call, recipient and owner
+references (including their attachments). The owner authority is each cited
+source whole, in host order: the complete owner message, or the question,
+options and answer of a confirmed choice. So conditions, exclusions and order
+travel with it, followed by any binding canonical correction. A quote is only
+a locator. Other coordinator text stays sender guidance. Any unresolved source
+fails the whole reference, as do a paraphrase, a pasted "the user approved"
+claim, an assistant message or tool result, a later or system message, a
+duplicate owner, choice or call ID, altered relay text, a forged header, a
+different recipient, a missing start record and an unavailable sender log
+(for example a cloud or remote coordinator). Coordinators should put non-owner
+literals in backticks, not quotes. A withdrawal through a relay must quote
+words from those verified sources.
 
 Relay acceptance is opt-in per consumer. Delivery declarations, checks,
 amendments, withdrawals, pauses and `session-audit` use it. Protected
 approvals such as learning policy changes keep the strict same-session owner
 rule. A verified relay carries intent scope only: it never grants, implies or
 replaces a host permission. A host approval prompt or denial stays binding.
-Stale direction fails closed: the sender quotes the owner's current
-direction, or brings the conflict to the owner only if it is a genuinely new
-decision. Detection is deterministic, not semantic entailment. A
-contradiction with neither a cue nor shared wording is still left to the
-independent reviewer, who compares newer owner direction.
+Staleness is decided by host identity and canonical supersession, never by
+wording. When the check cannot prove the transfer, it names the unsupported
+link once. The coordinator then cites or canonically records the owner input
+it already has; it brings only a genuinely new decision to the owner, who is
+never asked to repeat unchanged scope.
 
 Check transfer early with the read-only command (exit 0 verified, 2 blocked):
 
