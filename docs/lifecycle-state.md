@@ -127,7 +127,8 @@ New active intent needs an available reported owner source.
 | `select_output` | Explicitly select an integrated producer attempt and optionally current qualification checks; not inferred from timestamps or insertion order |
 | `request_stop`, `observe_attempt` | Distinguish requested stop, acknowledgement and observed terminal execution |
 | `record_result` | Retain immutable result/artifact and exact reported subject identity, including late/stale candidates |
-| `record_evidence` | Criterion fingerprint, checked subject/attempt, artifact, method, result, observed time and limitations |
+| `record_evidence` | Criterion fingerprint, checked subject/attempt, artifact, method, result, observed time and limitations; optional teardown `finalization` or explicit `carried_from` provenance |
+| `finalize_evidence` | One-time teardown acknowledgement (`completed`/`failed`) for an actual check whose body result was recorded first |
 | `record_operation`, `observe_operation` | Persist external intention before host action; record unknown outcome and target reconciliation |
 | `integrate_candidate` | Record observed integration of an applicable completed result; return recorded-check qualification separately; never runs git |
 | `resolve_import`, `reconcile_location` | Sourced migration resolution or verified closed-owner handoff |
@@ -257,6 +258,60 @@ unlinked failures remain unresolved. These are reported execution/artifact
 references, not authenticated host proof: the host must retain and verify the
 actual run. For old unbound checks, produce a new fully bound subject rather than
 inventing the old environment. No universal acceptance barrier is introduced.
+
+### Finalized checks and revision-bound reuse
+
+A case body exiting is not a finalized check. A bound check qualifies only after
+its own teardown acknowledgement: `finalization: {"outcome": "completed" |
+"failed", "reference": "...", "observed_at": "..."}`, supplied with
+`record_evidence` when the runner already observed process/module teardown, or
+later through `finalize_evidence` (worker-allowed, one-time, identical replay
+only). The reference must differ from the body artifact. Without it a pass is
+`unfinalized`; a failed teardown makes that check `fail` while the recorded body
+result stays as observed. Interrupted or restarted runs keep the unfinalized
+receipt visible; redo only that unfinished scope. Legacy checks recorded before
+this extension are never inferred finalized.
+
+A passing check also needs its full identity before it qualifies: `selector`,
+`scope` (`focused` or `integrated`), `relevant_source`, `config` (gate
+config/policy) and `oracle`, beside `name` and `environment`. A pass missing any
+of them is `held` (partial identity), never qualified; failures and failed
+teardown still count as `fail`. To reuse an unaffected result on another candidate, record a new
+evidence row for that attempt/identity with `carried_from: "<actual-run-id>"`.
+Admission requires the origin to be an actual run (not itself a carry), finalized
+`completed`, currently applicable, not superseded and undisputed, with the same
+criterion/inputs, artifact, result and identical full check identity. The carry
+derives its status from the origin: a later unlinked origin failure or a linked
+origin rerun makes the carry `held`, never reclassified; carry the new run and
+link `supersedes` to retire the old carry. Changed criteria still stale it. The
+reported `relevant_source` digest is the caller's claim of what the check depends
+on; the API compares it exactly and does not compute or authenticate it.
+
+`gate_runner.py checks` (without `--quick`) and `backend-checks` accept
+`--evidence <file> [--scope focused|integrated]` (default `focused`). On POSIX
+each recipe then runs in its own process group with stdin from `/dev/null`;
+Ctrl-C is forwarded to that group before the usual stdlib cancellation. After the
+recipe exits, an empty group is teardown `completed`; any remaining member makes
+the recipe FAIL with teardown `failed` (no processes are killed). Elsewhere
+teardown is `unobserved` and no `finalization` is written, so the check stays
+`unfinalized`. Each receipt row gives `result`, `artifact` (output digest),
+`check` (gate name, selector, environment, scope, config digest of
+`architrave.config.json` plus the gate runner, oracle and `relevant_source`) and
+`finalization`, which map directly to `record_evidence`. The recorder adds the
+criterion, inputs, attempt, candidate identity, method and limitations.
+`relevant_source` is the whole-worktree identity observed before the recipes
+ran: the HEAD tree when clean, else HEAD plus diff and untracked content,
+excluding the receipt and `.architrave/state.*`. It is omitted (so the check is
+`held`) when the config is not tracked by an enclosing git repository. Narrower
+relevance remains a caller claim. A cancelled run writes no receipt. Without
+`--evidence`, the gate behaves as before and its PASS is not finalized evidence.
+
+Statuses are ordered `conflict`, `fail`, `unavailable`, `held`, `unknown`,
+`unfinalized`, `pass`; each check lists per-evidence `proof_status`. Scope is
+part of comparable identity, so a focused check never merges with an integrated
+one. For an `integration` criterion, a passing result without an `integrated`
+check is `unavailable`. No elapsed-time cutoff, check skip or second ledger is
+introduced; cancellation, resource policy and stored evidence remain unchanged.
 
 ### Filesystem-aware ownership
 
