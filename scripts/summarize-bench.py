@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from collections import defaultdict
 from pathlib import Path
@@ -57,11 +58,16 @@ def percentile(values: list[float | int], fraction: float) -> float | None:
 
 
 def summarize(items: list[dict[str, Any]]) -> str:
+    if any("matched" in row or "evidence_kind" in row for row in items):
+        raise ValueError("matched evidence requires --plan and cannot be pooled with batch results")
     groups: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     for row in items:
         groups[(row.get("scenario", ""), row.get("arm", ""))].append(row)
 
-    lines = ["# Architrave Benchmark Summary", ""]
+    lines = ["# Architrave Benchmark Summary", "",
+             "Batch measurements are descriptive, not matched governance or speedup evidence.", ""]
+    if not items:
+        return "\n".join(lines + ["No observed results; no speedup can be inferred.", ""])
     lines.append("| Scenario | Arm | Requested binding | Control observability | n | pass % | median ms | p90 ms | variance ms | durable evidence | outcome % (all rows) | human interventions | false PASS | repeated work | timeouts |")
     lines.append("|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
     for (scenario, arm), group in sorted(groups.items()):
@@ -128,12 +134,85 @@ def summarize(items: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+def summarize_matched(items: list[dict[str, Any]], plan: dict[str, Any]) -> str:
+    digest = plan.get("plan_sha256")
+    payload = {key: value for key, value in plan.items() if key != "plan_sha256"}
+    actual = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    if plan.get("kind") != "matched-plan" or digest != actual:
+        raise ValueError("invalid matched plan or plan digest")
+    expected = {(c["scenario"], c["arm"], c["repeat"]): c for c in plan["cells"]}
+    replay_cases = {row["scenario"] for row in plan["offline_controls"]}
+    seen = set()
+    replay_seen = set()
+    lines = ["# Matched Copilot evidence", ""]
+    observations = []
+    replays = []
+    for row in items:
+        key = (row["scenario"], row["arm"], row["repeat"])
+        label = f"`{key[0]}` / `{key[1]}` / repeat {key[2]}"
+        record = row.get("matched") or {}
+        if record.get("plan_sha256") != digest or not record.get("reason") or not record.get("evidence"):
+            raise ValueError(f"{label}: missing matching plan, reason or evidence")
+        outcome = record.get("outcome")
+        if row.get("evidence_kind") == "deterministic-replay":
+            if (key[0] not in replay_cases or key[1:] != ("offline", 0) or key in replay_seen
+                    or record.get("position") is not None or outcome not in {"accepted", "rejected", "unavailable", "non-reproduction"}
+                    or row["passed"] != (outcome == "accepted")):
+                raise ValueError(f"{label}: unplanned, duplicate or invalid deterministic replay")
+            replay_seen.add(key)
+            replays.append(f"- {label}: {outcome} — {record['reason']}")
+            continue
+        if row.get("evidence_kind") != "real-agent" or key not in expected or key in seen:
+            raise ValueError(f"{label}: non-matched, unplanned or duplicate real-agent row")
+        seen.add(key)
+        cell = expected[key]
+        if any(record.get(field) != cell[field] for field in ("variant", "position")):
+            raise ValueError(f"{label}: variant or order differs from plan")
+        if (outcome not in {"accepted", "rejected", "non-reproduction", "unavailable", "non-equivalent"}
+                or (outcome == "non-equivalent") != (cell["status"] == "non-equivalent")
+                or row["passed"] != (outcome == "accepted")):
+            raise ValueError(f"{label}: outcome conflicts with the planned cell or pass flag")
+        metrics = record["metrics"]
+        accepted_ms = metrics["time_to_accepted_ms"]
+        review = record["acceptance"]
+        if outcome == "accepted" and (
+            not review or review.get("verdict") != "accept" or not review.get("evidence")
+            or not review.get("subject_sha256") or not review.get("reviewer") or not review.get("producer")
+            or review["reviewer"] == review["producer"] or metrics["correctness"] is not True
+            or type(accepted_ms) is not int or accepted_ms < 0
+        ):
+            raise ValueError(f"{label}: accepted outcome lacks independent exact-subject review or timing")
+        if outcome != "accepted" and accepted_ms is not None:
+            raise ValueError(f"{label}: non-accepted outcome has an accepted time")
+        observations.append(
+            f"- {label} ({cell['variant']}, position {cell['position']}): **{outcome}** — {record['reason']}"
+            f"; metrics: `{json.dumps(metrics, sort_keys=True)}`"
+        )
+    eligible = {key for key, cell in expected.items() if cell["status"] == "planned"}
+    lines += [
+        f"Observed eligible cells: {len(seen & eligible)}/{len(eligible)}. "
+        f"Planned non-equivalent cells: {len(expected) - len(eligible)}.",
+        "No speedup is inferred. An accepted time is descriptive until matched identities, "
+        "eligibility, independent acceptance and negative outcomes are audited across the full plan.",
+        "", "## Real-agent outcomes", "",
+        *(observations or ["No observed real-agent results."]),
+        "", "## Deterministic replay (not real-agent evidence)", "",
+        *(replays or ["No replay results."]), "",
+    ]
+    return "\n".join(lines)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("results", type=Path)
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--plan", type=Path, help="review evidence against the saved offline matched plan")
     args = parser.parse_args()
-    text = summarize(rows(args.results))
+    try:
+        items = rows(args.results)
+        text = summarize_matched(items, json.loads(args.plan.read_text(encoding="utf-8"))) if args.plan else summarize(items)
+    except (KeyError, ValueError) as exc:
+        parser.exit(2, f"invalid benchmark evidence: {exc}\n")
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(text, encoding="utf-8")

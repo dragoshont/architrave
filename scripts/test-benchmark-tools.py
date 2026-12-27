@@ -395,14 +395,41 @@ class BenchmarkExecutionTests(unittest.TestCase):
         self.assertEqual(metrics["question_metric_basis"], "lexical-mentions-not-necessity")
         self.assertIsNone(metrics["question_necessity"])
 
-    def test_unattended_question_behavior_is_unchanged(self) -> None:
-        command = BENCH.copilot_command(
-            {"runner": "copilot"}, Path("worktree"), "task", Path("session.md")
-        )
-        self.assertIn("--no-ask-user", command)
-        self.assertIn("Do not ask the user for confirmation", BENCH.prompt_for(
-            {"id": "test", "lane": "knowledge", "prompt": "task"}, {}, 0
-        ))
+    def test_bypass_is_explicit_and_cannot_be_used_for_governance(self) -> None:
+        args = Path("worktree"), "task", Path("session.md")
+        command = BENCH.copilot_command({"runner": "copilot"}, *args)
+        for flag in ("--allow-all", "--no-ask-user"):
+            self.assertNotIn(flag, command)
+        arm = {"runner": "copilot", "allowAll": True, "noAskUser": True}
+        with self.assertRaisesRegex(ValueError, "non-governance"):
+            BENCH.copilot_command(arm, *args)
+        arm["profile"] = "non-governance"
+        self.assertIn("--no-ask-user", BENCH.copilot_command(arm, *args))
+        self.assertIn("--allow-all", BENCH.copilot_command(arm, *args))
+        with self.assertRaisesRegex(ValueError, "domain profile"):
+            BENCH.copilot_command(arm, *args, {"oracle": "test"})
+
+    def test_matched_summary_keeps_negative_and_replay_results_separate(self) -> None:
+        suite = BENCH.load_config(ROOT / "benchmarks/scenarios.json")["matched"]
+        plan = BENCH.matched_plan(suite, 1)
+        cell = next(c for c in plan["cells"] if c["scenario"] == "finalized-check-reuse")
+        record = dict(plan_sha256=plan["plan_sha256"], variant=cell["variant"],
+                      position=cell["position"], outcome="non-reproduction", reason="No host event",
+                      evidence=["local observation"], acceptance=None,
+                      metrics={"time_to_accepted_ms": None, "correctness": None})
+        row = dict(scenario=cell["scenario"], arm=cell["arm"], repeat=cell["repeat"],
+                   passed=False, evidence_kind="real-agent", matched=record)
+        replay = dict(row, arm="offline", repeat=0, passed=True, evidence_kind="deterministic-replay",
+                      matched=dict(record, position=None, outcome="accepted", reason="Replay passed"))
+        summary = SUMMARY.summarize_matched([row, replay], plan)
+        self.assertIn("Observed eligible cells: 1/", summary)
+        self.assertIn("**non-reproduction**", summary)
+        self.assertIn("No speedup is inferred", summary)
+        self.assertIn("Replay passed", summary.split("## Deterministic replay")[1])
+        with self.assertRaisesRegex(ValueError, "independent"):
+            SUMMARY.summarize_matched([dict(row, passed=True, matched=dict(record, outcome="accepted"))], plan)
+        with self.assertRaisesRegex(ValueError, "cannot be pooled"):
+            SUMMARY.summarize([row])
 
     def test_scenario_validation_can_skip_only_unavailable_external_repositories(self) -> None:
         config = {

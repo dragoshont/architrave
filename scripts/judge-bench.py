@@ -586,6 +586,9 @@ def main() -> int:
 
     if args.effort and (not args.model or args.model == "auto"):
         raise SystemExit("controlled judge effort requires an explicit non-auto model")
+    results = read_rows(args.results)
+    if any("matched" in row or "evidence_kind" in row for row in results):
+        raise SystemExit("matched results require independent, subject-bound acceptance; the batch LLM judge is not an acceptance path")
     require_copilot_judge_capabilities(effort_required=bool(args.effort))
     scenarios = scenario_map(read_json(args.scenarios))
     rubric = args.rubric.read_text(encoding="utf-8")
@@ -601,7 +604,7 @@ def main() -> int:
                         done.add(stored_judge_identity(stored))
     count = 0
     with args.out.open("a", encoding="utf-8") as handle:
-        for row in read_rows(args.results):
+        for row in results:
             evidence = benchmark_evidence(row, scenarios[row["scenario"]], args.excerpt_chars)
             evidence_digest = evidence_sha256(evidence)
             key = judge_identity(row, args.judge_family, args.model, args.effort, rubric_sha256, evidence_digest)
