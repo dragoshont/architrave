@@ -26,6 +26,17 @@ children/reviewers reuse their parent's scope.
 Never add approval stages for authorized work. Honor host permissions, stops
 and scoped grants.
 
+Default to immediate ownership-aware diagnosis for coordinator and implementers:
+reproduce the exact obstacle before escalating, gather minimal identity/creation
+owner/project/attempt/authority evidence, and use the least-disruptive scoped
+correction. Follow execution policy's Ownership-aware problem management and
+`systematic-debugging`; `python harness/architrave_cli.py diagnose` is read-only
+preflight, never cleanup authority. Preserve unrelated/unknown resources and real
+denials; revalidate ownership against reuse, reconcile prior effects, independently
+verify recovery and resume original acceptance. Unknown inspection and pending
+tests are runnable permitted preflight; route misowned blockers and continue
+eligible work instead of arbitrary waits or repeated broad checks.
+
 Plugin-only use does not require repo initialization. Read
 `architrave.config.json` if present; never create config, gates or Runs for
 missing adoption. Do not preload every pack; load only relevant sources.

@@ -105,6 +105,9 @@ def main(argv: list[str] | None = None) -> int:
     if arguments[:1] == ["session-audit"]:
         from session_audit import main as audit_cli
         return audit_cli(arguments[1:])
+    if arguments[:1] == ["diagnose"]:
+        from problem_management import cli as problem_cli
+        return problem_cli(arguments[1:])
     if arguments[:1] == ["architecture"]:
         from architecture_adapter import cli as architecture_cli
         return architecture_cli(arguments[1:])
@@ -120,6 +123,8 @@ def main(argv: list[str] | None = None) -> int:
     runtime.add_argument("arguments", nargs=argparse.REMAINDER)
     audit = subparsers.add_parser("session-audit", help="outcome and approach audit of selected real host sessions")
     audit.add_argument("arguments", nargs=argparse.REMAINDER)
+    diagnosis = subparsers.add_parser("diagnose", help="bounded ownership-aware read-only obstacle diagnosis")
+    diagnosis.add_argument("arguments", nargs=argparse.REMAINDER)
     architecture = subparsers.add_parser("architecture", help="optional restricted Structurizr and Python checks")
     architecture.add_argument("arguments", nargs=argparse.REMAINDER)
     run_validation = subparsers.add_parser("validate-run")

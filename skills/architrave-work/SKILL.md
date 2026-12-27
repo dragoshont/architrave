@@ -52,6 +52,18 @@ skill's reported directory (`../..`), not repository cwd or guessed caches.
   path scope, exact requirement, evidence, minimal remedy, what it blocks) and
   continue independent assigned work. The parent routes it (execution policy,
   Delegation).
+- Default to deep ownership-aware problem management before escalating a blocker.
+  Reproduce the exact obstacle immediately; gather minimal resource identity,
+  creation/attempt owner, project, logs and existing authority. Use
+  `systematic-debugging` and execution policy's Ownership-aware problem management;
+  `python harness/architrave_cli.py diagnose` supplies bounded read-only preflight.
+  Distinguish owned stale disposable, unrelated, unknown/unsupported and actual
+  denial. Labels/PIDs/same user are not cleanup authority. Revalidate identity and
+  grants before correcting only known owned disposable resources, or choose a free
+  local alternative within the existing contract. Never stop/delete unrelated or
+  unknown resources. Reconcile possible prior effects; independently verify recovery
+  and resume original acceptance. Pending tests/unknown inspection are runnable
+  permitted preflight; preserve real denials/stops and continue eligible work.
 - Preparation is not implementation. When ownership is held, send readiness once
   and yield for the parent's release; do not keep an idle worker alive with
   shell sleeps, repeated reads or repeated held-status messages. Automatic

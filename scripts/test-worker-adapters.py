@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 from pathlib import Path
 import subprocess
 import sys
@@ -188,11 +189,39 @@ class WorkerAdapterTests(unittest.TestCase):
         self.assertIn("This packet grants no permission.", prompt)
         self.assertIn("Excluded: writes outside mutable paths, including shared lifecycle state", prompt)
         self.assertIn("Only the coordinator updates shared authority", prompt)
+        self.assertIn("Diagnose obstacles immediately, before escalating", prompt)
+        self.assertIn("creation/attempt owner", prompt)
+        self.assertIn("pending tests are runnable", prompt)
+        self.assertIn("Never stop/delete unrelated or unknown resources", prompt)
 
         read_only = render_prompt({**packet, "mutablePaths": [], "contextBundle": ["README.md"]})
         self.assertIn("Baseline revision: (not supplied by the coordinator; report as unknown)", read_only)
         self.assertIn("Source and contract paths: README.md", read_only)
         self.assertIn("Mutable paths: (read-only)", read_only)
+
+    def test_failed_worker_retains_original_failure_and_read_only_resource_diagnosis(self) -> None:
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            port = listener.getsockname()[1]
+            command = [sys.executable, "-c",
+                       "import socket,sys; s=socket.socket()\ntry:\n"
+                       f" s.bind(('127.0.0.1', {port}))\nexcept OSError:\n"
+                       f" print('Failed endpoint 127.0.0.1:{port}', file=sys.stderr)\n raise"]
+            run_id, task_id = self.create_task(command=command, mutable_paths=["README.md"])
+            result = execute_work_packet(self.store, run_id, task_id, "worker-1")
+            self.assertEqual("failed", result["status"])
+            self.assertNotEqual(0, result["exitCode"])
+            self.assertIn("WORKER_EXIT", [row["code"] for row in result["errors"]])
+            diagnosis = next(row["diagnosis"] for row in result["errors"]
+                             if row["code"] == "RESOURCE_DIAGNOSIS")
+            self.assertEqual("port", diagnosis["resource_kind"])
+            self.assertEqual("unknown", diagnosis["ownership"])
+            self.assertEqual("occupied", diagnosis["observation"]["state"])
+            artifact = json.loads((self.repo / result["artifacts"][0]).read_text())
+            self.assertEqual(result["errors"], artifact["errors"])
+            with socket.socket() as client:
+                self.assertEqual(0, client.connect_ex(("127.0.0.1", port)))
 
     def test_shell_retries_preserve_every_attested_result(self) -> None:
         run_id, task_id = self.create_task(

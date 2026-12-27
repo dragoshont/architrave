@@ -91,6 +91,61 @@ can flag supported standalone waits, not infer semantic lack of progress or
 guarantee that a worker responds. No arbitrary coding deadline, read quota,
 forced reset, permission override or new approval stage follows.
 
+### Ownership-aware problem management
+
+This is the default for the coordinator and all delegated implementers, not
+an optional note or a new gate. Investigate an obstacle on its first occurrence,
+before reporting a blocker or waiting. Reuse `systematic-debugging`:
+
+1. Reproduce the exact obstacle and collect the smallest relevant evidence:
+   resource identity, real creation/attempt owner and project, failure/log excerpt,
+   current effect and applicable existing authority. Use target-specific metadata,
+   not repeated broad checks. Do not expose argv/environment secrets or read
+   private browser data. Unknown inspection, unsupported tooling and pending tests
+   remain runnable permitted preflight, not observed denial or a wait deadline.
+2. Distinguish a known owned stale disposable resource, an unrelated project's
+   resource, unknown ownership/unsupported inspection and a genuine permission
+   denial. PID, command name, label, same user, claimed project, file age and lock
+   contents do not prove ownership or cleanup authority. Require real creation
+   provenance, current attempt/liveness and existing grants; revalidate identity
+   immediately before correction against PID/inode/container-ID reuse and concurrent
+   changes. If a safe conditional action is unavailable, preserve the resource.
+3. Use the least-disruptive scoped correction. Clean up positively owned disposable
+   resources only within existing authority; otherwise use a free local alternative
+   only if the existing configurable contract permits it and consumers stay aligned.
+   Preserve the original criterion, including required authenticated browser state:
+   a fresh empty profile is not equivalent to an authenticated persistent profile.
+   Never stop/delete unrelated or unknown resources, guess a PID mapping, clear
+   another owner's lock/lease/reservation or bypass a real denial. A stale browser
+   profile/lock, container, subprocess, lease, reservation, workspace/file conflict
+   follows the same rule as a port conflict. A free port/profile alone is not proof
+   that changing the original target is permitted.
+4. Reconcile uncertain or already-completed effects before any retry. Independently
+   verify the correction, rerun the original assignment/check and preserve its
+   original acceptance. Failed correction is not recovery; an already-completed
+   effect must not be duplicated. Route a misowned blocker promptly with evidence,
+   owner and release condition; continue independent eligible work. Retain real
+   host denials, scoped stops, protected decisions and unknown external effects.
+   Existing lane-local same-fingerprint stops remain; rewording the error or
+   changing tools/accounts does not clear a denial or stop.
+
+A safe scoped mitigation can restore authorized work before the full permanent
+root cause is known. First establish enough identity, authority and impact to
+choose that mitigation safely; report mitigation separately from a permanent fix.
+Lease expiry alone is not fencing or evidence that a previous owner stopped.
+
+The existing advisory post-tool hook diagnoses eligible failures immediately;
+successful source reads do not become failures because they mention errors.
+`python harness/architrave_cli.py diagnose --kind port --port <port>` reads failure
+text on stdin and inspects only that literal loopback endpoint. For an explicit
+profile lock, use `--kind profile-lock --path <absolute-lock-path>`; only lstat
+metadata is read, never lock contents, profile data or symlink targets. Other kinds
+without a supported target inspector remain uninspected, not denied. This helper
+cannot authenticate a creator, grant cleanup, perform mutation or establish
+recovery. The current host performs authorized correction and original-assignment
+verification; retain those observations in existing task evidence, not a second
+problem tracker or diagnostic certificate.
+
 ### Final review and publication handoff
 
 Keep the final feature review after the coding pass. Recheck accepted fixes on

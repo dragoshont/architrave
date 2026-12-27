@@ -43,6 +43,15 @@ next action and review/delivery phase from canonical state and host evidence.
   condition. Pending checks/integration are unfinished. Reclassify affected work;
   dispatch independently. Denial/stops/unknown effects/live owners bind.
   Sidebars neither enforce private tools nor grant inspection.
+- Default to ownership-aware problem management for the coordinator and every
+  implementer. Diagnose an obstacle immediately, before escalating or waiting:
+  reproduce it, identify the resource/creation owner/project/attempt and applicable
+  authority, then take the least-disruptive scoped correction. Use
+  `knowledge/execution-policy.md` (Ownership-aware problem management) and
+  `systematic-debugging`; `python harness/architrave_cli.py diagnose` provides
+  bounded read-only preflight, not cleanup authority. Preserve unrelated/unknown
+  resources, actual denials and original acceptance; independently verify recovery
+  and resume the assignment. Route misowned blockers promptly and continue eligible work.
 - For non-trivial implementation, including direct work, open/read one tasks
   board when available (`docs/program-board.md`); reuse it. Report unavailable
   or denied capability without inventing observations or blocking independent

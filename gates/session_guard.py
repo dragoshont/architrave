@@ -16,12 +16,15 @@ import tempfile
 import time
 from uuid import UUID
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "harness"))
+from problem_management import diagnose_tool_result, diagnostic_context
+
 
 def bootstrap_context() -> str:
     root = Path(__file__).resolve().parents[1]
     return (
-        "For non-trivial development, invoke architrave "
-        f"(`{root / 'skills' / 'architrave' / 'SKILL.md'}`); without a skill loader, "
+        "Development: invoke architrave "
+        f"(`{root / 'skills' / 'architrave' / 'SKILL.md'}`); without loader, "
         f"read `{root / 'agents' / 'architrave.agent.md'}` once. "
         "Development loop: one case, acceptance/design, focused checks, authorized commit; "
         "inspect facts and hold consequential unresolved choices; continue independent cases. "
@@ -31,9 +34,10 @@ def bootstrap_context() -> str:
         "Restore case/phase after resume; stop unchanged rereads and take the next authorized action or state the exact hold. "
         "Use architrave_cli.py state and docs/lifecycle-state.md; import tasks.md once. "
         "Selected state is sole authority, not SPEC.md or delivery declarations. "
-        "Open/read available tasks board; no approval gate. "
+        "Open/read tasks board; no approval gate. "
         "Read-only/trivial work needs no board or sidebar; assigned workers/reviewers reuse parent scope. "
-        "Never invent prerequisites; respect scoped grants, stops, host permissions and the owner's selected mode."
+        "Never invent prerequisites; respect scoped grants, stops, host permissions and the owner's selected mode. "
+        "Ownership-aware problem management: diagnose obstacles immediately; pending tests/unknown inspection remain runnable."
     )
 
 
@@ -145,14 +149,14 @@ def _loop_state(path: Path) -> dict:
 
 
 def post_tool_use(payload: dict[str, object]) -> dict[str, str]:
-    """Nudge repeated reads or standalone waits without denying or rewriting tools."""
+    """Diagnose reported obstacles first; nudge loops without denying or rewriting tools."""
     try:
         tool = _field(payload, "toolName", "tool_name")
         if not isinstance(tool, str):
             raise ValueError("Missing tool identity")
         tool = tool.rsplit(".", 1)[-1]
         tool = {"Read": "view", "Grep": "grep", "Glob": "glob",
-                "WebFetch": "web_fetch", "WebSearch": "web_search"}.get(tool, tool)
+                "WebFetch": "web_fetch", "WebSearch": "web_search", "Bash": "bash"}.get(tool, tool)
         if tool not in READ_TOOLS | SHELL_TOOLS:
             return {}
         tool = {"read_file": "view", "rg": "grep"}.get(tool, tool)
@@ -160,9 +164,17 @@ def post_tool_use(payload: dict[str, object]) -> dict[str, str]:
         if not isinstance(result, dict):
             raise ValueError("Missing read result")
         kind = _field(result, "resultType", "result_type")
-        if kind == "failure":
-            return {}
+        exit_code = _field(result, "exitCode", "exit_code")
+        failed = (kind == "failure" or kind == "success" and tool in SHELL_TOOLS
+                  and type(exit_code) is int and exit_code != 0)
         text = _field(result, "textResultForLlm", "text_result_for_llm")
+        if kind in {"failure", "success"} and isinstance(text, str):
+            diagnosis = diagnose_tool_result(tool, "failure" if failed else kind, text)
+            if diagnosis:
+                return {"additionalContext": diagnostic_context(diagnosis)}
+        if failed:
+            diagnosis = diagnose_tool_result(tool, "failure", "")
+            return {"additionalContext": diagnostic_context(diagnosis)}
         if kind != "success" or not isinstance(text, str):
             raise ValueError("Invalid successful read result")
         arguments = _field(payload, "toolArgs", "tool_input")

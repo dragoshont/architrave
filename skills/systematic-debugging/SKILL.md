@@ -7,17 +7,52 @@ description: Use when encountering any bug, test failure, or unexpected behavior
 
 ## Overview
 
-**Core principle:** ALWAYS find root cause before attempting fixes. Symptom fixes are failure.
+**Core principle:** Investigate before correcting; distinguish safe scoped mitigation
+from permanent root-cause repair.
 
 **Violating the letter of this process is violating the spirit of debugging.**
 
 ## The Iron Law
 
 ```
-NO FIXES WITHOUT ROOT CAUSE INVESTIGATION FIRST
+NO CORRECTION WITHOUT INVESTIGATION OF THE EXACT OBSTACLE AND AUTHORITY FIRST
 ```
 
-If you haven't completed Phase 1, you cannot propose fixes.
+Establish enough cause, identity, authority and impact to choose a safe scoped
+mitigation. It may restore authorized work before the full permanent root cause
+is known; do not describe mitigation as a permanent fix.
+
+## Ownership-aware obstacles (default)
+
+For coordinator and delegated implementers, investigate resource obstacles on
+the first failure, before escalating or waiting. Reproduce the exact obstacle;
+collect minimal resource identity, real creation/attempt owner, project, logs,
+current effect and existing authority. `python harness/architrave_cli.py diagnose`
+offers bounded read-only preflight, not a cleanup grant. Inspect an explicit
+profile-lock path by metadata only; never read private browser data or expose
+argv/environment secrets.
+
+Distinguish own stale disposable resources, unrelated projects, unknown or
+unsupported inspection and actual denial. PIDs, labels, command names, same user,
+lock contents and age are not authority. Revalidate creation ownership and
+identity against reuse/concurrent change immediately before correction. Clean up
+only positively owned disposable resources under existing grants, or use a free
+local alternative within the already configurable contract. Never stop/delete
+unrelated or unknown resources or guess PID mappings. Apply this to ports,
+browser profiles/locks, containers, subprocesses, leases, reservations and
+workspace/file conflicts alike.
+Preserve required authenticated state and the original criterion; a fresh empty
+profile is not equivalent. Lease expiry alone is not fencing or proof that the
+previous owner stopped.
+
+Reconcile possibly completed effects before retry. Independently verify recovery
+and resume the original assignment and acceptance; failed recovery stays failed.
+Route misowned blockers promptly; continue eligible work. Pending tests and
+unknown inspection are runnable permitted preflight, not observed denial.
+Preserve real host denials, scoped stops and protected decisions; no arbitrary
+wait/deadline, repeated broad check or new diagnostic/completion gate follows.
+Existing same-fingerprint stops still apply; rewording errors or changing
+tools/accounts does not reset a denial or stop.
 
 ## When to Use
 
@@ -47,7 +82,7 @@ You MUST complete each phase before proceeding to the next.
 
 ### Phase 1: Root Cause Investigation
 
-**BEFORE attempting ANY fix:**
+**BEFORE attempting any correction or scoped mitigation:**
 
 1. **Read Error Messages Carefully**
    - Don't skip past errors or warnings
