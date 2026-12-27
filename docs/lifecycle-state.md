@@ -270,12 +270,19 @@ A case body exiting is not a finalized check. A bound check qualifies only after
 its own teardown acknowledgement: `finalization: {"outcome": "completed" |
 "failed", "reference": "...", "observed_at": "..."}`, supplied with
 `record_evidence` when the runner already observed process/module teardown, or
-later through `finalize_evidence` (worker-allowed, one-time, identical replay
-only). The reference must differ from the body artifact. Without it a pass is
-`unfinalized`; a failed teardown makes that check `fail` while the recorded body
-result stays as observed. Interrupted or restarted runs keep the unfinalized
-receipt visible; redo only that unfinished scope. Legacy checks recorded before
-this extension are never inferred finalized.
+later through `finalize_evidence` (one-time, identical replay only; a worker may
+finalize only evidence bound to its own attempt). The reference must differ from
+the body artifact. Without it a pass is `unfinalized`; a failed teardown makes
+that check `fail` while the recorded body result stays as observed. Outcome
+`unobserved` with a required `reason` records that the platform could not
+observe teardown: the check stays `unfinalized`, cannot be carried and cannot be
+finalized later. Interrupted or restarted runs keep the unfinalized receipt
+visible; redo only that unfinished scope. Legacy checks recorded before this
+extension (only `name`/`environment`, no finalization) are never inferred
+finalized: they keep their recorded result and report `unfinalized` with a
+legacy reason rather than `held`. Each qualification check lists `reasons` per
+evidence ID explaining any `held` or `unfinalized` status (legacy, partial
+identity, teardown pending, teardown unobserved, carried origin).
 
 A passing check also needs its full identity before it qualifies: `selector`,
 `scope` (`focused` or `integrated`), `relevant_source`, `config` (gate
@@ -289,26 +296,41 @@ criterion/inputs, artifact, result and identical full check identity. The carry
 derives its status from the origin: a later unlinked origin failure or a linked
 origin rerun makes the carry `held`, never reclassified; carry the new run and
 link `supersedes` to retire the old carry. Changed criteria still stale it. The
-reported `relevant_source` digest is the caller's claim of what the check depends
-on; the API compares it exactly and does not compute or authenticate it.
+reported `relevant_source` digest is compared exactly; the API does not compute
+or authenticate it. The gate runner computes it (below).
 
 `gate_runner.py checks` (without `--quick`) and `backend-checks` accept
 `--evidence <file> [--scope focused|integrated]` (default `focused`). On POSIX
-each recipe then runs in its own process group with stdin from `/dev/null`;
-Ctrl-C is forwarded to that group before the usual stdlib cancellation. After the
-recipe exits, an empty group is teardown `completed`; any remaining member makes
-the recipe FAIL with teardown `failed` (no processes are killed). Elsewhere
-teardown is `unobserved` and no `finalization` is written, so the check stays
-`unfinalized`. Each receipt row gives `result`, `artifact` (output digest),
+each recipe then runs in its own process group with stdin from `/dev/null`.
+SIGINT, SIGTERM and SIGHUP received by the gate (including a host stopping the
+gate's process group) are forwarded to the recipe group; the gate waits until
+that group is empty, writes no receipt and exits with the same signal status.
+After the recipe exits, an empty group is teardown `completed`; any remaining
+member makes the recipe FAIL with teardown `failed` (no processes are killed).
+`completed` observes only the original process group: a descendant that leaves
+it (`setsid`, its own process group or a double fork into another session) is
+not seen, so it can outlive a `completed` receipt. Elsewhere, including native
+Windows, teardown is `unobserved`: the receipt carries a `finalization` with
+outcome `unobserved` and a platform reason, so the check stays `unfinalized`
+there; Windows teardown observation is not implemented or claimed. Each receipt
+row gives `result`, `artifact` (output digest),
 `check` (gate name, selector, environment, scope, config digest of
 `architrave.config.json` plus the gate runner, oracle and `relevant_source`) and
 `finalization`, which map directly to `record_evidence`. The recorder adds the
 criterion, inputs, attempt, candidate identity, method and limitations.
-`relevant_source` is the whole-worktree identity observed before the recipes
-ran: the HEAD tree when clean, else HEAD plus diff and untracked content,
-excluding the receipt and `.architrave/state.*`. It is omitted (so the check is
-`held`) when the config is not tracked by an enclosing git repository. Narrower
-relevance remains a caller claim. A cancelled run writes no receipt. Without
+`relevant_source` is computed by the gate before the recipes run. When
+`architrave.config.json` declares `checkInputs` for that recipe (a map from
+`generate`, `build`, `test`, `backend-build`, `backend-test`, `iac-plan` or
+`iac-policy` to a non-empty list of git glob pathspecs relative to the config),
+it is `git-paths:` the hash of the globs plus the current content of every
+tracked or untracked (not ignored) matching file, with deleted tracked files
+marked, so unrelated changes keep the identity and reuse stays possible.
+Otherwise it is the whole-worktree identity: the HEAD tree when clean, else HEAD
+plus diff and untracked content. Both exclude the receipt and
+`.architrave/state.*`. It is omitted (so the check is `held`) when the config
+is not tracked by an enclosing git repository or the declared globs match no
+file. The declared globs are part of the config digest; declaring too narrow a
+set is the config author's responsibility. A cancelled run writes no receipt. Without
 `--evidence`, the gate behaves as before and its PASS is not finalized evidence.
 
 Statuses are ordered `conflict`, `fail`, `unavailable`, `held`, `unknown`,
@@ -316,7 +338,7 @@ Statuses are ordered `conflict`, `fail`, `unavailable`, `held`, `unknown`,
 part of comparable identity, so a focused check never merges with an integrated
 one. For an `integration` criterion, a passing result without an `integrated`
 check is `unavailable`. No elapsed-time cutoff, check skip or second ledger is
-introduced; cancellation, resource policy and stored evidence remain unchanged.
+introduced; resource policy and stored evidence remain unchanged.
 
 ### Filesystem-aware ownership
 

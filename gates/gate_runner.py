@@ -76,35 +76,76 @@ def digest(data: bytes) -> str:
     return "sha256:" + hashlib.sha256(data).hexdigest()
 
 
-def observed_run(command: list[str], root: Path) -> tuple[int, str, int, str | None]:
-    """Run a recipe in its own process group; after the leader exits, observe whether the group is empty.
+class GateCancelled(Exception):
+    """A forwarded termination signal stopped the recipe group; no receipt may be written."""
 
-    Returns (exit code, output, pid, teardown) where teardown is completed, failed or None when unobservable.
+    def __init__(self, number: int):
+        super().__init__(f"signal {number}")
+        self.number = number
+
+
+TERMINATION_SIGNALS = tuple(getattr(signal, name) for name in ("SIGINT", "SIGTERM", "SIGHUP") if hasattr(signal, name))
+UNOBSERVED_TEARDOWN = "recipe process-group teardown is observed only on POSIX; this run's teardown was not observed"
+
+
+def group_alive(group: int) -> bool:
+    try:
+        os.killpg(group, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
+def observed_run(command: list[str], root: Path) -> tuple[int, str, int, str]:
+    """Run a recipe in its own process group; after the leader exits, observe whether that group is empty.
+
+    Returns (exit code, output, pid, teardown) where teardown is completed, failed or unobserved (non-POSIX).
+    `completed` observes only the original process group: a descendant that leaves it (setsid, a new group or
+    a double fork into another session) is not seen. SIGINT/SIGTERM/SIGHUP received by the gate are forwarded
+    to the recipe group; the gate then waits until that group is empty and raises GateCancelled.
     """
     if os.name != "posix":
         process = subprocess.run(command, cwd=root, check=False, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                  stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
-        return process.returncode, process.stdout or "", 0, None
-    group = {"process_group": 0} if sys.version_info >= (3, 11) else {"preexec_fn": os.setpgrp}
-    with subprocess.Popen(command, cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                          stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", **group) as process:
-        try:
-            output, _ = process.communicate()
-        except KeyboardInterrupt:
-            # The group no longer receives terminal SIGINT: forward it, then keep subprocess.run's cancellation.
+        return process.returncode, process.stdout or "", 0, "unobserved"
+    received: list[int] = []
+    leader = {"pid": None}
+
+    def forward(number: int, _frame: object) -> None:
+        received.append(number)
+        if leader["pid"]:
             with contextlib.suppress(OSError):
-                os.killpg(process.pid, signal.SIGINT)
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                process.wait(timeout=0.25)
-            process.kill()
-            raise
+                os.killpg(leader["pid"], number)
+
+    previous = {}
     try:
-        os.killpg(process.pid, 0)
-    except ProcessLookupError:
-        return process.returncode, output or "", process.pid, "completed"
-    except OSError:
-        pass
-    return process.returncode, output or "", process.pid, "failed"
+        for number in TERMINATION_SIGNALS:
+            with contextlib.suppress(ValueError):  # handlers are only installable on the main thread
+                previous[number] = signal.signal(number, forward)
+        if received:
+            raise GateCancelled(received[-1])
+        group = {"process_group": 0} if sys.version_info >= (3, 11) else {"preexec_fn": os.setpgrp}
+        with subprocess.Popen(command, cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+                              **group) as process:
+            leader["pid"] = process.pid
+            for number in list(received):  # arrived while spawning
+                with contextlib.suppress(OSError):
+                    os.killpg(process.pid, number)
+            output, _ = process.communicate()
+        if received:
+            # Further signals keep being forwarded while the remaining group members stop.
+            while group_alive(process.pid):
+                time.sleep(0.05)
+            raise GateCancelled(received[-1])
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, handler)
+    if group_alive(process.pid):
+        return process.returncode, output or "", process.pid, "failed"
+    return process.returncode, output or "", process.pid, "completed"
 
 
 def run_recipe(root: Path, name: str, recipe: object, receipts: list | None = None,
@@ -132,11 +173,12 @@ def run_recipe(root: Path, name: str, recipe: object, receipts: list | None = No
                                                      f"{platform.python_version()}/{Path(command[0]).name}").items()
                  if v is not None}
         receipt = dict(name=name, exit=returncode, result="fail" if returncode else "pass",
-                       artifact="gate-output:" + digest(output.encode("utf-8")), check=check,
-                       teardown=teardown or "unobserved")
-        if teardown:
-            receipt["finalization"] = dict(outcome=teardown, observed_at=observed, reference="gate-teardown:" + digest(
-                json.dumps([name, pid, teardown, observed]).encode("utf-8")))
+                       artifact="gate-output:" + digest(output.encode("utf-8")), check=check, teardown=teardown)
+        receipt["finalization"] = dict(outcome=teardown, observed_at=observed, reference="gate-teardown:" + digest(
+            json.dumps([name, pid, teardown, observed]).encode("utf-8")))
+        if teardown == "unobserved":
+            receipt["finalization"]["reason"] = f"platform {sys.platform}: {UNOBSERVED_TEARDOWN}"
+            print(f"note  {name}: teardown unobserved on {sys.platform}; the receipt stays unfinalized")
         receipts.append(receipt)
     if os.environ.get("ARCHITRAVE_GATE_VERBOSE") == "1":
         print(output, end="")
@@ -170,11 +212,7 @@ def source_identity(root: Path, exclude: Path | None = None) -> str | None:
     top = git(root, "rev-parse", "--show-toplevel")
     if tree is None or top is None or git(root, "ls-files", "--error-unmatch", "architrave.config.json") is None:
         return None
-    top_path = Path(top).resolve()
-    state = (root.resolve() / ".architrave").relative_to(top_path).as_posix()
-    pathspec = ["--", ".", f":(exclude,glob,top){state}/state.*", f":(exclude,glob,top){state}/.state.yaml.*"]
-    if exclude is not None and exclude.is_relative_to(top_path):
-        pathspec.append(f":(exclude,top){exclude.relative_to(top_path).as_posix()}")
+    pathspec = ["--", ".", *state_pathspec(root, Path(top).resolve(), exclude)]
     status = subprocess.run(["git", "-C", top, "status", "--porcelain=v1", "-z", "--untracked-files=all", *pathspec],
                             capture_output=True, check=False)
     if status.returncode:
@@ -194,10 +232,65 @@ def source_identity(root: Path, exclude: Path | None = None) -> str | None:
     return "git-worktree:sha256:" + hasher.hexdigest()
 
 
-def evidence_identity(root: Path, scope: str, receipt: Path) -> dict:
+RECIPE_NAMES = ("generate", "build", "test", "backend-build", "backend-test", "iac-plan", "iac-policy")
+
+
+def validate_check_inputs(value: object) -> list[str]:
+    if value is None:
+        return []
+    if not isinstance(value, dict):
+        return ["checkInputs must map recipe names to path globs"]
+    errors = [f"checkInputs.{name} is not a gate recipe" for name in value if name not in RECIPE_NAMES]
+    for name, patterns in value.items():
+        if not (isinstance(patterns, list) and patterns and all(isinstance(p, str) and p.strip() for p in patterns)):
+            errors.append(f"checkInputs.{name} must be a non-empty list of path globs")
+    return errors
+
+
+def state_pathspec(root: Path, top: Path, exclude: Path | None) -> list[str]:
+    state = (root.resolve() / ".architrave").relative_to(top).as_posix()
+    excluded = [f":(exclude,glob,top){state}/state.*", f":(exclude,glob,top){state}/.state.yaml.*"]
+    if exclude is not None and exclude.is_relative_to(top):
+        excluded.append(f":(exclude,top){exclude.relative_to(top).as_posix()}")
+    return excluded
+
+
+def declared_identity(root: Path, patterns: list[str], exclude: Path | None) -> str | None:
+    """Identity of the declared recipe inputs in the actual worktree: every tracked or untracked (not ignored)
+    file matching the globs, hashed from its current content, with deleted tracked files marked."""
+    top = git(root, "rev-parse", "--show-toplevel")
+    if top is None:
+        return None
+    listed = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard",
+                             "--", *(f":(glob){p}" for p in patterns), *state_pathspec(root, Path(top).resolve(), exclude)],
+                            capture_output=True, check=False)
+    names = sorted(set(filter(None, listed.stdout.split(b"\0"))))
+    if listed.returncode or not names:
+        return None
+    hasher = hashlib.sha256(json.dumps(patterns).encode("utf-8"))
+    for name in names:
+        path = root / os.fsdecode(name)
+        content = (b"link\0" + os.fsencode(os.readlink(path)) if path.is_symlink()
+                   else b"file\0" + hashlib.sha256(path.read_bytes()).digest() if path.is_file() else b"absent")
+        hasher.update(b"\0" + name + b"\0" + content)
+    return "git-paths:sha256:" + hasher.hexdigest()
+
+
+def evidence_identities(root: Path, scope: str, receipt: Path, config: dict, names: list[str]) -> dict[str, dict]:
+    """Per-recipe check identity computed by the gate: declared `checkInputs` globs, else the whole worktree."""
     policy = (root / "architrave.config.json").read_bytes() + b"\0" + Path(__file__).read_bytes()
-    return dict(scope=scope, relevant_source=source_identity(root, receipt), config="gate-config:" + digest(policy),
-                oracle="exit-status-zero+empty-process-group")
+    whole = source_identity(root, receipt)
+    declared = config.get("checkInputs") or {}
+    identities = {}
+    for name in names:
+        source = whole
+        if whole is not None and name in declared:
+            source = declared_identity(root, declared[name], receipt)
+            if source is None:
+                print(f"WARN  checkInputs for {name} match no files; relevant_source omitted, so the check is held")
+        identities[name] = dict(scope=scope, relevant_source=source, config="gate-config:" + digest(policy),
+                                oracle="exit-status-zero+empty-process-group")
+    return identities
 
 
 def write_receipts(path: Path, gate: str, receipts: list) -> None:
@@ -244,7 +337,7 @@ def validate_profile(config: dict[str, object]) -> list[str]:
     requirements = config.get("requirements")
     if requirements is not None and not (isinstance(requirements, str) and requirements):
         errors.append("requirements must be a non-empty path")
-    return errors + validate_components(config.get("components"))
+    return errors + validate_components(config.get("components")) + validate_check_inputs(config.get("checkInputs"))
 
 
 REPO_NAME = re.compile(r"^(?!\.+/)[A-Za-z0-9._-]+/(?!\.+$)[A-Za-z0-9._-]+$")
@@ -1527,9 +1620,10 @@ def checks(root: Path, quick: bool, evidence: Path | None = None, scope: str = "
         return 0
     success = True
     receipts = None if evidence is None else []
-    identity = None if evidence is None else evidence_identity(root, scope, evidence)
-    for name in ("generate", "build", "test"):
-        success = run_recipe(root, name, config.get(name), receipts, identity) and success
+    names = ["generate", "build", "test"]
+    identities = {} if evidence is None else evidence_identities(root, scope, evidence, config, names)
+    for name in names:
+        success = run_recipe(root, name, config.get(name), receipts, identities.get(name)) and success
     if evidence is not None:
         write_receipts(evidence, "checks", receipts)
     print("ARCHITRAVE-CHECKS: PASS" if success else "ARCHITRAVE-CHECKS: FAIL")
@@ -1576,9 +1670,15 @@ def backend(root: Path, evidence: Path | None = None, scope: str = "focused") ->
     if not configured:
         print("skip  no backend/iac block in architrave.config.json")
         return 0
+    errors = validate_check_inputs(config.get("checkInputs"))
+    if errors:
+        for error in errors:
+            print(f"FAIL  {error}")
+        return 1
     receipts = None if evidence is None else []
-    identity = None if evidence is None else evidence_identity(root, scope, evidence)
-    success = all(run_recipe(root, name, recipe, receipts, identity) for name, recipe in configured)
+    identities = {} if evidence is None else evidence_identities(root, scope, evidence, config,
+                                                                 [name for name, _ in configured])
+    success = all(run_recipe(root, name, recipe, receipts, identities.get(name)) for name, recipe in configured)
     if evidence is not None:
         write_receipts(evidence, "backend-checks", receipts)
     return 0 if success else 1
@@ -1672,4 +1772,14 @@ def main() -> int:
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
     sys.stderr.reconfigure(encoding="utf-8")
-    raise SystemExit(main())
+    try:
+        status = main()
+    except GateCancelled as cancelled:
+        print(f"gate cancelled by signal {cancelled.number}: forwarded to the recipe process group, which has "
+              "exited; no receipt written", file=sys.stderr)
+        sys.stdout.flush()
+        sys.stderr.flush()
+        signal.signal(cancelled.number, signal.SIG_DFL)
+        os.kill(os.getpid(), cancelled.number)
+        status = 128 + cancelled.number
+    raise SystemExit(status)

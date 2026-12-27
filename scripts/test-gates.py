@@ -62,6 +62,38 @@ def evidence_cases(repo, config, knowledge, gate):
     changed = receipts_for(repo, evidence, 'checks')['test']['check']['relevant_source']
     assert changed.startswith('git-worktree:') and changed != first['relevant_source'], changed
 
+    # Declared recipe inputs: the gate hashes only those paths from the actual tree.
+    (repo / 'src').mkdir(exist_ok=True)
+    (repo / 'src' / 'module.py').write_text('one', encoding='utf-8')
+    config(dict(knowledge, checkInputs={'test': ['src/**']}))
+    subprocess.run([*git, 'add', '-A'], check=True)
+    subprocess.run([*git, 'commit', '-qm', 'declared inputs'], check=True)
+    gate('checks', '--evidence', str(evidence))
+    declared = receipts_for(repo, evidence, 'checks')
+    test_source, build_source = declared['test']['check']['relevant_source'], declared['build']['check']['relevant_source']
+    assert test_source.startswith('git-paths:') and build_source.startswith('git-tree:'), declared
+    (repo / 'notes.txt').write_text('changed again', encoding='utf-8')
+    (repo / 'src' / 'scratch.tmp').write_text('', encoding='utf-8')
+    (repo / 'src' / 'scratch.tmp').unlink()
+    gate('checks', '--evidence', str(evidence))
+    unrelated = receipts_for(repo, evidence, 'checks')
+    assert unrelated['test']['check']['relevant_source'] == test_source, 'unrelated change must keep declared identity'
+    assert unrelated['build']['check']['relevant_source'] != build_source, 'undeclared recipes keep whole-tree identity'
+    for change in (lambda: (repo / 'src' / 'module.py').write_text('two', encoding='utf-8'),
+                   lambda: (repo / 'src' / 'new.py').write_text('', encoding='utf-8'),
+                   lambda: (repo / 'src' / 'module.py').unlink()):
+        change()
+        gate('checks', '--evidence', str(evidence))
+        current = receipts_for(repo, evidence, 'checks')['test']['check']['relevant_source']
+        assert current.startswith('git-paths:') and current != test_source, current
+        test_source = current
+    config(dict(knowledge, checkInputs={'test': ['missing/**']}))
+    gate('checks', '--evidence', str(evidence), contains=('WARN  checkInputs for test match no files',))
+    assert 'relevant_source' not in receipts_for(repo, evidence, 'checks')['test']['check']
+    config(dict(knowledge, checkInputs={'test': []}))
+    gate('checks', '--quick', code=1, contains=('checkInputs.test must be a non-empty list',))
+    config(knowledge)
+
     config(dict(knowledge, test=python_recipe('raise SystemExit(3)')))
     gate('checks', '--evidence', str(evidence), code=1)
     row = receipts_for(repo, evidence, 'checks')['test']
@@ -106,6 +138,36 @@ def evidence_cases(repo, config, knowledge, gate):
     finally:
         with contextlib.suppress(OSError):
             os.killpg(process.pid, signal.SIGKILL)
+
+    # A host cancel signals the gate's whole process group; the recipe group must not be orphaned.
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        for name in ('ready', 'stopped'):
+            (repo / name).unlink(missing_ok=True)
+        # A non-leader member, detached from the output pipe, stops slowly: the gate must wait for the group.
+        member = ("import os, signal, sys, time\nfrom pathlib import Path\nPath('recipe.pid').write_text(str(os.getpid()))\n"
+                  "def stop(*_):\n    time.sleep(0.5)\n    Path('stopped').write_text('1')\n    sys.exit(0)\n"
+                  f"signal.signal({int(number)}, stop)\nPath('ready').write_text('1')\ntime.sleep(120)")
+        config(dict(knowledge, test=python_recipe(
+            "import subprocess, sys, time\nd = subprocess.DEVNULL\n"
+            f"subprocess.Popen([sys.executable, '-c', {member!r}], stdin=d, stdout=d, stderr=d)\ntime.sleep(120)")))
+        process = subprocess.Popen([sys.executable, str(repo / 'gates/gate_runner.py'), 'checks', '--evidence',
+                                    str(evidence)], cwd=repo, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                   start_new_session=True)
+        try:
+            deadline = time.monotonic() + 60
+            while not (repo / 'ready').exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            os.killpg(process.pid, number)
+            code = process.wait(timeout=60)
+            assert (repo / 'stopped').exists(), f'signal {int(number)} must reach and be waited for in the recipe group'
+            assert code == -number, f'gate must exit with the signal status, got {code}'
+            assert not evidence.exists(), 'cancelled run must not write a receipt'
+        finally:
+            with contextlib.suppress(OSError):
+                os.killpg(process.pid, signal.SIGKILL)
+            with contextlib.suppress(OSError, ValueError):
+                os.killpg(os.getpgid(int((repo / 'recipe.pid').read_text())), signal.SIGKILL)
+    config(knowledge)
     print('ok    evidence teardown receipts')
 
 

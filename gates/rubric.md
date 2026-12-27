@@ -309,8 +309,9 @@ Start the report with a line `Verdict: PASS | REVISE | FAIL` and a one-line
 rationale (the `requirements` gate reads this line from the reviewer session's
 report; quoted or mid-sentence verdicts are ignored). That structured status,
 or a machine `verdict` field, is authoritative: contradictory prose ("looks
-good, merge") never upgrades REVISE/FAIL, a later status line never overrides
-the first, and a missing status is not PASS. Then list only actionable
+good, merge") never upgrades REVISE/FAIL. Labelled status lines that disagree
+(for example `Verdict: PASS` then `Final verdict: REVISE`) give no ruling, and
+the review must be re-requested; a missing status is not PASS. Then list only actionable
 findings (severity, path/line evidence, consequence and required fix) and any
 uncovered requested criteria. A clean review needs no dimension-score table,
 restated contract, exhaustive N/A list or separate report file.

@@ -504,6 +504,49 @@ class Lifecycle(unittest.TestCase):
         self.assertEqual(snapshot(self.store.read(), now=NOW)["tasks"][0]["acceptance"][0]["qualification"]["status"],
                          "unknown")
 
+    def test_legacy_and_platform_unobserved_checks_stay_unfinalized_with_distinct_reasons(self):
+        self.request()
+        self.candidate("local", "subject", "tree:subject", integrate=False)
+        self.checked_proof("legacy", "subject", name="legacy-check", reuse={}, teardown=None)
+        self.checked_proof("windows", "subject", name="windows-check", teardown=None)
+        self.command("finalize_evidence", dict(evidence_id="windows", outcome="unobserved", reference="teardown:windows",
+                                               observed_at=NOW, reason="platform win32: teardown not observable"),
+                     worker="worker")
+        with self.assertRaisesRegex(StateError, "FINALIZED"):
+            self.command("finalize_evidence", dict(evidence_id="windows", outcome="completed",
+                                                   reference="teardown:windows", observed_at=NOW), worker="worker")
+        with self.assertRaisesRegex(StateError, "FINALIZATION"):
+            self.command("finalize_evidence", dict(evidence_id="legacy", outcome="unobserved",
+                                                   reference="teardown:legacy", observed_at=NOW), worker="worker")
+        subject = self.qualified("subject")
+        self.assertEqual(subject["status"], "unfinalized")
+        statuses = {e: v for c in subject["checks"] for e, v in c["proof_status"].items()}
+        reasons = {e: v for c in subject["checks"] for e, v in c["reasons"].items()}
+        self.assertEqual((statuses["legacy"], statuses["windows"], statuses["proof-subject"]),
+                         ("unfinalized", "unfinalized", "pass"))
+        self.assertIn("legacy check", reasons["legacy"])
+        self.assertIn("unobserved", reasons["windows"])
+        self.assertIn("platform win32", reasons["windows"])
+        self.assertNotIn("proof-subject", reasons)
+        self.candidate("local", "second", "tree:second", integrate=False)
+        s = self.store.read()
+        carry = dict({k: v for k, v in s["evidence"]["windows"].items() if k != "finalization"}, id="carry",
+                     attempt_id="second", identity=s["attempts"]["second"]["result"]["identity"], carried_from="windows")
+        with self.assertRaisesRegex(StateError, "CARRY"):
+            self.command("record_evidence", carry, worker="worker")
+
+    def test_worker_cannot_finalize_evidence_outside_its_own_attempt(self):
+        self.request()
+        self.claim()
+        self.result()
+        self.observation("completed")
+        self.evidence("unbound", aid="none")
+        before = self.store.read()
+        with self.assertRaisesRegex(StateError, "ROLE"):
+            self.command("finalize_evidence", dict(evidence_id="unbound", outcome="completed",
+                                                   reference="teardown:unbound", observed_at=NOW), worker="worker")
+        self.assertEqual(self.store.read(), before)
+
     def test_finalized_unaffected_check_carries_across_restart_but_affected_ones_hold(self):
         reuse = dict(selector="tests/module.py::case", scope="focused", relevant_source="digest:module-a",
                      config="gate-config:1", oracle="oracle:v1")
