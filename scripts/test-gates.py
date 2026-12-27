@@ -17,7 +17,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "harness"))
 sys.path.insert(0, str(ROOT / "gates"))
-from gate_runner import ruling
+from gate_runner import group_alive, ruling
 from platform_launch import configured_recipe
 
 
@@ -30,6 +30,79 @@ def receipts_for(repo, evidence, gate):
     value = json.loads(evidence.read_text(encoding='utf-8'))
     assert value['schema'] == 'architrave-gate-evidence/v1' and value['gate'] == gate, value
     return {row['name']: row for row in value['checks']}
+
+
+def cancellation_cases(repo, config, knowledge):
+    """Bound ignored-signal regressions and always clean up the exact owned groups."""
+    evidence = repo / 'cancel-receipts.json'
+    ready = repo / 'cancel-ready.json'
+    member = (
+        "import json, os, signal, time\nfrom pathlib import Path\n"
+        "for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):\n"
+        "    signal.signal(number, signal.SIG_IGN)\n"
+        "Path('cancel-ready.tmp').write_text(json.dumps({'pid': os.getpid(), 'group': os.getpgrp()}))\n"
+        "Path('cancel-ready.tmp').replace('cancel-ready.json')\n"
+        "time.sleep(120)\n")
+    for detached_output in (False, True):
+        for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            ready.unlink(missing_ok=True)
+            evidence.unlink(missing_ok=True)
+            recipe = member
+            if detached_output:
+                recipe = ("import subprocess, sys, time\nd = subprocess.DEVNULL\n"
+                          f"subprocess.Popen([sys.executable, '-c', {member!r}], stdin=d, stdout=d, stderr=d)\n"
+                          "time.sleep(120)\n")
+            config(dict(knowledge, test=python_recipe(recipe)))
+            process = subprocess.Popen(
+                [sys.executable, str(repo / 'gates/gate_runner.py'), 'checks', '--evidence', str(evidence)],
+                cwd=repo, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            owned_group = None
+            try:
+                deadline = time.monotonic() + 10
+                while not ready.exists() and process.poll() is None and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                assert ready.exists(), f'ignored-signal recipe did not start (gate status {process.poll()})'
+                owner = json.loads(ready.read_text(encoding='utf-8'))
+                owned_group = owner['group']
+                assert owned_group != process.pid, 'evidence recipe must have a separate group'
+                started = time.monotonic()
+                os.killpg(process.pid, number)
+                # Cancellation must offer cooperative cleanup, not immediately kill the group.
+                time.sleep(0.15)
+                os.kill(owner['pid'], 0)
+                assert process.poll() is None, 'ignored-signal recipe must survive until escalation'
+                # Later signals must neither replace the original status nor restart the grace.
+                later = signal.SIGHUP if number != signal.SIGHUP else signal.SIGTERM
+                deadline = started + 5
+                while process.poll() is None and time.monotonic() < deadline:
+                    with contextlib.suppress(ProcessLookupError):
+                        process.send_signal(later)
+                    time.sleep(0.1)
+                assert process.poll() is not None, 'cancelled gate failed to escalate an ignored signal within 5s'
+                assert process.returncode == -number, f'original signal status lost: {process.returncode}'
+                assert not evidence.exists(), 'cancelled run must not write a receipt'
+                deadline = time.monotonic() + 5
+                while group_alive(owned_group) and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                assert not group_alive(owned_group), f'cancelled recipe group {owned_group} survived'
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(owner['pid'], 0)
+                    raise AssertionError(f'cancelled recipe PID {owner["pid"]} survived')
+                wait = 'group' if detached_output else 'leader'
+                print(f'ok    ignored-signal cancellation {wait} signal={int(number)} '
+                      f'status={process.returncode} group empty, PID gone, no receipt')
+            finally:
+                for group in (owned_group, process.pid):
+                    if group is not None:
+                        with contextlib.suppress(ProcessLookupError, PermissionError):
+                            os.killpg(group, signal.SIGKILL)
+                process.wait(timeout=5)
+                if owned_group is not None:
+                    deadline = time.monotonic() + 5
+                    while group_alive(owned_group) and time.monotonic() < deadline:
+                        time.sleep(0.02)
+                    assert not group_alive(owned_group), f'test cleanup left recipe group {owned_group} alive'
+    config(knowledge)
 
 
 def evidence_cases(repo, config, knowledge, gate):
@@ -100,6 +173,12 @@ def evidence_cases(repo, config, knowledge, gate):
     row = receipts_for(repo, evidence, 'checks')['test']
     assert (row['result'], row['exit'], row['teardown']) == ('fail', 3, 'completed'), row
 
+    config(dict(knowledge, test=python_recipe('import time; time.sleep(1.5)')))
+    gate('checks', '--evidence', str(evidence))
+    row = receipts_for(repo, evidence, 'checks')['test']
+    assert (row['result'], row['exit'], row['teardown']) == ('pass', 0, 'completed'), row
+    print('ok    uncancelled recipe outlives cancellation grace')
+
     lingering = python_recipe(
         "import subprocess, sys; from pathlib import Path; d = subprocess.DEVNULL; "
         "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'], stdin=d, stdout=d, stderr=d); "
@@ -130,7 +209,7 @@ def evidence_cases(repo, config, knowledge, gate):
         while not (repo / 'ready').exists() and time.monotonic() < deadline:
             time.sleep(0.05)
         process.send_signal(signal.SIGINT)
-        assert process.wait(timeout=60) != 0, 'interrupted gate must not pass'
+        assert process.wait(timeout=60) == -signal.SIGINT, 'interrupted gate must retain SIGINT status'
         deadline = time.monotonic() + 10
         while not (repo / 'interrupted').exists() and time.monotonic() < deadline:
             time.sleep(0.05)
@@ -169,6 +248,7 @@ def evidence_cases(repo, config, knowledge, gate):
             with contextlib.suppress(OSError, ValueError):
                 os.killpg(os.getpgid(int((repo / 'recipe.pid').read_text())), signal.SIGKILL)
     config(knowledge)
+    cancellation_cases(repo, config, knowledge)
     print('ok    evidence teardown receipts')
 
 

@@ -85,6 +85,7 @@ class GateCancelled(Exception):
 
 
 TERMINATION_SIGNALS = tuple(getattr(signal, name) for name in ("SIGINT", "SIGTERM", "SIGHUP") if hasattr(signal, name))
+CANCELLATION_GRACE_SECONDS = 1.0
 UNOBSERVED_TEARDOWN = "recipe process-group teardown is observed only on POSIX; this run's teardown was not observed"
 
 
@@ -104,16 +105,21 @@ def observed_run(command: list[str], root: Path) -> tuple[int, str, int, str]:
     Returns (exit code, output, pid, teardown) where teardown is completed, failed or unobserved (non-POSIX).
     `completed` observes only the original process group: a descendant that leaves it (setsid, a new group or
     a double fork into another session) is not seen. SIGINT/SIGTERM/SIGHUP received by the gate are forwarded
-    to the recipe group; the gate then waits until that group is empty and raises GateCancelled.
+    to the recipe group; after a cancellation-only cleanup grace, a remaining group is killed and reaped.
+    The gate waits until that group is empty and raises GateCancelled with the original signal.
     """
     if os.name != "posix":
         process = subprocess.run(command, cwd=root, check=False, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                  stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
         return process.returncode, process.stdout or "", 0, "unobserved"
     received: list[int] = []
+    cancel_deadline: float | None = None
     leader = {"pid": None}
 
     def forward(number: int, _frame: object) -> None:
+        nonlocal cancel_deadline
+        if not received:
+            cancel_deadline = time.monotonic() + CANCELLATION_GRACE_SECONDS
         received.append(number)
         if leader["pid"]:
             with contextlib.suppress(OSError):
@@ -125,7 +131,7 @@ def observed_run(command: list[str], root: Path) -> tuple[int, str, int, str]:
             with contextlib.suppress(ValueError):  # handlers are only installable on the main thread
                 previous[number] = signal.signal(number, forward)
         if received:
-            raise GateCancelled(received[-1])
+            raise GateCancelled(received[0])
         group = {"process_group": 0} if sys.version_info >= (3, 11) else {"preexec_fn": os.setpgrp}
         with subprocess.Popen(command, cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
@@ -134,12 +140,23 @@ def observed_run(command: list[str], root: Path) -> tuple[int, str, int, str]:
             for number in list(received):  # arrived while spawning
                 with contextlib.suppress(OSError):
                     os.killpg(process.pid, number)
-            output, _ = process.communicate()
-        if received:
-            # Further signals keep being forwarded while the remaining group members stop.
-            while group_alive(process.pid):
+            escalated = False
+            while True:
+                if cancel_deadline is not None and not escalated and time.monotonic() >= cancel_deadline:
+                    if group_alive(process.pid):
+                        with contextlib.suppress(ProcessLookupError):
+                            os.killpg(process.pid, signal.SIGKILL)
+                    escalated = True
+                try:
+                    # Poll for explicit cancellation without imposing a deadline on normal recipes.
+                    output, _ = process.communicate(timeout=0.05)
+                except subprocess.TimeoutExpired:
+                    continue
+                if not received or not group_alive(process.pid):
+                    break
                 time.sleep(0.05)
-            raise GateCancelled(received[-1])
+        if received:
+            raise GateCancelled(received[0])
     finally:
         for number, handler in previous.items():
             signal.signal(number, handler)
