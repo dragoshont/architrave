@@ -117,10 +117,10 @@ next action and review/delivery phase from canonical state and host evidence.
   originals on demand; source labels never authenticate owner authority.
 - Verify the requested behavior, not compile or artifact counts. In an adopted
   repo, MUST execute `python gates/gate_runner.py quality-gate` after relevant
-  config, referenced design JSON or configured product-copy changes and at final integration. Risk floors
-  R0–R4: execution policy. Consequential research and designs
-  use the Evidence, Decisions and Findings tables; never accept on stale
-  evidence. The same failure fingerprint twice without new evidence stops the lane.
+  config, referenced design JSON or configured product-copy changes and at final integration.
+  Risk floors and routing: execution policy. Consequential research and designs
+  use Evidence, Decisions and Findings; reject stale proof. The same failure
+  fingerprint twice without new evidence stops lane retries, not independent work.
 - Report what the product can now do, evidence and genuine blockers, leading
   with **Not delivered vs owner asks**. Distinguish instruction sent, execution
   started, observed result and accepted outcome. Separate code, review,

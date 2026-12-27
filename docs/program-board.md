@@ -9,8 +9,8 @@ task/evidence inspector, theme/list controls and accessible pause/manual refresh
 Optional observations and AI interpretation are validated YAML sidecars, not
 additional task authorities. No model is invoked by rendering.
 
-The board first checks `.architrave/state.yaml`, the active-store marker and
-canonical lifecycle snapshot. It reads one immutable revision through the same
+The board checks whether `.architrave/state.yaml` selects the canonical
+lifecycle store. It reads one immutable revision through the same
 API as agent context. See [lifecycle state](lifecycle-state.md) for migration,
 commands, ownership and trust boundaries. The lifecycle view shows stable IDs,
 scoped decisions/holds, deferred activation, retained results, evidence kinds,
@@ -28,40 +28,45 @@ Missing tasks.md or invalid statuses are reported explicitly; it does not
 silently fall back to a historical SPEC. A failed compatibility refresh preserves the last valid snapshot.
 
 ```text
-python "<kit-root>\harness\program_board.py" --ledger "<repo-root>" --session <session-uuid> --watch 120 --title "Session work"
+python "<kit-root>/harness/program_board.py" --ledger "<repo-root>" --session <session-uuid> --tasks <task-id,task-id> --watch 120 --title "Session work"
 ```
 
-No REQ selection, delivery declaration or completion barrier is required.
+With selected state, use stable IDs with `--tasks` for scoped work; omit it for
+a project-wide view or the pre-migration `tasks.md` compatibility view. No REQ
+selection, delivery declaration or completion barrier is required.
 For explicitly selected session observations, add `--collect-observations`.
 Lifecycle watchers run until explicitly stopped; the legacy quiet-exit policy
 below applies only to the compatibility view.
-Open the resulting HTML in the host browser and read it. If that capability is
-unavailable, report the limitation and continue independently authorized work.
+For non-trivial direct or coordinated work, open the resulting HTML in the
+host browser and read it once when available. If that capability is unavailable,
+report the limitation and continue independently authorized work.
 Do not fabricate observations or turn a board into an approval stage.
 Read-only/trivial work and assigned children need no recursive board.
 Existing watcher locking, session history and cost/context observations remain;
 reuse the board rather than starting duplicate watchers.
 
-The command retains explicit `--reqs`/`--all-reqs` compatibility for legacy
-requirements-only repositories. They never override an existing tasks.md.
-The rest of this document describes that optional legacy view and its historical
-evidence protocol, not prerequisites for the current tasks workflow.
+## Legacy requirements board (explicit opt-in)
 
-A one-page view of scoped work for the browser canvas. It answers
-"what is running, what is done, and what did it cost" without a second state
-store. Startup applies to every non-trivial task, including direct work in a
-default session, not only programs with delegated lanes.
+The remaining sections describe the optional requirements-only view and its
+legacy evidence protocol, not prerequisites for the current tasks workflow.
+`--reqs`/`--all-reqs` select this view only when neither lifecycle state nor
+`tasks.md` is selected.
 
-## Before implementation
+### Scope and startup
 
-Record REQs from the original owner request and references first. Resolve the
-kit root from the loaded skill's reported directory; do not assume the current
-checkout or guess an installed-cache path. Declare the session's delivery scope
-through the existing gate, then start or reuse one board for that scope:
+For opted-in legacy work, select existing requirements reconciled with the
+original owner sources. Resolve the kit root from the loaded skill's reported
+directory. Start or reuse one board for that scope:
 
 ```text
-python "<kit-root>\gates\gate_runner.py" delivery-audit --prepare --repo "<repo-root>" --session <session-uuid> --reqs REQ-62,REQ-63 --request <original-owner-event-id> --source "<owned-source-path>" --source "<relevant-dependency-path>"
-python "<kit-root>\harness\program_board.py" --ledger "<repo-root>" --session <session-uuid> --watch 120 --title "Session work" --reqs REQ-62,REQ-63
+python "<kit-root>/harness/program_board.py" --ledger "<repo-root>" --session <session-uuid> --watch 120 --title "Session work" --reqs REQ-62,REQ-63
+```
+
+Only if the legacy delivery audit is also explicitly selected, prepare the
+declaration for that audit:
+
+```text
+python "<kit-root>/gates/gate_runner.py" delivery-audit --prepare --repo "<repo-root>" --session <session-uuid> --reqs REQ-62,REQ-63 --request <original-owner-event-id> --source "<owned-source-path>" --source "<relevant-dependency-path>"
 ```
 
 Use the host's Python interpreter and native path separators. The session UUID
@@ -76,16 +81,14 @@ contracts that can affect the outcome. Do not select unrelated mutable work
 merely because it shares a checkout. See `docs/delivery-authenticity.md` for
 scope amendment and legacy declaration behavior.
 
-Open the returned HTML path in the supported host browser canvas and read the
-rendered page before implementation. An already-open board may be reused:
-refresh its scope and read it after the owner request, before source edits.
-Keep the real host observation tied to
+If the opted-in audit needs a board observation, read the rendered page in the
+supported host browser canvas and keep the real observation tied to
 the session, selected REQs and board snapshot; generated bytes, watcher
 registration and an open request alone are not observation. Use the installed
 delivery-audit CLI's documented help for evidence capture and sealing.
 If the canvas is unavailable or permission is denied, report the exact outcome,
 never fabricate a panel or repeat an unchanged request. Independent authorized
-work may continue, but missing required observation stays unaccepted.
+work may continue, but the affected explicit audit has an evidence gap.
 Read-only/trivial tasks require no declaration or board. Assigned children and
 reviewers use the parent's scope and board, not recursive startup.
 
@@ -114,9 +117,8 @@ Run it from the folder holding the requirements file (or pass `--ledger`). The
 coordinator session defaults to `COPILOT_AGENT_SESSION_ID` and the output to that
 session's `files/program-board.html`; open it in the browser canvas. With
 `--watch` it rewrites the file every 120 seconds, the page reloads itself, and
-the watcher exits after the program has been quiet for two hours. The lead
-starts it for every non-trivial task. A watcher registers itself in the
-coordinator session's `files/program-board.watch` (pid, output, ledger,
+the watcher exits after the program has been quiet for two hours. A watcher
+registers itself in the coordinator session's `files/program-board.watch` (pid, output, ledger,
 interval, selected REQ IDs). While lanes are running, `requirements` prints a
 start command scoped to the running lanes' REQs when the coordinator has no live
 board covering them for that ledger. Legacy unscoped registrations and boards
@@ -124,16 +126,15 @@ missing those REQs do not satisfy the reminder. The
 coordinator is a session named in no lane row whose own log created (a
 session-creating tool call) or messaged a running lane's session; lanes,
 reviewers and other sessions are not reminded, and neither is a coordinator
-that records its own session in a lane row for direct work. This legacy reminder's
-narrower coverage is not an exemption from startup for direct work.
+that records its own session in a lane row for direct work.
 Live means the pid exists and the output
 was rewritten within two intervals plus a minute. A session keeps one
 registration, so a coordinator watching two ledgers is reminded about one. A killed watcher
 leaves a stale pointer, which the next watcher replaces. That reminder alone is
-never a failure; declared delivery completion separately checks the scoped
-board observation via `requirements --delivery-session <uuid>` and the Copilot
-completion hook. After a coordinator rotates, start the board under the
-successor.
+never a failure; the explicit `requirements --done --delivery-session <uuid>`
+check can validate the legacy declaration's board observation. No Copilot
+completion hook is registered. After a legacy coordinator rotates, start the
+board under the successor.
 
 When a delegated observer maintains an already displayed board, preserve its
 existing output path and coordinator session ID so the same browser panel and
@@ -143,7 +144,7 @@ watcher with a one-shot snapshot. If changing the output is necessary, the
 coordinator must navigate and read the actual new URL. A static handoff does
 not continue refreshing.
 
-## What it shows
+### What it shows
 
 | Section | Source |
 |---|---|
@@ -207,7 +208,7 @@ turn. This is separate from usage/call counts; clipped history counts only
 observed turns in its interval. History, Metric key and Board details have
 separate spacing without increasing individual row padding.
 
-## Completion
+### Completion
 
 A session whose last action was the host's "Task completed" (no model turn after it) shows a green bar and "task completed", even if its lane row is not yet updated. A later turn makes it active again.
 This is host activity, not independent proof that the REQs were delivered.
@@ -230,7 +231,7 @@ may retain older auto-refresh bytes; an auto-refresh request is not a liveness
 guarantee. Sidecars (`.pid`, `.watch`, `.rotate.json`) alone never establish live
 workers; check the process and output freshness as described above.
 
-## Context flags
+### Context flags
 
 Context is the latest prompt size, not the peak, judged against the session's
 first prompt (its system prompt and tools), even when earlier events are
@@ -241,7 +242,7 @@ room used) is listed in `<output>.rotate.json` with the time it was first
 flagged. A fresh session on a small-window model is never flagged. Rotation steps and evidence are in
 `knowledge/execution-policy.md` (Context rotation).
 
-## Final review
+### Final review
 
 Finish every feature's code before reviewing the complete set together.
 Code ready does not need a review first. Task squares have only the three
@@ -261,7 +262,7 @@ the final review's notes must cover each code-ready requirement.
   a task from reaching Code ready.
 - This catches mistakes and stale claims, not deliberate forgery: an agent that can write files can fake a log.
 
-## Checks and limits
+### Checks and limits
 
 - Board details labels **ledger structural checks**, not a generic gate PASS. It
   preserves all errors, source-verification notes and open serious findings.
@@ -291,7 +292,7 @@ the final review's notes must cover each code-ready requirement.
   keeps headings with content and removes interactive-only instructions.
   Interactive keyboard/readability claims must be checked separately from PDF.
 
-## Artifact identity evidence
+### Artifact identity evidence
 
 An evidence cell can explicitly identify a local file, without committing it:
 
