@@ -74,22 +74,25 @@ these hold:
 4. The delegation names at least one owner source no later than the call,
    one hop only:
    - a quoted passage (curly or straight double quotes, four or more words)
-     of whole sentences or lines of a direct owner message. A clipped clause
-     that drops the rest of its sentence fails; or
+     of whole sentences of a direct owner message. Paragraph and explicit
+     list-item boundaries can also separate statements. A semicolon, colon or
+     bare line wrap does not end a statement or permit dropping its condition; or
    - `host:<event uuid>` citing a direct owner message or a confirmed choice.
      A confirmed choice is the host's `human_response.recorded` event with
      actor `human_response` and responseKind `ask_user`, tied to exactly one
      successful `ask_user` call. It counts only in a sender no other session
      coordinates, because the host record does not show whether an agent
-     supplied an answer relayed into a coordinated session.
+     supplied an answer relayed into a coordinated session. Any message source
+     outside the direct-owner set (absent, empty, `user`, `human`) makes that
+     sender ineligible to relay choices. This includes agent sources that the
+     verifier cannot itself trace as relays.
 5. Each cited source is still current, read live at check time:
    - a confirmed choice must be the latest answer to that exact question and
      options;
    - every later owner input (a direct message or confirmed choice after the
-     earliest cited source) must be cited too, or be applied in canonical
-     state: an owner source (`reference: host:<event uuid>`) that a goal,
-     task, constraint, criterion, decision or correction actually uses. A bare
-     `record_source` pointer does not reconcile anything;
+     earliest cited source) must be cited too. A source pointer or a citation
+     in a canonical row, decision or correction does not alone prove how the
+     later input affects the relayed direction;
    - every canonical correction (supersede, cancel, retire, defer, revise,
      reorder or activate) of an entity or decision a cited source originated
      must cite its owner sources too. A canonical decision or correction that
@@ -134,9 +137,9 @@ rule. A verified relay carries intent scope only: it never grants, implies or
 replaces a host permission. A host approval prompt or denial stays binding.
 Staleness is decided by host identity and canonical supersession, never by
 wording. When the check cannot prove the transfer, it names the unsupported
-link once. The coordinator then cites or canonically records the owner input
-it already has; it brings only a genuinely new decision to the owner, who is
-never asked to repeat unchanged scope.
+link once. The coordinator then cites the owner input it already has and
+records scoped corrections where applicable. It brings only a genuinely new
+decision to the owner, who is never asked to repeat unchanged scope.
 
 ### Protected effects: what is and is not enforced
 
@@ -150,7 +153,7 @@ tool runs. In the observed Copilot surface:
   approval never grants host permission, and a host prompt or denial stays
   binding.
 - A sealed declaration rechecks its owner references live. A relay goes
-  stale when later owner input is not cited or canonically applied.
+  stale when later owner input is not cited.
   Replayed, readback, flag-off or canned results, a different entrypoint,
   provider or target (for example a publication target), mismatched runs, and
   changed requirements are rejected.

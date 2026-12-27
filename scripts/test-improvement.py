@@ -446,6 +446,44 @@ class OwnerApprovalTests(LearningFixture):
         path.write_text(json.dumps(row) + "\n")
         self.assertTrue(any("original owner" in error for error in validate(self.root)[1]))
 
+    def test_legacy_approvals_are_preserved_but_do_not_authorize_promotion(self):
+        self.propose()
+        self.checks()
+        path = self.learning / "improvements.jsonl"
+        historical = json.loads(path.read_text(encoding="utf-8"))
+        historical.pop("owner_reference")
+        historical.pop("learning_actions")
+        historical.update(status="approved", approver="Owner", owner_approved=True)
+        merged = dict(historical, id="P2", status="merged")
+        ledger = (json.dumps(historical, separators=(",", ":")) + "\r\n" + json.dumps(merged) + "\n").encode("utf-8")
+        path.write_bytes(ledger)
+
+        result = self.cli("list")
+        self.assertEqual(list(map(json.loads, result.stdout.splitlines())), [historical, merged])
+        for row in (historical, merged):
+            self.assertIn(f"{row['id']}: legacy approval needs re-approval", result.stderr)
+        self.assertFalse(validate(self.root)[1])
+        self.assertIn("legacy approval needs re-approval", self.approve("P1", code=2).stderr)
+        with self.assertRaisesRegex(ValueError, "legacy approval records cannot be created or changed"):
+            improvement.save_proposals(self.root, self.rows() + [dict(historical, id="P3")])
+        self.assertEqual(path.read_bytes(), ledger)
+
+        guide = self.root / "docs/guide.md"
+        guide.parent.mkdir()
+        guide.write_bytes(b"# Guide\n")
+        args = ("--lesson", "L1", "--target", "docs/guide.md")
+        result = self.cli(*args, "--apply", launcher="promote-lesson", code=2)
+        self.assertIn("AUTHENTICATED_APPROVAL_REQUIRED", result.stderr)
+        self.assertEqual(guide.read_bytes(), b"# Guide\n")
+        self.assertEqual(path.read_bytes(), ledger)
+
+        self.owner("fresh-apply", self.statement(result.stdout))
+        self.cli(*args, "--apply", "--session-id", SESSION, "--owner-event", "fresh-apply",
+                 launcher="promote-lesson")
+        self.assertIn(b"Use the quick gate.", guide.read_bytes())
+        self.assertEqual(self.rows()[:2], [historical, merged])
+        self.assertTrue(path.read_bytes().startswith(ledger))
+
     # Promotion: exact bytes, exact revert, drift refusal, untrusted sources refused.
     def test_promotion_applies_and_reverts_exact_bytes_only_with_owner_event(self):
         guide = self.root / "docs/guide.md"

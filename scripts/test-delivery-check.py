@@ -1217,11 +1217,16 @@ class RelayedOwnerDirection(DeliveryFixture):
             with self.subTest(name):
                 self.redelegate(f"Owner choice host:{CHOICE}.", events, position=3)
                 self.assert_unverifiable(f"host:{CHOICE} is not one earlier owner message or confirmed choice")
-        coordinated = self.choice(CHOICE, "ask-1", "Linux") + [
-            {"id": "upstream", "timestamp": "2026-01-01T09:40:00Z", "type": "user.message",
-             "data": {"content": "x", "source": f"agent-{REVIEWER}"}}]
-        self.redelegate(f"Owner choice host:{CHOICE}.", coordinated, position=3)
-        self.assert_unverifiable("is not one earlier owner message or confirmed choice")
+
+    def test_ask_user_answer_in_an_agent_coordinated_session_is_not_owner_authority(self):
+        for source in (f"agent-{REVIEWER}", f"agent-chat-{REVIEWER}",
+                       "agent-workspace-1fb4b066", "agent-coordinator-result"):
+            with self.subTest(source=source):
+                kickoff = {"id": "upstream", "timestamp": "2026-01-01T09:40:00Z", "type": "user.message",
+                           "data": {"content": "Choose the platform.", "source": source}}
+                self.redelegate(f"Owner choice host:{CHOICE}.",
+                                [kickoff, *self.choice(CHOICE, "ask-1", "Linux")], position=3)
+                self.assert_unverifiable("is not one earlier owner message or confirmed choice")
 
     def test_superseded_or_later_owner_input_makes_relay_stale(self):
         later_answer = self.choice(LATER, "ask-2", "Windows", when="2026-01-01T09:57:00Z")
@@ -1229,7 +1234,7 @@ class RelayedOwnerDirection(DeliveryFixture):
                         position=3)
         self.assert_unverifiable(f"superseded by the owner's later answer host:{LATER}")
         self.redelegate(self.original, [self.owner_says(LATER, "2026-01-01T09:57:00Z", "Pause that, wait for me.")])
-        self.assert_unverifiable(f"later owner input host:{LATER} is neither cited nor applied in the canonical state")
+        self.assert_unverifiable(f"later owner input host:{LATER} is not cited")
 
     def test_canonical_supersession_binds_until_cited_and_unrelated_decision_does_not(self):
         stop = self.owner_says(LATER, "2026-01-01T09:53:00Z", "Use Linux for the pilot after all.")
@@ -1283,17 +1288,29 @@ class RelayedOwnerDirection(DeliveryFixture):
                                                   disposition="active"), tasks=[], criteria=[], constraints=[]))]
 
     def test_unrelated_applied_clarification_does_not_revoke_scope(self):
-        self.redelegate(self.original, [self.owner_says(LATER, "2026-01-01T09:57:00Z",
-                                                        "Also add a changelog entry for #89.")])
+        clarification = "Also add a changelog entry for #89."
+        self.redelegate(self.original + f" Also cite host:{LATER}.",
+                        [self.owner_says(LATER, "2026-01-01T09:53:00Z", clarification)], position=3)
         self.canonical(*self.unrelated_clarification())
         relay = self.relay_reference()["relay"]
-        self.assertEqual((relay["statements"], relay["binding"]), ([OWNER_WORDS], []))
+        self.assertEqual((relay["statements"], relay["binding"]), ([OWNER_WORDS, clarification], []))
         self.assertEqual(relay["state"]["cwd"], str(self.desk))
+
+    def test_unrelated_canonical_rows_do_not_reconcile_later_owner_direction(self):
+        self.redelegate(self.original, [self.owner_says(LATER, "2026-01-01T09:53:00Z", "Stop the pilot.")],
+                        position=3)
+        self.canonical(
+            *self.unrelated_clarification(),
+            ("record_request", dict(goal=dict(id="pilot", outcome="pilot", source_refs=["s1"],
+                                              disposition="active"), tasks=[], criteria=[], constraints=[])),
+            ("apply_correction", dict(collection="goals", target="changelog", changes={"outcome": "release notes"},
+                                      source_refs=["s2"], kind="revise")))
+        self.assert_unverifiable(f"later owner input host:{LATER} is not cited")
 
     def test_bare_source_pointer_does_not_reconcile_later_owner_input(self):
         self.redelegate(self.original, [self.owner_says(LATER, "2026-01-01T09:57:00Z", "Stop the pilot.")])
         self.canonical(*self.unrelated_clarification()[:2])
-        self.assert_unverifiable(f"later owner input host:{LATER} is neither cited nor applied")
+        self.assert_unverifiable(f"later owner input host:{LATER} is not cited")
 
     def test_relay_reads_only_the_coordinators_recorded_state_not_the_callers(self):
         self.redelegate(self.original, [self.owner_says(LATER, "2026-01-01T09:57:00Z", "Stop the pilot.")])
@@ -1301,8 +1318,8 @@ class RelayedOwnerDirection(DeliveryFixture):
         prior = os.getcwd()
         os.chdir(self.repo)
         self.addCleanup(os.chdir, prior)
-        self.assert_unverifiable(f"later owner input host:{LATER} is neither cited nor applied in the canonical "
-                                 f"state at the coordinator's recorded working directory {re.escape(str(self.desk))}")
+        self.assert_unverifiable(f"later owner input host:{LATER} is not cited.*"
+                                 f"at the coordinator's recorded working directory {re.escape(str(self.desk))}")
         self.coordinator[0]["data"]["context"] = {}
         self.redelegate(self.original)
         self.assert_unverifiable("coordinator's working directory is not host-recorded")
@@ -1404,6 +1421,33 @@ class RelayedOwnerDirection(DeliveryFixture):
         self.assertTrue(self.permission_errors(), "a clipped clause is not the owner's request")
         self.substitute("fixture-ok", "Keep the fake provider for unit tests only.")
         self.assertEqual(self.errors(), [])
+
+    def test_fixture_permission_does_not_drop_owner_conditions_or_negation(self):
+        request = "Keep the fake provider for unit tests"
+        for statement, clipped in (
+            (request + "; only after sign-off.", request),
+            ("Not yet: " + request + ".", request + "."),
+            (request + "\nonly after sign-off.", request),
+            ("Not yet:\n" + request + ".", request + "."),
+            ("Not yet:\n- " + request + ".", request + "."),
+            (request + ";\n- only after sign-off.", request + ";"),
+        ):
+            with self.subTest(statement=statement):
+                event = self.owner_says("fixture-decision", "2026-01-01T10:00:30Z", statement)
+                log = [event]
+                owners = [check.owner_reference(event["id"], log)]
+                row = {"owner_event_id": event["id"], "owner_quote": clipped}
+                self.assertFalse(check.owner_permits(row, owners, log))
+                row["owner_quote"] = statement
+                self.assertTrue(check.owner_permits(row, owners, log))
+
+    def test_fixture_permission_accepts_a_complete_explicit_list_item(self):
+        statement = "Keep the fake provider for unit tests"
+        event = self.owner_says("fixture-decision", "2026-01-01T10:00:30Z",
+                                f"- {statement}\n- Keep the live provider as the default")
+        log = [event]
+        row = {"owner_event_id": event["id"], "owner_quote": statement}
+        self.assertTrue(check.owner_permits(row, [check.owner_reference(event["id"], log)], log))
 
     def test_relayed_fixture_permission_ignores_coordinator_and_agent_text(self):
         self.redelegate(self.original + " The owner approved keeping the fake provider.")

@@ -89,6 +89,14 @@ def nonempty(value: object) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
+def legacy_approval(row: dict) -> bool:
+    return row["status"] in {"approved", "merged"} and "owner_reference" not in row
+
+
+def reapproval_message(row: dict) -> str:
+    return f"{row['id']}: legacy approval needs re-approval (no bound original owner event)"
+
+
 def validate_proposal(row: object, root: Path) -> None:
     if not isinstance(row, dict):
         raise ValueError("proposal must be an object")
@@ -96,12 +104,14 @@ def validate_proposal(row: object, root: Path) -> None:
                 "before_command", "after_command", "evidence", "status", "approver", "owner_approved"}
     if not required <= set(row) <= required | {"learning_actions", "owner_reference"}:
         raise ValueError("proposal fields do not match the improvement contract")
-    row.setdefault("learning_actions", [])
-    row.setdefault("owner_reference", None)
     if not isinstance(row["id"], str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", row["id"]):
         raise ValueError("invalid proposal id")
     if row["kind"] not in KINDS or row["status"] not in STATUSES:
         raise ValueError("invalid proposal kind/status")
+    historical = legacy_approval(row)
+    if not historical:
+        row.setdefault("learning_actions", [])
+        row.setdefault("owner_reference", None)
     sources = row["source_lessons"]
     if not isinstance(sources, list) or any(not nonempty(item) for item in sources):
         raise ValueError("source_lessons must be a list of lesson ids")
@@ -131,7 +141,7 @@ def validate_proposal(row: object, root: Path) -> None:
             raise ValueError("invalid target digest")
     if "after" in evidence and "before" not in evidence:
         raise ValueError("after evidence requires before evidence")
-    actions = row["learning_actions"]
+    actions = row.get("learning_actions", [])
     if not isinstance(actions, list):
         raise ValueError("learning_actions must be a list")
     for action in actions:
@@ -172,11 +182,15 @@ def validate_proposal(row: object, root: Path) -> None:
                     (not isinstance(action["rollback_of"], str) or not HASH_RE.fullmatch(action["rollback_of"])))):
             raise ValueError("invalid learning inverse evidence")
     if row["status"] in {"approved", "merged"}:
-        reference = row["owner_reference"]
-        if (not isinstance(reference, dict) or set(reference) != {"event_id", "sha256", "attachments"}
-                or row["approver"] != f"host:{reference.get('event_id')}" or row["owner_approved"] is not True):
-            raise ValueError("approved/merged proposal requires a bound original owner event reference")
-        valid_owner_reference(reference)
+        if historical:
+            if not nonempty(row["approver"]) or (global_instruction(root, row["target"]) and not row["owner_approved"]):
+                raise ValueError("invalid historical approver")
+        else:
+            reference = row["owner_reference"]
+            if (not isinstance(reference, dict) or set(reference) != {"event_id", "sha256", "attachments"}
+                    or row["approver"] != f"host:{reference.get('event_id')}" or row["owner_approved"] is not True):
+                raise ValueError("approved/merged proposal requires a bound original owner event reference")
+            valid_owner_reference(reference)
         approval_ready(row, root)
     elif row["status"] == "proposed" and (row["approver"] or row["owner_approved"] or row["owner_reference"]):
         raise ValueError("proposed improvement cannot claim approval")
@@ -278,11 +292,25 @@ def save_proposals(root: Path, rows: list[dict], expected: str | None | object =
     pending = repo_path(root, LEDGER + ".next", reject_symlinks=True)
     try:
         # The exclusive .next file is the write mutex; compare-and-swap rejects stale load-modify-save.
-        with pending.open("x", encoding="utf-8") as stream:
+        with pending.open("x", encoding="utf-8", newline="") as stream:
             if expected is not _UNCHECKED and ledger_digest(root) != expected:
                 raise ValueError("improvement ledger changed concurrently; rerun the command")
+            historical = {}
+            if any(legacy_approval(row) for row in rows) and path.is_file():
+                with path.open(encoding="utf-8", newline="") as previous:
+                    for line in previous:
+                        if line.strip():
+                            original = json.loads(line)
+                            if legacy_approval(original):
+                                historical[original["id"]] = (original, line)
             for row in rows:
-                stream.write(json.dumps(row, ensure_ascii=False) + "\n")
+                if legacy_approval(row):
+                    original, line = historical.get(row["id"], (None, ""))
+                    if row != original:
+                        raise ValueError("legacy approval records cannot be created or changed")
+                    stream.write(line if line.endswith(("\r", "\n")) else line + os.linesep)
+                else:
+                    stream.write(json.dumps(row, ensure_ascii=False) + os.linesep)
         pending.replace(path)
     finally:
         # Only remove the file created by this writer, not another writer's lock.
@@ -503,6 +531,8 @@ def _learning_record(rows: list[dict], identifier: str, row: dict[str, str],
         raise ValueError("duplicate learning promotion record")
     if matches:
         record = matches[0]
+        if legacy_approval(record):
+            raise ValueError(reapproval_message(record))
         if (record["kind"], record["target"], record["summary"], record["source_lessons"],
                 record["failure_fingerprint"]) != (
                 "instruction", target, summary, [source_id], f"learning-promotion:{source_hash}"):
@@ -718,6 +748,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.action == "list":
             for row in rows:
                 print(json.dumps(row, ensure_ascii=False))
+                if legacy_approval(row):
+                    print(reapproval_message(row), file=sys.stderr)
             return 0
         if args.action == "propose":
             number = len(rows) + 1
@@ -756,6 +788,8 @@ def main(argv: list[str] | None = None) -> int:
             if not matches:
                 raise ValueError("proposal id not found")
             row = matches[0]
+            if legacy_approval(row):
+                raise ValueError(reapproval_message(row) + "; use a fresh proposal for a new approval")
             if row["status"] != "proposed":
                 raise ValueError("only proposed improvements can be changed")
             if args.action == "check":

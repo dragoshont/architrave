@@ -172,13 +172,14 @@ RELAY_HEADER = re.compile(r"\A(?:<current_datetime>[^<\n]*</current_datetime>\s*
                           r"<cross_session_message>\n(.*?)\n</cross_session_message>", re.S)
 UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 RELAY_SOURCE = re.compile(rf"agent-({UUID})")
+DIRECT_OWNER_SOURCES = (None, "", "user", "human")
 # The host's own delegation results name the session that received the text.
 RELAY_RECIPIENT = {"create_session": re.compile(rf"\(id: ({UUID})\)"),
                    "send_session_message": re.compile(rf"Session ID: ({UUID})\.")}
 HOST_SOURCE = re.compile(rf"\bhost:({UUID})\b")
 QUOTED = re.compile(r"\u201c([^\u201c\u201d]+)\u201d|\"([^\"\n]+)\"")
 MIN_QUOTE_WORDS = 4
-BULLET = re.compile(r"(?:[-*\u2022]|\d+[.)])?")
+BULLET = r"(?:[-*\u2022]|\d+[.)])"
 RELAY_UNSUPPORTED = ("relayed owner direction is not verifiable: {}. Quote complete owner sentences or "
                      "cite host:<owner event id>, or bring only a genuinely new decision to the owner; "
                      "no host permission is implied")
@@ -199,17 +200,26 @@ def owner_quotes(text: str) -> list[str]:
 
 
 def complete_statement(quote: str, content: str) -> bool:
-    """Whether ``quote`` occurs as whole sentences/lines of ``content``, not a clipped clause."""
-    lined = re.sub(r"[^\S\n]+", " ", re.sub(r"\s*\n\s*", "\n", content.strip()))
-    flat = lined.replace("\n", " ")
-    at = flat.find(quote)
-    while at >= 0:
-        last = lined[:at].rstrip(" ").split("\n")[-1].strip()
-        after = lined[at + len(quote):].lstrip(" ")
-        if ((not last or BULLET.fullmatch(last) or last[-1] in ".!?;:")
-                and (quote[-1] in ".!?;" or not after or after[0] in ".!?;\n")):
+    """Match verbatim words bounded by sentences, paragraphs or explicit list items."""
+    words = quote.split()
+    if not words:
+        return False
+    passage = r"\s+".join(re.escape(word) for word in words)
+    for match in re.finditer(passage, content):
+        before, after = content[:match.start()], content[match.end():]
+        previous_lines, _, line_prefix = before.rpartition("\n")
+        starts = (not before.strip()
+                  or re.search(r"[.!?]\s+\Z", before)
+                  or (not previous_lines.rstrip().endswith((";", ":"))
+                      and (re.search(r"\n[^\S\n]*\n[^\S\n]*\Z", before)
+                           or re.fullmatch(rf"[^\S\n]*{BULLET}[^\S\n]+", line_prefix))))
+        ends = (not after.strip()
+                or (words[-1][-1] in ".!?" and after[:1].isspace())
+                or re.match(r"[.!?](?=\s|\Z)", after)
+                or (words[-1][-1] not in ";:"
+                    and re.match(rf"[^\S\n]*\n[^\S\n]*(?:\n|{BULLET}[^\S\n]+)", after)))
+        if starts and ends:
             return True
-        at = flat.find(quote, at + 1)
     return False
 
 
@@ -259,7 +269,7 @@ def owner_inputs(log: list[dict]) -> list[dict]:
     Confirmed choices count only in a session no other session coordinates; there an
     answer could have been supplied by an agent, which this host record does not show.
     """
-    coordinated = any(e.get("type") == "user.message" and RELAY_SOURCE.fullmatch(str(e["data"].get("source", "")))
+    coordinated = any(e.get("type") == "user.message" and e["data"].get("source") not in DIRECT_OWNER_SOURCES
                       for e in log)
     found = []
     for index, event in enumerate(log):
@@ -308,10 +318,10 @@ def resolve_owner_sources(text: str, log: list[dict], before: datetime) -> dict:
     Sources are complete quoted owner sentences or ``host:<event id>`` citations of a
     direct owner message or confirmed choice. Only the owner's typed or selected
     words become ``statements``; the agent's question and options are display
-    context, and canonical corrections are generated binding notes. Later owner
-    input, read live, must be cited or consumed by canonical state at the
-    coordinator's recorded working directory; any canonical correction of cited
-    scope must cite its owner sources. Anything else fails closed.
+    context, and canonical corrections are generated binding notes. Canonical
+    corrections of cited scope must carry their owner sources. Other later
+    owner input must also be cited: a state citation alone cannot establish
+    whether those words affect the relayed direction.
     """
     quotes = owner_quotes(text)
     cited_ids = list(dict.fromkeys(HOST_SOURCE.findall(text)))
@@ -344,26 +354,10 @@ def resolve_owner_sources(text: str, log: list[dict], before: datetime) -> dict:
                                      f"host:{later['id']} to the same question")
     context = state_context(log)
     state = context["state"]
-    by_source, used = {}, set()
-    if state:
-        for sid, source in state["sources"].items():
-            if source.get("kind") == "owner" and str(source.get("reference", "")).startswith("host:"):
-                by_source[sid] = source["reference"][5:]
-        for collection in ("goals", "tasks", "constraints", "criteria", "decisions"):
-            for row in state[collection].values():
-                used |= set(row.get("source_refs") or []) | set(row.get("resolution_sources") or [])
-        for correction in state["corrections"]:
-            used |= set(correction.get("source_refs") or [])
-    # A bare record_source pointer is not reconciliation; the input must shape canonical state.
-    consumed = {by_source[sid] for sid in used if sid in by_source}
-    first = min(item["at"] for item in cited.values())
-    for item in inputs:
-        if item["at"] > first and item["id"] not in cited and item["id"] not in consumed:
-            raise ValueError(f"later owner input host:{item['id']} is neither cited nor applied in the canonical "
-                             f"state at the coordinator's recorded working directory {context['cwd']}, so its "
-                             "effect on the cited direction is unknown")
     binding = []
     if state:
+        by_source = {sid: source["reference"][5:] for sid, source in state["sources"].items()
+                     if source.get("kind") == "owner" and str(source.get("reference", "")).startswith("host:")}
         cited_sources = {sid for sid, ref in by_source.items() if ref in cited}
         for correction in state["corrections"]:
             collection, target = correction.get("collection"), correction.get("target")
@@ -386,6 +380,12 @@ def resolve_owner_sources(text: str, log: list[dict], before: datetime) -> dict:
                 changes = {k: v for k, v in after.items() if k != "source_refs" and before_row.get(k) != v}
                 note = f"{correction['kind']} {collection[:-1]} {target}: {json.dumps(changes, sort_keys=True)}"
             binding.append(f"{note} (owner sources {', '.join('host:' + r for r in sorted(refs))})")
+    first = min(item["at"] for item in cited.values())
+    for item in inputs:
+        if item["at"] > first and item["id"] not in cited:
+            raise ValueError(f"later owner input host:{item['id']} is not cited; its effect on the cited direction "
+                             "cannot be established from canonical state at the coordinator's recorded working "
+                             f"directory {context['cwd']}")
     ordered = sorted(cited.values(), key=lambda item: item["at"])
     return {"owners": [item["choice"]["reference"] if "choice" in item else owner_reference(item["id"], log)
                        for item in ordered],
@@ -467,7 +467,7 @@ def direct_owner_content(event: dict) -> str:
     data = event["data"]
     content = data.get("content")
     if (event.get("type") != "user.message" or event.get("agentId")
-            or data.get("parentToolCallId") or data.get("source") not in (None, "", "user", "human")
+            or data.get("parentToolCallId") or data.get("source") not in DIRECT_OWNER_SOURCES
             or not isinstance(content, str) or not content.strip()
             or content.startswith("You have not yet marked the task as complete")):
         raise ValueError("event is not an attributable original owner instruction")
