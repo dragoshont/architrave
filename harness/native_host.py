@@ -299,15 +299,30 @@ def ownership_report(store: RunStore, run_id: str, task_id: str, attempt_id: str
     if unexpected:
         report["unassignedAcknowledgements"] = unexpected
     # Event-driven, not timed: this terminal transition may have freed an owner for a held route.
-    tasks = {task["id"]: task for task in state["tasks"]}
-    report["actionableRoutes"] = [{"fingerprint": route["fingerprint"], "responsibleTaskId": route["responsibleTaskId"],
-                                   "reqs": tasks[route["responsibleTaskId"]].get("reqs", []),
-                                   "detectedAt": route["timeline"]["detectedAt"]}
-                                  for route in routes if route["status"] == "pending" and route["route"] == "dispatch-owner"]
-    report["heldRoutes"] = [{"fingerprint": route["fingerprint"], "route": route["route"],
-                             **({"holdReason": route["holdReason"]} if "holdReason" in route else {})}
-                            for route in routes if route["status"] == "pending" and route["route"] != "dispatch-owner"]
+    report.update(actionable_routes(state, routes))
     return report
+
+
+def actionable_routes(state: dict, routes: list[dict]) -> dict:
+    """Routes a coordinator-facing transition may admit once, and routes that stay held with a reason.
+
+    A route whose own routed attempt already failed reopens for the coordinator's retry decision, never automatically.
+    """
+    tasks = {task["id"]: task for task in state["tasks"]}
+    actionable, held = [], []
+    for route in routes:
+        if route["status"] != "pending":
+            continue
+        if route["route"] == "dispatch-owner" and not route.get("assignedAttempts"):
+            actionable.append({"fingerprint": route["fingerprint"], "responsibleTaskId": route["responsibleTaskId"],
+                               "reqs": tasks[route["responsibleTaskId"]].get("reqs", []),
+                               "detectedAt": route["timeline"]["detectedAt"]})
+            continue
+        reason = route.get("holdReason") or (
+            "routed-attempt-failed" if route["route"] == "dispatch-owner" else None)
+        held.append({"fingerprint": route["fingerprint"], "route": route["route"],
+                     **({"holdReason": reason} if reason else {})})
+    return {"actionableRoutes": actionable, "heldRoutes": held}
 
 
 def receive():
@@ -551,7 +566,9 @@ def main():
             emit({"status": "ok", "result": summary})
             return 0
         if action == "routes":
-            emit({"status": "ok", "result": {"routes": blocker_routes(store, store.load(run_id)),
+            state = store.load(run_id)
+            routes = blocker_routes(store, state)
+            emit({"status": "ok", "result": {"routes": routes, **actionable_routes(state, routes),
                                              "limit": ROUTE_LIMIT}})
             return 0
         if action == "capacity":

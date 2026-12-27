@@ -26,7 +26,7 @@ RunStore.add_task = lambda self, run_id, task, actor="coordinator": _fixture_add
 from worker_adapters import command_for, execute_work_packet
 from workspaces import WorkspaceManager
 from architrave_runtime import find_task
-from native_host import (_owner_hold, blocker_routes, ownership_report, routing_observation, requirements_kickoff,
+from native_host import (_owner_hold, actionable_routes, blocker_routes, ownership_report, routing_observation, requirements_kickoff,
                          refuse_unreconciled_native_workers)
 
 
@@ -1171,6 +1171,11 @@ class NativeHostTests(unittest.TestCase):
         [reopened] = self.native_routes(run_id)
         self.assertEqual(("pending", "dispatch-owner", None),
                          (reopened["status"], reopened["route"], reopened.get("acknowledgement")))
+        # Its own failed routed attempt leaves the retry to the coordinator: never auto-admitted by a transition.
+        state = self.store.load(run_id)
+        self.assertEqual({"actionableRoutes": [], "heldRoutes": [
+            {"fingerprint": fingerprint, "route": "dispatch-owner", "holdReason": "routed-attempt-failed"}]},
+            actionable_routes(state, blocker_routes(self.store, state)))
         # Conflicting acknowledgements from the admitted attempt are held for the coordinator.
         code, frames = self.native_dispatch(run_id, "component-a", "\n".join([
             f"ARCHITRAVE-ROUTED {fingerprint} resolved", f"ARCHITRAVE-ROUTED {fingerprint} declined: no"]),

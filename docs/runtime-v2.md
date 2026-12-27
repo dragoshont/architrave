@@ -181,17 +181,26 @@ candidate's artifact id and checksum.
 Lines from other attempts, cancelled or failed attempts, and late lines do not count. A failed or
 cancelled routed attempt reopens the route under ordinary retry rules.
 
-A completed dispatch reports routes that can be dispatched now under `actionableRoutes`, and held
-ones under `heldRoutes` with a reason. A READY owner is held when its grant is missing, it hit a
-repeated-failure stop, its objective was superseded, its lane is deferred, or its attempts are
-exhausted. The same `architrave_native_dispatch` call then admits at most one actionable route,
-using the owner's canonical reqs and the normal capacity checks, grants and `task.started` guard.
-The result is returned as `routedFollowUp`. This happens on the terminal result only: there is no
-timer, and a running owner is never interrupted. The host cannot deliver a correction into a running
-sidebar, so a busy owner is picked up when its own attempt ends. A route reopened by the failure of
-its own routed attempt is left for the coordinator. Each route's `timeline` gives `detectedAt`,
-`admittedAt`, `acknowledgedAt` and `integratedAt` from existing artifact, lease, worker and gate
-timestamps, so routing delay can be measured. Direct host sessions and tools are not observed.
+A completed dispatch, and the `architrave_native_routes` tool, report routes that can be dispatched
+now under `actionableRoutes`, and held ones under `heldRoutes` with a reason. A READY owner is held
+when its grant is missing, it hit a repeated-failure stop, its objective was superseded, its lane is
+deferred, or its attempts are exhausted. A route reopened by the failure of its own routed attempt is
+held with `routed-attempt-failed`; retrying it is the coordinator's decision.
+
+Each coordinator-facing transition admits at most one actionable route after it finishes:
+`architrave_native_dispatch` (including each item of a batch), `architrave_native_cancel`
+(including reconciliation of a stale owner), `architrave_native_recover` and `architrave_native_gate`.
+Admission uses the normal dispatch path with the owner's canonical reqs, capacity checks, grants and
+the `task.started` guard, and the result is returned as `routedFollowUp`. A follow-up never triggers
+another, there is no timer, and a running owner is never interrupted. The read-only status and routes
+tools never dispatch.
+
+Transitions made outside these tools are noticed only at the next such tool call. This covers
+`architrave_runtime.py` CLI integration or recovery, and direct host sessions. The host also cannot
+deliver a correction into a running sidebar, so a busy owner is picked up when its own attempt ends.
+Each route's `timeline` gives `detectedAt`, `admittedAt`, `acknowledgedAt` and `integratedAt` from
+existing artifact, lease, worker and gate timestamps, so routing delay can be measured. Direct host
+sessions and tools are not observed.
 
 Then invoke `architrave_native_gate` (same repo/Run/task, `recipe` =
 `test`, `build`, `quick` or `ci`) or the public CLI:

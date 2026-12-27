@@ -794,7 +794,7 @@ for t,p in [('origin','b'),('owner','a'),('spare','c')]:
         finish(ownerHost.id, ownerHost.agentType, "failed", "owner attempt failed");
         const freed = await ownerCall;
         const follow = freed.routedFollowUp;
-        ok(follow?.fingerprint === route.fingerprint && follow.trigger === "owner" && routedStarts === 1 &&
+        ok(follow?.fingerprint === route.fingerprint && follow.trigger === "dispatch" && follow.triggerTaskId === "owner" && routedStarts === 1 &&
             follow.outcome?.result?.ownership?.routed?.status === "handed-back", JSON.stringify(freed));
         // Duplicate trigger and fresh-process (restart) view: settled, no second start, timeline observable.
         const duplicate = await call(dispatchTool, { ...packet("owner"), routed_blocker: route.fingerprint }, "auto-duplicate");
@@ -809,6 +809,76 @@ for t,p in [('origin','b'),('owner','a'),('spare','c')]:
         const [held] = spare.result?.ownership?.blockers ?? [];
         ok(held?.route === "coordinator" && held.responsibleStatus === "WAITING_RESOURCE" &&
             !spare.routedFollowUp && routedStarts === 1, JSON.stringify(spare));
+    });
+    await scenario("fixture: a reconcile that frees a busy owner admits its routed correction once", async () => {
+        const seed = spawnSync(python, ["-c", `
+import json,sys
+sys.path.insert(0,sys.argv[1]+'/harness')
+from architrave_runtime import RunStore
+from native_host import blocker_routes
+s=RunStore(sys.argv[2])
+s.create(run_id='reconroute',goal='Route',outcome='Routed once',autonomy_scope='approved-program',
+ policy_allow=[{'scope':'repository','operations':['edit']}],
+ criteria=[{'id':'FIX','description':'d','scope':'fixture','risk':'R0','verificationType':'deterministic','blocking':True}])
+for t,p in [('origin','b'),('owner','a'),('other','c')]:
+ s.add_task('reconroute',{'id':t,'objective':'Own '+p,'acceptanceCriteria':['FIX'],'workerProfile':'native','risk':'R0',
+  'pushback':'KEEP:fixture','mutablePaths':[p+'/**'],'maxAttempts':2,
+  'workPacket':{'budget':{'timeoutSeconds':20,'maxOutputBytes':800,'maxTurns':4}}})
+busy=s.begin_native_worker('reconroute','owner',host_owner='owner-one')
+s.bind_native_owner(busy,'stale-owner-host')
+origin=s.begin_native_worker('reconroute','origin',host_owner='owner-one')
+s.bind_native_owner(origin,'origin-host')
+s.accept_native_candidate(origin,host_task_id='origin-host',host_status='completed',
+ text='ARCHITRAVE-BLOCKER '+json.dumps({'path':'a/x.py','requirement':'r','evidence':'e','remedy':'m'}))
+[route]=blocker_routes(s,s.load('reconroute'))
+assert route['route']=='owner-busy', route
+print(route['fingerprint'], busy.binding['workerId'])
+`, ROOT, repo], { encoding: "utf8" });
+        assert.equal(seed.status, 0, seed.stderr);
+        const [fingerprint, busyAttempt] = seed.stdout.trim().split(" ");
+        tasks.set("stale-owner-host", { id: "stale-owner-host", type: "agent", status: "running",
+            description: `Architrave native attempt:${busyAttempt}` });
+        let routedStarts = 0, otherStarts = 0;
+        taskRpc.startAgent = async args => {
+            const { agentId: id } = await running(args);
+            if (args.prompt.includes(`Routed correction ${fingerprint}`)) routedStarts++; else otherStarts++;
+            setTimeout(() => {
+                const task = tasks.get(id);
+                if (!task) return;
+                task.status = "idle"; task.latestResponse = `fixed\nARCHITRAVE-ROUTED ${fingerprint} resolved`;
+                emit({ type: "subagent.completed", id: `completion-${id}`, agentId: id, timestamp: new Date().toISOString(),
+                    data: { toolCallId: id, agentName: args.agentType, firstDispatchedModel: "gpt-fixture", modelSelectionSource: "fixture", cancelled: false } });
+                emit({ type: "session.background_tasks_changed" });
+            }, 30);
+            return { agentId: id };
+        };
+        // The coordinator's cancel reconciles the stale owner; that transition admits the held correction once.
+        const freed = await call(cancelDefinition, { repo, run_id: "reconroute", task_id: "owner" }, "recon-cancel");
+        const follow = freed.routedFollowUp;
+        ok(!tasks.has("stale-owner-host") && follow?.trigger === "cancel" && follow.fingerprint === fingerprint &&
+            follow.outcome?.result?.ownership?.routed?.status === "handed-back" && routedStarts === 1 && otherStarts === 0,
+            JSON.stringify(freed));
+        // A repeated transition, and a fresh pipe process (restart), find nothing left to admit.
+        const again = await call(cancelDefinition, { repo, run_id: "reconroute", task_id: "owner" }, "recon-cancel-again");
+        ok(!again.routedFollowUp && routedStarts === 1, JSON.stringify(again));
+        const recoverTool = options.tools.find(tool => tool.name === "architrave_native_recover");
+        const recovered = await call(recoverTool, { repo, run_id: "reconroute" }, "recon-recover");
+        ok(!recovered.routedFollowUp && routedStarts === 1, JSON.stringify(recovered));
+        const routesTool = options.tools.find(tool => tool.name === "architrave_native_routes");
+        const listed = await call(routesTool, { repo, run_id: "reconroute" }, "recon-routes");
+        ok(listed.result.routes[0].status === "handed-back" && listed.result.actionableRoutes.length === 0 &&
+            !listed.routedFollowUp, JSON.stringify(listed));
+        // A second host racing the same route is refused by the admission transaction itself.
+        const race = spawnSync(python, ["-c", `
+import sys
+sys.path.insert(0,sys.argv[1]+'/harness')
+from architrave_runtime import RunStore, RuntimeFailure
+try:
+ RunStore(sys.argv[2]).begin_native_worker('reconroute','other',host_owner='other-host',routed_blocker=sys.argv[3])
+except RuntimeFailure as error:
+ print(error.code)
+`, ROOT, repo, fingerprint], { encoding: "utf8" });
+        ok(race.stdout.trim() === "ROUTE_SETTLED", race.stdout + race.stderr);
     });
     if (failures.length) {
         console.error(`FAIL native dispatch fixtures (${failures.length}); fixture root: ${root}\n${failures.join("\n")}`);
