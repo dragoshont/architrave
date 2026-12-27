@@ -30,9 +30,23 @@ Start with authoritative owner/domain sources, accepted stories and current
 corrections. Record the affected capability, actors, context-specific terms,
 rules, exceptions and consequential unknowns in existing task/contract text.
 Read discoverable answers before asking; hold only work dependent on unresolved
-business intent. Code and generated tests are implementation evidence, not
-automatic authority. Preserve the actual status and scope of ADRs: proposed,
-WIP and superseded decisions are not accepted obligations.
+business intent. Distinguish:
+- **Governing intent:** current owner decisions and the particular edition of a
+  contract, ADR or architecture model the owner accepted for this scope.
+- **Observed evidence:** actual consumers, code, configuration and tests show
+  what was inspected or exercised. A known defect does not become a rule
+  because a consumer depends on it or a test records it.
+- **Inferred rules and reference text:** label inferences as provisional;
+  documents and generated or reconstructed architecture models are evidence or
+  proposals unless accepted as governing. Preserve the status and scope of
+  proposed, WIP and superseded decisions.
+
+Record conflicting sources and the affected criterion in the existing task or
+review. Where intent is settled, route a mismatch as a finding against it,
+not a rewrite of the rule. Ask the owner only if discoverable facts and
+existing decisions cannot settle a consequential choice about intent.
+Missing evidence leaves the affected criterion unverified; do not fill the
+gap with an inferred rule.
 
 Bind each material rule to its source, context and observable transition:
 starting state, actor/action, allowed/forbidden result and exceptions.
@@ -47,8 +61,7 @@ Workflow completion is not approval; recorded approval is not necessarily curren
 validity. Protect the documented invariant through real mutation paths and its
 actual consistency boundary, including concurrency/revocation/retries where
 relevant. A source permitting authorized exceptions must not become a universal
-prohibition. Conflicting authoritative sources require a scoped decision, not a
-silent preference for old code.
+prohibition.
 
 Bounded contexts follow language and responsibility, not deployment or API counts.
 One deployment may hold several contexts; several services may share one model.

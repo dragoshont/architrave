@@ -44,6 +44,11 @@ Compare original owner messages and attached reference assets with that acceptan
 and docs, retaining source identities/digests and any genuine permission grants.
 An agent-narrowed SPEC is not a replacement for original owner intent.
 Missing original sources stay unverified, not implicitly waived.
+Treat observed behavior and reference text as evidence, not as changes to
+owner-accepted intent. Record contradictions with their sources and affected
+criteria. Where intent is clear, route the mismatch as a finding; seek an owner
+decision only when unresolved intent would change the outcome. Hold only the
+affected criterion; missing required evidence leaves it unverified.
 Apply **Specifications** in `knowledge/execution-policy.md` in both directions:
 every distinct owner outcome is covered and every active row is justified by
 the request. Missing outcomes, invented scope and acceptance satisfiable through
@@ -56,6 +61,24 @@ Check discriminating adverse cases and row-to-detail bindings; unlinked detail
 does not silently override the authoritative acceptance. Distinguish an
 implementer's selected slice from a requirement or grant explicitly given by
 the owner. A passing focused test does not satisfy missing required readback.
+
+**Semantic slice check.** For each slice, quote the originating owner statement,
+name the integration path the slice must join, and state what could satisfy
+the slice while leaving the owner outcome unmet. Use existing task or review
+text; no separate artifact is required.
+
+**Historical worked example ([#59](https://github.com/dragoshont/architrave/issues/59),
+beta REQ-98).** The owner required: “run one real multi-lane program that exercises
+each of those, record the timeline (created, returned, dispositioned) and the
+owner-rescue count, and attach it to the REQ-98 row.” The integration path was
+frozen-base child dispatch → candidate return → lead resume and reconciliation →
+integration after peers finish → duplicate return without a second integration.
+At [the beta baseline](https://github.com/dragoshont/architrave/commit/f576e093ba7f09c4a0a5e7ad2e0fbba4e2e08383),
+the lead and execution policy already described wave and resume handling. That
+guidance could satisfy the prompt slice even if no wave was integrated.
+The owner's report recorded real returns but no frozen-base wave, resume,
+integration, or duplicate return. The check would therefore keep end-to-end
+continuation unverified, not treat those unobserved branches as proven failures.
 
 Reconcile source rules, derived contract/code and the exact current authoritative
 acceptance in both directions, including original state transitions, external
