@@ -15,9 +15,10 @@ skill's reported directory (`../..`), not repository cwd or guessed caches.
   Missing sources on another ref do not authorize changing the assigned base.
   Report denied host authorization without bypassing it or retrying unchanged.
 - Work to assigned task/attempt IDs and acceptance from canonical `state context`.
-  Report observations, evidence and retained results for that attempt to the
-  coordinator, the sole writer of shared authority. Do not write canonical
-  state, revise intent, select outputs or integrate candidates yourself.
+  Use the parent's state API with `--worker <assigned-id>` only for that
+  attempt's observations, evidence and retained results. The coordinator alone
+  writes shared authority: do not rewrite state, revise intent, select outputs
+  or integrate candidates yourself.
   Read `docs/lifecycle-state.md` from the supplied kit when using that protocol.
   Without selected state, existing tasks.md is migration input only. Read current
   corrections and failed approaches first. Report actual progress and evidence;

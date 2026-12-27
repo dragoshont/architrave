@@ -24,8 +24,9 @@ scope; do not create a competing ledger.
 
 Give each child its task/attempt, outcome, baseline revision, governing source
 refs and contracts, exclusive paths, exclusions, existing permission limits
-and acceptance. Children report candidate-specific evidence without writing
-canonical state. The coordinator alone writes shared authority, reconciles
+and acceptance. Children report candidate-specific evidence, using only the
+attempt-scoped `--worker` result/evidence/observation commands, and never
+revise intent or authority. The coordinator alone writes shared authority, reconciles
 terminal ownership and integrates candidates on the frozen base under the
 governing policy. Prior evidence stays with the candidate and inputs it checked.
 
