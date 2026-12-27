@@ -500,7 +500,7 @@ Released at v0.21.8 (PR #28); local Copilot/Codex/native 0.21.8 disk installatio
 > support Python 3.9+, while optional Codex role adoption requires Python 3.11+.
 
 ## Milestone 4 — Distribution
-- [x] **Plugin packaging** — `plugin.json` + `.github/plugin/marketplace.json`. Verified end‑to‑end with the real Copilot CLI (v1.0.64): both `copilot plugin install <path>` and the future‑proof `copilot plugin marketplace add dragoshont/architrave` + `copilot plugin install architrave@architrave` load the agent crew. The shared `~/.copilot` runtime ⇒ also reaches the Copilot app + VS Code.
+- [x] **Plugin packaging** — `plugin.json` + `.github/plugin/marketplace.json`. Local and marketplace plugin installation and agent loading were verified on Copilot CLI v1.0.64. Shared packaging does not qualify loading or enforcement in the Copilot app or VS Code; see [Host boundaries](README.md#host-boundaries).
 - [x] **Codex / ChatGPT packaging** — `.codex-plugin/plugin.json`, three plugin-only Agent Skills, two generated project roles, opt-in role installation/update, bounded dual-family launchers, and disposable plugin/role/MCP runtime smokes. Normal roles inherit parent MCP/skills/permissions and are documented as advisory contexts, not mandatory security gates.
 - [x] `python tools/install_update.py install` — per-repo grounding: copies agents, gates, knowledge and harness, scaffolds `architrave.config.json`, injects the `AGENTS.md` stanza (idempotent), and drops `copilot-setup-steps.yml`. Install and update use transactional, symlink-safe writes without compatibility migrations.
 - [x] `AGENTS.md` (kit) + a per‑repo `AGENTS.md` stanza template (`templates/AGENTS.stanza.md`) — the cloud‑agent reach.
@@ -548,8 +548,9 @@ Released at v0.21.8 (PR #28); local Copilot/Codex/native 0.21.8 disk installatio
 	uncertain-side-effect reconciliation, and deployment receipts.
 - [x] Challenge-bound additive mutation-policy amendments for an existing Run,
   enforced by a store-private transaction capability.
-- [x] Copilot/Claude/Codex/shell worker adapters with bounded/redacted output and
-	coordinator-only task completion.
+- [x] Managed native/command worker adapters with bounded/redacted output and
+	coordinator-only Run task completion. Actual subagent dispatch and permissions
+	depend on the host; see [Host boundaries](README.md#host-boundaries).
 - [x] Isolated git worktrees, mutable-path validation, candidate patch artifacts,
 	and coordinator integration.
 - [x] Mechanical invariant/dead-control engine and risk-based R0-R4 evaluation.

@@ -78,8 +78,10 @@ Python or Node CLI.
 - Dashboard data/CLI/rendering: `python scripts/test-dashboard.py`; optional real
   Chromium controls/layout: `python scripts/test-dashboard-browser.py --board <html> --output <session-dir>`.
 - Gates: `python gates/gate_runner.py checks --quick` is the smoke test. `python gates/gate_runner.py checks`
-  runs the configured build and test recipes through the host shell (Git Bash when present,
-  else `cmd`); on native Windows cite that run, not WSL or a direct test invocation.
+  runs configured build and test recipes through Bash or `sh`, falling back to `cmd`
+  on native Windows. For Windows evidence cite the native Windows run, not WSL or
+  a direct test invocation.
 - Repository profiles: `python scripts/test-config-profiles.py` (needs `npx`). Installers:
   `python scripts/test_install_update.py`.
-- Test plugin load: `copilot plugin install "$PWD"` → `copilot plugin list` → `copilot plugin uninstall architrave`.
+- Check Copilot CLI plugin registration: `copilot plugin install "$PWD"` → `copilot plugin list` → `copilot plugin uninstall architrave`.
+  Registration is not proof that the host loaded or enforced the guidance.

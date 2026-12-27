@@ -1370,7 +1370,7 @@ def copy_shared_assets(managed: ManagedRoot, kit: Path) -> None:
         managed.ensure_dir(PurePosixPath(relative).parent.as_posix())
         managed.replace_file(kit / relative, relative)
     print("  ok adopted agent and delivery guidance")
-    print("  native agent workers require one user-scope setup: python <kit>/tools/install_update.py native-host-install")
+    print("  optional joined Copilot Run bridge (supported hosts only): python <kit>/tools/install_update.py native-host-install")
 
 
 def update_gitignore(managed: ManagedRoot) -> None:
