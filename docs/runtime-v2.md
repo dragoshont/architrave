@@ -97,7 +97,9 @@ lists from config.
   operations are reported as `TARGET_IDENTITY_REQUIRED`.
   `PUSHBACK_NOT_KEPT` and `LANE_DEFERRED` are not reachable for a READY task
   through the CLI: DEFER/CUT verdicts and inactive lanes leave the task DEFERRED
-  or SKIPPED.
+  or SKIPPED. CLI parity tests exercise `RETRY_EXHAUSTED`, `RETRY_BACKOFF`
+  and `FEASIBILITY_STOP`, including a feasibility lane with no usable
+  remaining budget.
 - A retry refusal (`RETRY_REASON_REQUIRED` or `RETRY_BACKOFF`) also carries
   `attempts`, `maxAttempts` and `retryNotBefore` (null when no backoff applies).
   `RETRY_REASON_REQUIRED` adds `thenRefusal`: the refusal a new retry hypothesis

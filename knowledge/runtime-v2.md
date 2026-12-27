@@ -486,8 +486,8 @@ an executor. Nothing dispatches from them, and `task-start` stays authoritative.
   - `notDispatchable` lists READY tasks with the refusal code `task-start`
     would return against the current state. Only tasks that are actually
     RUNNING count, never tasks merely selected in the same reading. The mirror
-    covers `PUSHBACK_MISSING`, `PUSHBACK_NOT_KEPT`, `LANE_DEFERRED`, retry
-    reason, exhaustion and backoff, parallelism, workspace isolation, in-run
+    covers `PUSHBACK_MISSING`, retry reason, exhaustion and backoff,
+    parallelism, workspace isolation, in-run
     and cross-run `RESOURCE_CONFLICT`, `WORKSPACE_COLLISION`, and baseline
     drift (`STALE_REPOSITORY`). In a feasibility-reset lane it also covers
     `FEASIBILITY_STOP`, `FEASIBILITY_LANE_BUSY`, and
@@ -496,21 +496,25 @@ an executor. Nothing dispatches from them, and `task-start` stays authoritative.
     failing `status`. The checks follow the order in `task-start`, so drift
     outranks the run-state and mutation checks, and a task with two faults
     shows the code `task-start` returns first. A parity test drives each
-    reachable code through the real CLI and checks that `task-start` returns
-    the same one. Not CLI-driven: `PUSHBACK_NOT_KEPT`, `LANE_DEFERRED`,
-    `RETRY_EXHAUSTED` and `RETRY_BACKOFF` (no public path leaves such a task
-    READY), and a remaining-budget `FEASIBILITY_STOP` raised inside an active
-    reset lane. A retry task shows `RETRY_REASON_REQUIRED`, which masks backoff
-    and under-reports when a new hypothesis or evidence would admit the retry.
+    reachable code through the real CLI, including `RETRY_EXHAUSTED`,
+    `RETRY_BACKOFF` and remaining-budget `FEASIBILITY_STOP`. The CLI cannot
+    reach `PUSHBACK_NOT_KEPT` or `LANE_DEFERRED` for a READY task: DEFER/CUT
+    verdicts and inactive lanes leave the task DEFERRED or SKIPPED.
+    `task-add --backoff-seconds` sets the minimum delay after a retryable
+    failure. `RETRY_REASON_REQUIRED` and `RETRY_BACKOFF` entries include
+    `attempts`, `maxAttempts` and `retryNotBefore` (null when no backoff
+    applies). `RETRY_REASON_REQUIRED` also includes `thenRefusal`: the code
+    that would follow a new retry hypothesis, or null if it would be admitted.
   - `sequenced` lists `{taskId, after, reason}` for admissible READY tasks that
     are not named for dispatch in this reading. Either `workers.maxParallel`
     is reached once earlier selections start, or the task's paths or workspace
     overlap a selected task. These tasks are not refused: `task-start` accepts
     one now, and it may refuse it once `after` has started.
 
-    The mirror is a lock-free, best-effort subset of `task-start`. It is not
-    an equivalent check. A concurrent change, or a check the mirror does not
-    model, can still make `task-start` refuse, and its answer wins.
+    The status snapshot and `task-start` use the same ordered admission
+    predicate. The snapshot cannot supply caller inputs or run the trusted
+    target executor, and the state can change after it is read. `task-start`
+    runs the predicate again under the Run lock and remains authoritative.
   - `finishedCandidates` lists finished worker candidates and their disposition.
 
   Id lists are capped at 20 entries, and `truncated` marks any capped list,
