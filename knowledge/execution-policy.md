@@ -352,6 +352,11 @@ explicit acceptance checks, permission boundaries, finite budgets and recovery
 detail as needed. Durable WorkPackets still obey their existing schema and
 admission checks; this shorter prompt contract does not relax that API.
 
+When delegated work relies on prior approval, carry the original scoped owner
+decision and a resolvable reference to its source. If the host cannot verify
+that the decision applies in the child, report the limitation before promising
+execution. A forwarded decision does not grant host permissions.
+
 Keep reusable workflow, verification and permission rules in Architrave; a
 project kickoff chiefly supplies the objective, lifecycle context entry point,
 component refs and project-specific decisions, not a copy of the agent contract.
@@ -597,7 +602,7 @@ cross-repository order comes from that ledger's REQ dependencies. In the
 Copilot app, the coordinator drives
 ready lanes through `create_session` and `send_session_message`, enforcing
 duplicate REQ claims, mutable-path ownership, `workers.maxParallel`, child
-preflight and the single heavy-build . Commit host-issued session and
+preflight and the single heavy-build slot. Commit host-issued session and
 assignment IDs and state to the ledger. After restart, reconcile against
 `get_sessions_status` and use `get_session` to inspect idle, missing or unknown
 sessions; those states never trigger automatic respawn or completion. Record
@@ -657,7 +662,7 @@ source ref/artifact and entry point that actually ran; success on the precursor
 does not accept its replacement. Preserve the proven baseline until replacement
 passes the real-flow parity check in Delivery detail below.
 
-, disable only the assigned scheduled
+Within the mandate and host permissions, disable only the assigned scheduled
 automation when its work is accepted, superseded or its owner is archived,
 after checking current requirements and host ownership. Do not infer retirement
 from silence or cancel ongoing work merely because an owner is idle. Do not
