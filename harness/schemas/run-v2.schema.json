@@ -572,6 +572,7 @@
         },
         "checkpointPolicy": { "$ref": "#/definitions/checkpointPolicy" },
         "attempts": { "type": "integer", "minimum": 0 },
+        "retryNotBefore": { "type": ["string", "null"], "format": "date-time" },
         "lease": {
           "type": ["object", "null"],
           "required": ["owner", "acquiredAt", "expiresAt"],

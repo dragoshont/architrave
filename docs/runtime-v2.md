@@ -89,9 +89,21 @@ lists from config.
   checked in its order, including `STALE_REPOSITORY` and feasibility-lane
   codes. Admissible tasks beyond `workers.maxParallel`, or that overlap a
   selected task, are listed under `sequenced`. They are not refused. The mirror
-  is a lock-free, best-effort subset of `task-start`. Context, requirements,
-  pushback, feasibility, budget, capacity and resource-policy checks share the
-  same helpers, rerun inside the task-start transaction.
+  and the `task-start` transaction call one ordered admission predicate
+  (`RunStore._admission_checks`), so they cannot disagree on order or codes. The
+  mirror is lock-free and reads a snapshot, so a concurrent writer can still
+  change the answer before `task-start` runs it again under the Run lock. It
+  cannot run the trusted target executor, so tasks with launch/test/install
+  operations are reported as `TARGET_IDENTITY_REQUIRED`.
+  `PUSHBACK_NOT_KEPT` and `LANE_DEFERRED` are not reachable for a READY task
+  through the CLI: DEFER/CUT verdicts and inactive lanes leave the task DEFERRED
+  or SKIPPED.
+- A retry refusal (`RETRY_REASON_REQUIRED` or `RETRY_BACKOFF`) also carries
+  `attempts`, `maxAttempts` and `retryNotBefore` (null when no backoff applies).
+  `RETRY_REASON_REQUIRED` adds `thenRefusal`: the refusal a new retry hypothesis
+  would meet next, for example `RETRY_BACKOFF` or `RETRY_EXHAUSTED`, or null when
+  it would be admitted. `task-add --backoff-seconds` declares the delay after a
+  retryable failure.
 - `holds` lists owner-required items: `BUDGET_100`,
   `EXTERNAL_CHECKPOINT_PENDING`, and `MUTATION_DENIED`. A hold code equals the
   `task-start` refusal code only for a READY task; a task waiting on a
@@ -145,6 +157,24 @@ cleanup. The worker/task/lease/objective identities must still match; a
 conflicting binding, empty listing or unknown cancellation/removal cannot
 release capacity. This is a bounded recovery path, not a guarantee about an
 unobservable host.
+
+Dispatch bounds are fixed per phase. Preflight (host listing, canonical capacity
+and the prepared reply) has one 30 s deadline, computed before the listing. Host
+admission and observation end before the WorkPacket lease expiry, keeping back a
+small reserve. After observation, host cleanup (cancel and remove), Run
+persistence of the observed receipt and the bridge close each get their own
+5 s recovery budget. So a slow removal cannot use up the time a contended Run
+lock needs. A thrown single dispatch and a batch packet report the same failure
+code (the `CODE:` message prefix, for example `CHILD_LIMIT`) and stage
+(`preflight` before admission).
+
+Preparation is not the batch bottleneck. Each packet prepares in its own native
+host process, and only the locked Run transaction (about 20–30 ms) is serialized.
+On a fixture repository, a prepared reply took 0.15–0.20 s per packet serially
+and 0.25–0.35 s with four concurrent packets. In-process, worktree creation was
+about 50 ms, snapshots about 45 ms and the start transaction about 25 ms. The
+4–5 s per packet reported earlier did not reproduce, so no lazy or parallel
+preparation is added.
 
 A cancel acknowledgement is a receipt for the request, not proof the owner stopped. When there is no
 confirmed removal (a retained owner), cancellation counts only once the joined host lists the owner as

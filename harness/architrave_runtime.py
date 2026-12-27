@@ -16,6 +16,7 @@ import fnmatch
 import hashlib
 import hmac
 import json
+import math
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -2859,6 +2860,10 @@ class RunStore:
             existing_ids = {existing["id"] for existing in state["tasks"]}
             if not set(dependencies).issubset(existing_ids):
                 raise RuntimeFailure("INVALID_TASK", "task dependencies must already exist")
+            backoff_seconds = task.get("backoffSeconds", 0)
+            if (isinstance(backoff_seconds, bool) or not isinstance(backoff_seconds, (int, float))
+                    or not math.isfinite(backoff_seconds) or backoff_seconds < 0):
+                raise RuntimeFailure("INVALID_TASK", "backoffSeconds must be a finite number of seconds >= 0")
             superseded_dependencies = [
                 dependency
                 for dependency in dependencies
@@ -3419,6 +3424,66 @@ class RunStore:
             raise RuntimeFailure("BUDGET_100", "Run budget is exhausted; no new worker dispatches", details=budget)
         self._assert_primary_admission(state, task, events)
 
+    def _retry_evidence_changed(
+        self, state: dict[str, Any], task: dict[str, Any], events: Sequence[dict[str, Any]],
+    ) -> bool:
+        loop = task.get("loop")
+        if loop:
+            return loop["evidence"] != retry_evidence_digest(state, task, self.repository)
+        last_start = max((event["sequence"] for event in events
+                          if event["type"] == "task.started" and event.get("taskId") == task["id"]), default=0)
+        return any(
+            event["sequence"] > last_start and (
+                event["type"] == "external.wait_resolved" and event["payload"].get("resumeTask") == task["id"]
+                or event["type"] == "mutation.reconciled" and event.get("taskId") == task["id"]
+                and event["payload"].get("result") == "not-applied"
+            )
+            for event in events
+        )
+
+    def _admission_checks(
+        self, state: dict[str, Any], task: dict[str, Any], events: Sequence[dict[str, Any]], *,
+        baseline: Callable[[], None], target: Callable[[], None], retry_hypothesis: str | None = None,
+        retry_evidence: Sequence[str] = (), confirmed: bool = False,
+    ) -> None:
+        """The one ordered list of task-start refusals (#49).
+
+        start_task's transaction and the read-only status mirror both call this, so a new refusal code cannot
+        miss the mirror. It never changes state; callers own every mutation. Only the baseline and target
+        observations differ: the mirror cannot run the trusted target executor and reports that conservatively.
+        """
+        baseline()
+        if state["status"] in {"COMPLETED", "FAILED", "CANCELLED"}:
+            raise RuntimeFailure("RUN_TERMINAL", "cannot start a task on a terminal Run")
+        if state["status"] == "PAUSED":
+            raise RuntimeFailure("RUN_PAUSED", "cannot start a task while the Run is paused; call resume() explicitly first")
+        self._assert_task_start_context(state, task, events)
+        if feasibility_status(state, task):
+            effective_work_budget(state, task)
+        loop = task.get("loop")
+        if loop and loop.get("stopped"):
+            raise RuntimeFailure("REPEATED_FAILURE", "same failure twice without new evidence; this lane is stopped")
+        if task["attempts"]:
+            if retry_evidence:
+                require_evidence_refs(state, retry_evidence, allowed={"artifact", "gate"})
+            hypothesis_changed = bool(retry_hypothesis and retry_hypothesis.strip()
+                                      and retry_hypothesis.strip() != (loop or {}).get("hypothesis"))
+            if not hypothesis_changed and not self._retry_evidence_changed(state, task, events):
+                raise RuntimeFailure("RETRY_REASON_REQUIRED", "a retry needs a new hypothesis or registered evidence",
+                                     details={"retryNotBefore": task.get("retryNotBefore"),
+                                              "attempts": task["attempts"],
+                                              "maxAttempts": task["retryPolicy"]["maxAttempts"]})
+        if task.get("objectiveVersion", state["objective"]["version"]) != state["objective"]["version"]:
+            raise RuntimeFailure("OBJECTIVE_SUPERSEDED", "task belongs to a superseded objective")
+        if task.get("lane", "product") not in {item["id"] for item in state["lanes"]["active"]}:
+            raise RuntimeFailure("LANE_DEFERRED", "task lane is not active")
+        if task["status"] != "READY":
+            raise RuntimeFailure("TASK_NOT_READY", f"task {task['id']} is {task['status']}")
+        if task_has_pending_checkpoint(state, task["id"]):
+            raise RuntimeFailure("EXTERNAL_CHECKPOINT_PENDING", "task still has an unresolved external checkpoint")
+        target()
+        self._assert_task_resources(state, task, confirmed=confirmed)
+
     def _assert_task_resources(
         self, state: dict[str, Any], task: dict[str, Any], *, confirmed: bool = False,
     ) -> None:
@@ -3530,87 +3595,51 @@ class RunStore:
             preflight_observation = result["observation"]
 
         def mutate(state: dict[str, Any]) -> dict[str, Any]:
-            self._assert_repository_baseline(state)
-            if state["status"] in {"COMPLETED", "FAILED", "CANCELLED"}:
-                raise RuntimeFailure("RUN_TERMINAL", "cannot start a task on a terminal Run")
-            if state["status"] == "PAUSED":
-                raise RuntimeFailure(
-                    "RUN_PAUSED",
-                    "cannot start a task while the Run is paused; call resume() explicitly first",
-                )
             task = find_task(state, task_id)
-            self._assert_task_start_context(state, task, self._read_events(self.run_dir(run_id)))
+
+            def target() -> None:
+                if TARGET_OPERATIONS.intersection(task.get("operations") or []):
+                    if preflight_revision != state["revision"] or preflight_observation is None:
+                        raise RuntimeFailure("TARGET_IDENTITY_STALE", "target observation became stale before task start")
+                    identity = state.get("targetIdentity")
+                    if not identity or identity.get("status") != "VERIFIED":
+                        raise RuntimeFailure("TARGET_IDENTITY_REQUIRED", "launch/test/install requires verified target identity")
+                    if identity.get("taskId") != task["id"]:
+                        raise RuntimeFailure("TARGET_IDENTITY_REQUIRED", "verified target identity belongs to another task")
+                    if identity.get("verifiedRevision") != state["revision"]:
+                        raise RuntimeFailure("TARGET_IDENTITY_STALE", "verified target identity is stale after an intervening Run transition")
+                    expected_identity = task.get("targetIdentity") or {}
+                    mismatches = {
+                        key: {"expected": value, "actual": identity["observed"].get(key)}
+                        for key, value in expected_identity.items()
+                        if identity["observed"].get(key) != value
+                    }
+                    if mismatches:
+                        raise RuntimeFailure("TARGET_IDENTITY_MISMATCH", "task target does not match verified identity", details=mismatches)
+                    artifact_path_value = identity.get("artifactPath")
+                    if identity.get("transport") == "local" and artifact_path_value:
+                        artifact_path = Path(str(artifact_path_value))
+                        try:
+                            artifact_info = artifact_path.lstat()
+                        except OSError as exc:
+                            raise RuntimeFailure("TARGET_IDENTITY_STALE", "verified target artifact is unavailable") from exc
+                        if (
+                            not artifact_path.is_absolute()
+                            or not stat.S_ISREG(artifact_info.st_mode)
+                            or artifact_path.is_symlink()
+                            or _is_reparse_point(artifact_info)
+                            or sha256_file(artifact_path) != expected_identity.get("sha256")
+                        ):
+                            raise RuntimeFailure("TARGET_IDENTITY_STALE", "verified target artifact changed after attestation")
+
+            self._admission_checks(
+                state, task, self._read_events(self.run_dir(run_id)),
+                baseline=lambda: self._assert_repository_baseline(state), target=target,
+                retry_hypothesis=retry_hypothesis, retry_evidence=retry_evidence, confirmed=confirmed,
+            )
             reset = feasibility_status(state, task)
-            if reset:
-                effective_work_budget(state, task)
-            loop = task.get("loop")
-            if loop and loop.get("stopped"):
-                raise RuntimeFailure("REPEATED_FAILURE", "same failure twice without new evidence; this lane is stopped")
             if task["attempts"]:
-                if retry_evidence:
-                    require_evidence_refs(state, retry_evidence, allowed={"artifact", "gate"})
-                evidence_changed = loop and loop["evidence"] != retry_evidence_digest(state, task, self.repository)
-                if loop is None:
-                    history = self._read_events(self.run_dir(run_id))
-                    last_start = max((event["sequence"] for event in history
-                                      if event["type"] == "task.started" and event.get("taskId") == task_id), default=0)
-                    evidence_changed = any(
-                        event["sequence"] > last_start and (
-                            event["type"] == "external.wait_resolved"
-                            and event["payload"].get("resumeTask") == task_id
-                            or event["type"] == "mutation.reconciled"
-                            and event.get("taskId") == task_id
-                            and event["payload"].get("result") == "not-applied"
-                        )
-                        for event in history
-                    )
-                hypothesis_changed = bool(retry_hypothesis and retry_hypothesis.strip()
-                                          and retry_hypothesis.strip() != (loop or {}).get("hypothesis"))
-                if not evidence_changed and not hypothesis_changed:
-                    raise RuntimeFailure("RETRY_REASON_REQUIRED", "a retry needs a new hypothesis or registered evidence")
                 task["retryHypothesis"] = retry_hypothesis.strip() if retry_hypothesis else None
-            if task.get("objectiveVersion", state["objective"]["version"]) != state["objective"]["version"]:
-                raise RuntimeFailure("OBJECTIVE_SUPERSEDED", "task belongs to a superseded objective")
-            if task.get("lane", "product") not in {item["id"] for item in state["lanes"]["active"]}:
-                raise RuntimeFailure("LANE_DEFERRED", "task lane is not active")
-            if task["status"] != "READY":
-                raise RuntimeFailure("TASK_NOT_READY", f"task {task_id} is {task['status']}")
-            if task_has_pending_checkpoint(state, task_id):
-                raise RuntimeFailure("EXTERNAL_CHECKPOINT_PENDING", "task still has an unresolved external checkpoint")
-            if TARGET_OPERATIONS.intersection(task.get("operations") or []):
-                if preflight_revision != state["revision"] or preflight_observation is None:
-                    raise RuntimeFailure("TARGET_IDENTITY_STALE", "target observation became stale before task start")
-                identity = state.get("targetIdentity")
-                if not identity or identity.get("status") != "VERIFIED":
-                    raise RuntimeFailure("TARGET_IDENTITY_REQUIRED", "launch/test/install requires verified target identity")
-                if identity.get("taskId") != task["id"]:
-                    raise RuntimeFailure("TARGET_IDENTITY_REQUIRED", "verified target identity belongs to another task")
-                if identity.get("verifiedRevision") != state["revision"]:
-                    raise RuntimeFailure("TARGET_IDENTITY_STALE", "verified target identity is stale after an intervening Run transition")
-                expected_identity = task.get("targetIdentity") or {}
-                mismatches = {
-                    key: {"expected": value, "actual": identity["observed"].get(key)}
-                    for key, value in expected_identity.items()
-                    if identity["observed"].get(key) != value
-                }
-                if mismatches:
-                    raise RuntimeFailure("TARGET_IDENTITY_MISMATCH", "task target does not match verified identity", details=mismatches)
-                artifact_path_value = identity.get("artifactPath")
-                if identity.get("transport") == "local" and artifact_path_value:
-                    artifact_path = Path(str(artifact_path_value))
-                    try:
-                        artifact_info = artifact_path.lstat()
-                    except OSError as exc:
-                        raise RuntimeFailure("TARGET_IDENTITY_STALE", "verified target artifact is unavailable") from exc
-                    if (
-                        not artifact_path.is_absolute()
-                        or not stat.S_ISREG(artifact_info.st_mode)
-                        or artifact_path.is_symlink()
-                        or _is_reparse_point(artifact_info)
-                        or sha256_file(artifact_path) != expected_identity.get("sha256")
-                    ):
-                        raise RuntimeFailure("TARGET_IDENTITY_STALE", "verified target artifact changed after attestation")
-            self._assert_task_resources(state, task, confirmed=confirmed)
             if _routed_blocker is not None:
                 # Admission and the route binding commit together, so concurrent hosts cannot both deliver it.
                 prior = [item for item in state["workers"] if item.get("routedBlocker") == _routed_blocker
@@ -7568,56 +7597,43 @@ def execution_projection(state: dict[str, Any], store: "RunStore", events: list[
     running = [task for task in state["tasks"] if task["status"] == "RUNNING"]
     admissible: list[dict[str, Any]] = []
     not_dispatchable: list[dict[str, str]] = []
-    active_lanes = {item["id"] for item in state["lanes"]["active"]}
     for task in current:
         if task["status"] != "READY":
             continue
 
-        def refusal() -> str | None:
+        def drifted() -> None:
+            if drift:
+                raise RuntimeFailure(drift.get("error") or "STALE_REPOSITORY", "repository baseline drift")
+
+        def refusal() -> RuntimeFailure | None:
+            # task-start runs the context check and the target executor preflight before its transaction.
             try:
                 store._assert_task_start_context(state, task, events)
+                if TARGET_OPERATIONS.intersection(task.get("operations") or []):
+                    raise RuntimeFailure("TARGET_IDENTITY_REQUIRED", "target identity needs the trusted executor")
+                store._admission_checks(state, task, events, baseline=drifted, target=lambda: None)
             except RuntimeFailure as exc:
-                return exc.code
-            reset = feasibility_status(state, task)
-            if TARGET_OPERATIONS.intersection(task.get("operations") or []):
-                return "TARGET_IDENTITY_REQUIRED"
-            if drift:
-                return drift.get("error") or "STALE_REPOSITORY"
-            if state["status"] in {"COMPLETED", "FAILED", "CANCELLED"}:
-                return "RUN_TERMINAL"
-            if state["status"] == "PAUSED":
-                return "RUN_PAUSED"
-            if reset:
-                try:
-                    effective_work_budget(state, task)
-                except RuntimeFailure as exc:
-                    return exc.code
-            if (task.get("loop") or {}).get("stopped"):
-                return "REPEATED_FAILURE"
-            if task["attempts"]:
-                loop = task.get("loop")
-                if loop:
-                    changed = loop["evidence"] != retry_evidence_digest(state, task, store.repository)
-                else:
-                    last_start = max((event["sequence"] for event in events if event["type"] == "task.started"
-                                      and event.get("taskId") == task["id"]), default=0)
-                    changed = any(event["sequence"] > last_start and (
-                        event["type"] == "external.wait_resolved" and event["payload"].get("resumeTask") == task["id"]
-                        or event["type"] == "mutation.reconciled" and event.get("taskId") == task["id"]
-                        and event["payload"].get("result") == "not-applied") for event in events)
-                if not changed:
-                    return "RETRY_REASON_REQUIRED"
-            if task.get("lane", "product") not in active_lanes:
-                return "LANE_DEFERRED"
-            if task_has_pending_checkpoint(state, task["id"]):
-                return "EXTERNAL_CHECKPOINT_PENDING"
-            try:
-                store._assert_task_resources(state, task)
-            except RuntimeFailure as exc:
-                return exc.code
+                return exc
             return None
 
-        code = refusal()
+        def retry_projection(failure: RuntimeFailure | None) -> dict[str, Any]:
+            """#51: expose retry backoff and the refusal a new hypothesis would meet, without reordering codes."""
+            if failure is None or failure.code not in {"RETRY_REASON_REQUIRED", "RETRY_BACKOFF"}:
+                return {}
+            projected = {"retryNotBefore": task.get("retryNotBefore"), "attempts": task["attempts"],
+                         "maxAttempts": task["retryPolicy"]["maxAttempts"]}
+            if failure.code == "RETRY_REASON_REQUIRED":
+                try:
+                    store._admission_checks(state, task, events, baseline=drifted, target=lambda: None,
+                                            retry_hypothesis=f"{(task.get('loop') or {}).get('hypothesis')}+new")
+                except RuntimeFailure as then:
+                    projected["thenRefusal"] = then.code
+                else:
+                    projected["thenRefusal"] = None
+            return projected
+
+        failure = refusal()
+        code = failure.code if failure else None
         if code is None:
             admissible.append(task)
         elif code in OWNER_HOLD_CODES:
@@ -7627,7 +7643,7 @@ def execution_projection(state: dict[str, Any], store: "RunStore", events: list[
                 "EXTERNAL_CHECKPOINT_PENDING": "owner or external principal must resolve the pending external checkpoint",
             }[code])
         else:
-            not_dispatchable.append({"taskId": task["id"], "code": code})
+            not_dispatchable.append({"taskId": task["id"], "code": code, **retry_projection(failure)})
 
     # Pass (b): select admissible tasks that could start together; the rest are sequenced, never refused.
     dispatch: list[str] = []
@@ -7945,6 +7961,8 @@ def build_parser() -> argparse.ArgumentParser:
     task_add.add_argument("--artifact", action="append", default=[])
     task_add.add_argument("--gate")
     task_add.add_argument("--max-attempts", type=int, default=1)
+    task_add.add_argument("--backoff-seconds", type=float, default=0.0,
+                          help="minimum delay before a retried attempt may start (status shows retryNotBefore)")
     task_add.add_argument("--pushback", help="KEEP|CUT|DEFER:one-line reason (push-back verdict for this item)")
     task_add.add_argument("--effort", choices=["low", "default", "high"],
                           help="capability signal mapped only to host-exposed controls; never a model name")
@@ -8262,6 +8280,7 @@ def cli(argv: Sequence[str] | None = None) -> int:
                     "requiredArtifacts": args.artifact,
                     "gate": args.gate,
                     "maxAttempts": args.max_attempts,
+                    "backoffSeconds": args.backoff_seconds,
                     "pushback": args.pushback,
                     "effort": args.effort,
                     "sideEffect": side_effect,

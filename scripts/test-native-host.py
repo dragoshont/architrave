@@ -1745,6 +1745,70 @@ console.log("SDK event/hookless/admission fixture: PASS (not native evidence)");
         self.assertEqual("UNTESTED", state["acceptanceCriteria"][0]["status"])
         self.assertEqual("FAILED", state["workers"][0]["status"])
 
+    def test_unknown_external_effect_is_held_through_the_real_pipe(self):
+        # #95 area 10: an external effect whose outcome is unknown is never retried or released by recovery,
+        # dispatch or silence through the host pipe; unrelated READY native work keeps moving.
+        state = self.store.create(
+            run_id="effect", goal="Deploy once", outcome="Deployed", autonomy_scope="approved-program",
+            policy_allow=[{"scope": "homelab:fixture", "operations": ["deploy"]}],
+            criteria=[{"id": "FIX", "description": "Deployed", "scope": "fixture", "risk": "R3",
+                       "verificationType": "deterministic", "status": "UNTESTED", "evidenceRefs": [],
+                       "blocking": True}],
+        )
+        run_id = state["runId"]
+        for task_id, profile in (("deploy", "shell"), ("deploy-native", "native")):
+            self.store.add_task(run_id, {"id": task_id, "objective": "Deploy the fixture", "risk": "R3",
+                                         "workerProfile": profile, "workPacket": {"execution": None},
+                                         "acceptanceCriteria": ["FIX"], "maxAttempts": 3,
+                                         "sideEffect": {"operation": "deploy", "target": "homelab:fixture"}})
+        self.store.add_task(run_id, {"id": "spare", "objective": "Read README", "workerProfile": "native",
+                                     "acceptanceCriteria": ["FIX"], "risk": "R0", "maxAttempts": 2,
+                                     "workPacket": {"execution": None}})
+        self.store.start_task(run_id, "deploy", worker_id="deploy-attempt")
+        self.store.resume(run_id)  # The attempt's outcome was never observed.
+
+        def held():
+            current = self.store.load(run_id)
+            task = next(item for item in current["tasks"] if item["id"] == "deploy")
+            workers = [item["id"] for item in current["workers"] if item["taskId"] == "deploy"]
+            return task["status"], task["sideEffect"]["state"], task["attempts"], workers
+
+        expected = ("WAITING_RESOURCE", "UNCERTAIN", 1, ["deploy-attempt"])
+        self.assertEqual(expected, held())
+
+        def pipe(*messages):
+            result = subprocess.run([sys.executable, str(ROOT / "harness/native_host.py")],
+                input="".join(json.dumps(message) + "\n" for message in messages),
+                capture_output=True, text=True, timeout=60)
+            return result.returncode, [json.loads(line) for line in result.stdout.splitlines()]
+
+        request = {"repo": str(self.repo), "runId": run_id, "owner": "host", "hostTasks": []}
+        code, frames = pipe({**request, "action": "recover", "taskId": "deploy"})
+        self.assertNotEqual(0, code)
+        self.assertEqual("RECOVERY_UNSAFE", frames[-1]["error"]["code"], frames)
+        code, frames = pipe({**request, "action": "recover"})
+        self.assertEqual(0, code, frames)
+        self.assertEqual(expected, held())
+        code, frames = pipe({**request, "action": "dispatch", "taskId": "deploy",
+                             "retryHypothesis": "the deploy probably failed"})
+        self.assertNotEqual(0, code)
+        self.assertEqual(["failed"], [frame.get("status") for frame in frames], frames)
+        self.assertEqual("NATIVE_PROFILE_REQUIRED", frames[-1]["error"]["code"], frames)
+        self.assertEqual(expected, held())
+        # A native host never admits registered external effects at all, so it cannot create another one.
+        code, frames = pipe({**request, "action": "dispatch", "taskId": "deploy-native"})
+        self.assertEqual(["failed"], [frame.get("status") for frame in frames], frames)
+        self.assertEqual("NATIVE_SIDE_EFFECT_DENIED", frames[-1]["error"]["code"], frames)
+        self.assertEqual([], [item for item in self.store.load(run_id)["workers"] if item["taskId"] == "deploy-native"])
+        # No silence path: a later status read and another recovery still hold it, and nothing else waits on it.
+        code, frames = pipe({**request, "action": "status"})
+        self.assertEqual(0, code, frames)
+        self.assertEqual(expected, held())
+        code, frames = self.native_dispatch(run_id, "spare", "Fixture result: README read.")
+        self.assertEqual(0, code, frames)
+        self.assertEqual("candidate", frames[-1]["result"]["status"], frames)
+        self.assertEqual(expected, held())
+
     def test_shell_recipes_cannot_bypass_agent_policy(self):
         for argv in (["copilot", "-p", "x"], ["sh", "-c", "claude -p x"],
                      ["powershell", "-Command", "& codex exec x"],

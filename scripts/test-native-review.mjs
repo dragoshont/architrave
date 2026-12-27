@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import vm from "node:vm";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
@@ -224,8 +224,11 @@ sys.path.insert(0, str(Path(sys.argv[1])/'harness'))
 from architrave_runtime import RunStore
 s=RunStore(Path(sys.argv[2]))
 s.create(run_id='dispatch',goal='Bounded dispatch',outcome='Bounded',criteria=[{'id':'FIX','description':'d','scope':'fixture','risk':'R0','verificationType':'deterministic','blocking':True}])
-for t in ['t1','t2','t3','t4','t5','t6','t7','t8','t9','t10','t11','t12','t13','t14','t15']:
-    s.add_task('dispatch',{'id':t,'objective':'Read README','acceptanceCriteria':['FIX'],'workerProfile':'native','risk':'R0','pushback':'KEEP:fixture','maxAttempts':2,'workPacket':{'budget':{'timeoutSeconds':120 if t=='t15' else 3,'maxOutputBytes':800,'maxTurns':4}}})
+# #44: only packets that test a lease timeout keep the 3 s lease; the rest get a generous one so preparation
+# under CPU load cannot expire them. t15 tests that cleanup cannot borrow a long lease.
+timed={'t1','t2','t4','t5','t8'}
+for t in ['t1','t2','t3','t4','t5','t6','t7','t8','t9','t10','t11','t12','t13','t14','t15','t16','t17']:
+    s.add_task('dispatch',{'id':t,'objective':'Read README','acceptanceCriteria':['FIX'],'workerProfile':'native','risk':'R0','pushback':'KEEP:fixture','maxAttempts':2,'workPacket':{'budget':{'timeoutSeconds':120 if t=='t15' else 3 if t in timed else 30,'maxOutputBytes':800,'maxTurns':4}}})
 `, ROOT, repo], { encoding: "utf8" });
     assert.equal(dispatchRun.status, 0, dispatchRun.stderr);
     const dispatchTool = options.tools.find(tool => tool.name === "architrave_native_dispatch");
@@ -279,6 +282,37 @@ for t in ['t1','t2','t3','t4','t5','t6','t7','t8','t9','t10','t11','t12','t13','
         finally { Object.assign(taskRpc, original); }
     };
     const within = value => value.elapsed < dispatchBound + 1000;
+    // Holds a real Run lock from another process, as a concurrent writer would. The Run lock blocks every
+    // read and write of the Run; the transaction lock (taken first by every Run transaction) blocks
+    // preparation and persistence but not read-only capacity checks.
+    const holdRunLock = (ms, lock = "run") => {
+        const child = spawn(python, ["-c", `
+import sys, time
+from pathlib import Path
+sys.path.insert(0, str(Path(sys.argv[1])/'harness'))
+from architrave_runtime import FileLock, RunStore
+store = RunStore(Path(sys.argv[2]))
+path = store.run_dir('dispatch') / '.run.lock' if sys.argv[4] == 'run' else store.runs_root / '.requirements.lock'
+with FileLock(path):
+    print('locked', flush=True)
+    time.sleep(float(sys.argv[3]))
+`, ROOT, repo, String(ms / 1000), lock], { stdio: ["ignore", "pipe", "inherit"] });
+        const released = new Promise(resolve => child.once("exit", resolve));
+        const locked = new Promise((resolve, reject) => {
+            child.stdout.once("data", resolve);
+            child.once("exit", code => reject(new Error(`lock holder exited ${code} before locking`)));
+        });
+        return { locked, released };
+    };
+    const taskState = task_id => JSON.parse(spawnSync(python, ["-c", `
+import sys, json
+from pathlib import Path
+sys.path.insert(0, str(Path(sys.argv[1])/'harness'))
+from architrave_runtime import RunStore
+state = RunStore(Path(sys.argv[2])).load('dispatch')
+print(json.dumps({'status': next(t for t in state['tasks'] if t['id'] == sys.argv[3])['status'],
+                  'running': [w['id'] for w in state['workers'] if w['taskId'] == sys.argv[3] and w['status'] == 'RUNNING']}))
+`, ROOT, repo, task_id], { encoding: "utf8" }).stdout);
 
     await scenario("fixture: hung startAgent is bounded at admission and retains recovery", async () => {
         let releaseStart;
@@ -303,7 +337,12 @@ for t in ['t1','t2','t3','t4','t5','t6','t7','t8','t9','t10','t11','t12','t13','
         await writeFile(configPath, JSON.stringify(config));
         let capacityError;
         try { await dispatch("t1-capacity-probe"); } catch (error) { capacityError = error; }
-        ok(capacityError?.message.includes("CHILD_LIMIT"));
+        ok(capacityError?.message.includes("CHILD_LIMIT") && capacityError.stage === "preflight");
+        // #47: a batch packet reports the same code and stage a single dispatch throws.
+        const capacityBatch = await call(batchTool, { repo, run_id: "dispatch",
+            task_ids: ["t1-capacity-probe", "t1-capacity-probe-2"] }, "t1-capacity-batch");
+        const batchLabels = capacityBatch.items.length === 2 && capacityBatch.items.every(item =>
+            item.status === "failed" && item.error?.code === "CHILD_LIMIT" && item.error?.stage === "preflight");
         tasks.set("late-t1", { id: "late-t1", type: "agent", status: "running", description: attemptMarker });
         releaseStart({ agentId: "late-t1" });
         taskRpc.startAgent = completing;
@@ -317,6 +356,7 @@ for t in ['t1','t2','t3','t4','t5','t6','t7','t8','t9','t10','t11','t12','t13','
         ok(!tasks.has("late-t1"));
         config.workers.maxParallel = 20;
         await writeFile(configPath, JSON.stringify(config));
+        ok(batchLabels, JSON.stringify(capacityBatch)); // Asserted after restoring capacity for later scenarios.
     });
     await scenario("fixture: late admission after an empty listing is retained and cleaned", async () => {
         let lateAdmitted;
@@ -335,13 +375,18 @@ for t in ['t1','t2','t3','t4','t5','t6','t7','t8','t9','t10','t11','t12','t13','
                 prompt: args.prompt, description: args.description });
             resolve({ agentId: "late-1" });
             lateAdmitted();
-            }, 5000));
+            }, 9000));
         };
         const first = await dispatch("t2");
         ok(first.status === "failed" && first.error?.stage === "admission" &&
-            Date.now() - admissionStarted < 4900, JSON.stringify(first));
+            Date.now() - admissionStarted < 8900, JSON.stringify(first));
         ok(!tasks.has("late-1") && first.hostCancellationConfirmed === false);
         ok(blocked(await dispatch("t2", "t2-retry")));
+        // #44: a reconcile whose listing is still empty must not treat the pending start as absent.
+        const early = await cancelPacket("t2");
+        ok(blocked(early) && early.error?.stage === "cleanup" && early.cleanup?.confirmed === false &&
+            early.hostCancellationConfirmed === false && !tasks.has("late-1") &&
+            Date.now() - admissionStarted < 9000, JSON.stringify(early));
         taskRpc.cancel = async ({ id }) => {
             cancelCalls++;
             if (cancelCalls === 1) await cancelGate;
@@ -484,7 +529,8 @@ for t in ['t1','t2','t3','t4','t5','t6','t7','t8','t9','t10','t11','t12','t13','
         taskRpc.startAgent = async args => { starts++; return completing(args); };
         const stopped = await call(dispatchTool, { repo, run_id: "dispatch", task_id: "t13" },
             "aborted-before", 8000, controller.signal);
-        ok(stopped.status === "failed" && starts === 0);
+        ok(stopped.status === "failed" && stopped.error?.code === "NATIVE_ABORTED" &&
+            stopped.error?.stage === "preflight" && starts === 0, JSON.stringify(stopped));
     });
     await scenario("fixture: abort during observation confirms cancel and remove separately", async () => {
         const controller = new AbortController();
@@ -496,7 +542,8 @@ for t in ['t1','t2','t3','t4','t5','t6','t7','t8','t9','t10','t11','t12','t13','
         };
         const stopped = await call(dispatchTool, { repo, run_id: "dispatch", task_id: "t13" },
             "aborted-during", 20000, controller.signal);
-        ok(stopped.status === "failed" && stopped.error?.code === "NATIVE_ABORTED");
+        ok(stopped.status === "failed" && stopped.error?.code === "NATIVE_ABORTED" &&
+            stopped.error?.stage === "observation", JSON.stringify(stopped));
         ok(stopped.hostCancellationConfirmed === true && stopped.hostRemovalConfirmed === true);
         ok(owner && !tasks.has(owner));
     });
@@ -547,7 +594,8 @@ for t in ['t1','t2','t3','t4','t5','t6','t7','t8','t9','t10','t11','t12','t13','
         taskRpc.startAgent = running;
         taskRpc.cancel = async () => ({ cancelled: false });
         const first = await dispatch("t5");
-        ok(first.status === "failed" && first.hostCancellationConfirmed === false && within(first));
+        ok(first.status === "failed" && first.error?.stage === "cleanup" &&
+            first.hostCancellationConfirmed === false && within(first), JSON.stringify(first));
         ok(first.recoveryOwner?.startsWith("dispatch-agent-"));
         ok(blocked(await dispatch("t5", "t5-retry")));
         taskRpc.cancel = original.cancel;
@@ -564,26 +612,85 @@ for t in ['t1','t2','t3','t4','t5','t6','t7','t8','t9','t10','t11','t12','t13','
         ok(blocked(await dispatch("t6", "t6-retry")));
         taskRpc.remove = original.remove;
         const adopted = await cancelPacket("t6");
-        ok(adopted.adopted === true && adopted.candidate?.result?.status === "failed" &&
-            adopted.candidate.result.observedHostStatus === "cancelled" && !tasks.has(first.hostTaskId),
+        // The observed idle result survives the hung removal; with a lease that outlives the fixture, adoption
+        // no longer depends on whether preparation under load expired it first (#44).
+        ok(adopted.adopted === true && adopted.candidate?.result?.status === "candidate" &&
+            adopted.candidate.result.observedHostStatus === "idle" && !tasks.has(first.hostTaskId),
             JSON.stringify(adopted));
         ok(adopted.candidate.result.summary === "Fixture result: README read." &&
             adopted.hostCancellationConfirmed === true && adopted.hostRemovalConfirmed === true);
     });
-    await scenario("fixture: hung remove retains ownership and avoids redispatch before persistence", async () => {
-        let starts = 0, cancels = 0, removals = 0;
+    await scenario("fixture: a hung Run persistence retains ownership and adopts the late receipt", async () => {
+        // #44: a real persistence hang; another process holds the Run lock past the persistence budget.
+        let starts = 0, cancels = 0, removals = 0, lock;
         taskRpc.startAgent = async args => { starts++; return completing(args); };
         taskRpc.cancel = async args => { cancels++; return original.cancel(args); };
-        taskRpc.remove = hang;
+        taskRpc.remove = async args => {
+            removals++;
+            lock = holdRunLock(8000);
+            await lock.locked;
+            return original.remove(args);
+        };
         const first = await dispatch("t7");
-        ok(first.status === "failed" && first.error?.stage === "cleanup" && !first.candidate && within(first),
+        ok(first.status === "failed" && first.error?.stage === "persistence" && !first.candidate && within(first),
             JSON.stringify(first));
-        ok(blocked(await dispatch("t7", "t7-retry")) && starts === 1 && cancels === 1);
-        taskRpc.remove = async args => { removals++; return original.remove(args); };
+        ok(first.hostCancellationConfirmed === true && first.hostRemovalConfirmed === true &&
+            first.cleanup?.confirmed === false && /persistence is unresolved/.test(first.cleanup?.errors?.join(" ")));
+        ok(blocked(await dispatch("t7", "t7-retry")) && starts === 1 && cancels === 1 && removals === 1);
+        await lock.released;
         const adopted = await cancelPacket("t7");
-        ok(adopted.adopted === true && adopted.candidate?.result?.status === "failed" &&
-            adopted.candidate.result.observedHostStatus === "cancelled" &&
-            adopted.cleanup?.confirmed === true && starts === 1 && cancels === 1 && removals === 1);
+        ok(adopted.status === "ok" && adopted.adopted === true && adopted.candidate?.result?.status === "candidate" &&
+            adopted.candidate.result.summary === "Fixture result: README read." &&
+            adopted.cleanup?.confirmed === true && starts === 1 && cancels === 1 && removals === 1,
+            JSON.stringify(adopted));
+    });
+    await scenario("fixture: host removal cannot consume the Run persistence budget", async () => {
+        // #47: removal takes 4 s and a concurrent writer holds the Run lock for 3 s after it; with one shared
+        // 5 s recovery window persistence would time out, with separate budgets the receipt persists.
+        let lock;
+        taskRpc.startAgent = completing;
+        taskRpc.remove = async args => {
+            lock = holdRunLock(7000);
+            await lock.locked;
+            await sleep(4000);
+            return original.remove(args);
+        };
+        const value = await dispatch("t17");
+        await lock?.released;
+        ok(value.status === "ok" && value.result?.status === "candidate" && value.hostRemovalConfirmed === true && within(value) &&
+            value.elapsed >= 6500, JSON.stringify(value));
+    });
+    await scenario("fixture: preflight has one fixed bound across a slow listing and a slow prepared reply", async () => {
+        // #41: the listing uses 20 s of the 30 s preflight bound, capacity reads the Run normally and a
+        // concurrent transaction delays the prepared reply; the dispatch must fail at preflight within the
+        // one bound, not 20 s plus a fresh 30 s (after which this prepared reply would have succeeded).
+        const lock = holdRunLock(33000, "transaction");
+        await lock.locked;
+        let delayed = false, starts = 0;
+        taskRpc.list = async () => {
+            if (!delayed) { delayed = true; await sleep(20000); }
+            return original.list();
+        };
+        taskRpc.startAgent = async args => { starts++; return completing(args); };
+        const first = await dispatch("t16");
+        // The 30 s preflight bound fires first; the result then waits at most the 5 s bridge close for the
+        // prepared child, still blocked until 33 s. A fresh 30 s window would instead have admitted at 33 s.
+        ok(first.status === "failed" && first.error?.stage === "preflight" && starts === 0 &&
+            /NATIVE_STAGE_TIMEOUT: preflight/.test(first.error?.message) &&
+            first.elapsed >= 20000 && first.elapsed < 30000 + 5000, JSON.stringify(first));
+        await lock.released;
+        taskRpc.list = original.list;
+        let state;
+        for (let attempt = 0; attempt < 50; attempt++) {
+            state = taskState("t16");
+            if (state.status === "READY" && !state.running.length) break;
+            await sleep(100);
+        }
+        ok(state.status === "READY" && state.running.length === 0, JSON.stringify(state));
+        // The blocked preparation may have admitted and rolled back after its lock released (a counted attempt
+        // that never reached the host), so the next start names a retry reason.
+        const again = await dispatch("t16", "t16-again", retry);
+        ok(again.status === "ok" && again.result?.status === "candidate" && again.hostTaskId && starts === 1, JSON.stringify(again));
     });
     await scenario("fixture: one hung batch packet does not hold the other past the deadline", async () => {
         let releaseHung;
