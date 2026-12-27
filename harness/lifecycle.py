@@ -754,14 +754,15 @@ def classify_work(state: dict, task: dict) -> dict:
     if task["owners"]:
         return dict(result, classification="running", action="wait-for-worker",
                     activity=task["owners"][0]["activity"])
-    if blocked:
+    if blocked or unknown:
         unaffected = [cid for cid in result["criteria"] if cid not in {o["criterion_id"] for o in blocked + unknown}]
         subject = state["attempts"].get(task["qualification_subject"])
         other_holds = [h for h in task["holds"] if not h.startswith("prerequisite ")]
         if unaffected and subject and subject["integrated"] and task["readiness"] == "current" and not other_holds:
             return dict(result, classification="ready_to_qualify", action="qualify", purpose="qualification",
                         read_only=True, eligible=True, criteria=unaffected)
-        return dict(result, classification="blocked", action="resolve-prerequisite")
+        if blocked:
+            return dict(result, classification="blocked", action="resolve-prerequisite")
     if unknown:
         remaining = holds(state, tid, read_only=True, purpose="preflight")
         remaining += [h for h in task["holds"] if "after stop; no automatic restart" in h]

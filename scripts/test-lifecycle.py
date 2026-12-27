@@ -1776,6 +1776,35 @@ StateStore(sys.argv[2]).apply(dict(project_id='project', command_id='crash', exp
         self.assertEqual("denied", self.store.read()["criteria"]["criterion-local"]["prerequisite"]["status"])
         self.assertNotEqual("verified_complete", snapshot(self.store.read(), now=NOW)["tasks"][0]["classification"])
 
+    def test_classification_unknown_without_grant_preserves_unaffected_qualification(self):
+        self.request()
+        self.command("add_criterion", dict(id="metadata", task_id="local", expected="Read configured metadata",
+                                           source_refs=["owner"], kind="runtime"))
+        self.candidate("local", "written", "tree:written")
+        self.command("observe_prerequisite", dict(criterion_id="criterion-local", status="unknown",
+                     evidence="Comparison not inspected; no inspection grant", reference="host:unrun", observed_at=NOW))
+        view = snapshot(self.store.read(), now=NOW)
+        task = view["tasks"][0]
+        self.assertEqual("ready_to_qualify", task["classification"])
+        self.assertEqual(["metadata"], task["dispatch"]["criteria"])
+        self.assertEqual([{"kind": "qualify", "task_id": "local"}], view["runnable_actions"])
+        with self.assertRaises(StateError):
+            self.command("claim_task", dict(id="comparison-worker", task_id="local", worker="reader", host="host:reader",
+                         read_only=True, purpose="qualification", criteria=["criterion-local"]))
+        self.command("claim_task", dict(id="metadata-worker", task_id="local", worker="reader", host="host:reader",
+                                        read_only=True, purpose="qualification", criteria=["metadata"]))
+        with self.assertRaises(StateError):
+            self.command("claim_task", dict(id="duplicate-worker", task_id="local", worker="other", host="host:other",
+                         read_only=True, purpose="qualification", criteria=["metadata"]))
+        self.assertEqual([], snapshot(self.store.read(), now=NOW)["runnable_actions"])
+        self.observation("completed", aid="metadata-worker")
+        self.assertEqual("unknown", self.store.read()["criteria"]["criterion-local"]["prerequisite"]["status"])
+        self.command("observe_source", dict(id="owner", available=False))
+        self.assertEqual([], snapshot(self.store.read(), now=NOW)["runnable_actions"])
+        with self.assertRaises(StateError):
+            self.command("claim_task", dict(id="unavailable-source", task_id="local", worker="reader", host="host:reader",
+                         read_only=True, purpose="qualification", criteria=["metadata"]))
+
     def test_classification_concurrent_and_duplicate_preflight_claims_have_one_owner(self):
         self.request()
         self.command("observe_prerequisite", dict(criterion_id="criterion-local", status="unknown",
