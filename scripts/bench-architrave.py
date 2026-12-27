@@ -437,7 +437,25 @@ MATCHED_ARMS = ("native-copilot", "current-architrave", "revised-architrave")
 MATCHED_BASE = "205d194d71ed39eb5a608909d46086e08885071f"
 
 
+def matched_current_identity(suite: dict[str, Any]) -> dict[str, Any]:
+    arm = suite.get("current_architrave")
+    if (not isinstance(arm, dict) or set(arm) != {"source_commit", "plugin", "load_method", "installed_plugin"}
+            or arm["source_commit"] != MATCHED_BASE or arm["load_method"] != "source-checkout"
+            or arm["installed_plugin"] is not None):
+        raise ValueError("current Architrave must load only the pinned source checkout, not an installed plugin")
+    try:
+        manifest = json.loads(git_output(Path(__file__).resolve().parents[1],
+                                         ["show", f"{MATCHED_BASE}:plugin.json"]))
+    except (RuntimeError, ValueError) as exc:
+        raise ValueError(f"cannot verify current Architrave source manifest at {MATCHED_BASE}: {exc}") from exc
+    if not arm["plugin"] or arm["plugin"] != manifest.get("version"):
+        raise ValueError(f"current Architrave pinned source manifest version is {manifest.get('version')!r}, "
+                         f"not {arm['plugin']!r}")
+    return dict(arm)
+
+
 def matched_plan(suite: dict[str, Any], blocks: int) -> dict[str, Any]:
+    current = matched_current_identity(suite)
     cases = suite["cases"]
     if {case["area"] for case in cases} != set(range(1, 17)):
         raise ValueError("matched inventory must cover all 16 program areas")
@@ -464,14 +482,15 @@ def matched_plan(suite: dict[str, Any], blocks: int) -> dict[str, Any]:
         if case.get("replay"):
             controls.append({"scenario": case["id"], "kind": "deterministic-replay", "command": case["replay"]})
     plan = {
-        "kind": "matched-plan", "version": 1, "transport": "copilot-app-operator",
+        "kind": "matched-plan", "version": 2, "transport": "copilot-app-operator",
         "baseline_commit": MATCHED_BASE,
         "arms": {
             "native-copilot": {"plugin": None},
-            "current-architrave": {"plugin": "1.1.1", "source_commit": MATCHED_BASE},
+            "current-architrave": current,
             "revised-architrave": {"plugin": "frozen integrated candidate; record source and loaded identity"},
         },
         "profile": "isolated worktree and clean host profile; native permission prompts; no blanket approvals",
+        "permission_profile": "native-prompts",
         "required_observations": [
             "requested and observed model/effort; app/build/OS and actual loaded plugin",
             "target and fixture/oracle identities; owner and permission events through native controls",
@@ -1276,7 +1295,11 @@ def bench(args: argparse.Namespace) -> int:
             raise SystemExit("--plan-matched is offline and always includes the entire matched suite")
         if "matched" not in config:
             raise SystemExit("no matched inventory in this scenario file")
-        print(json.dumps(matched_plan(config["matched"], args.blocks), indent=2))
+        try:
+            plan = matched_plan(config["matched"], args.blocks)
+        except ValueError as exc:
+            raise SystemExit(f"invalid matched plan: {exc}") from exc
+        print(json.dumps(plan, indent=2))
         return 0
     if args.validate:
         return 1 if validate_scenarios(config, scenarios_path.parent, allow_missing_repos=args.allow_missing_repos) else 0

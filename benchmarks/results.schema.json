@@ -15,13 +15,22 @@
     {"if": {"required": ["matched"]}, "then": {"required": ["evidence_kind"]}},
     {
       "if": {"required": ["evidence_kind"], "properties": {"evidence_kind": {"const": "real-agent"}}},
-      "then": {"properties": {"matched": {"type": "object", "properties": {"position": {"type": "integer"}}}}},
+      "then": {
+        "required": ["benchmark_profile"],
+        "properties": {
+          "benchmark_profile": {"const": "governance"},
+          "matched": {"type": "object", "properties": {
+            "position": {"type": "integer"},
+            "environment": {"properties": {"permission_profile": {"const": "native-prompts"}}}
+          }}
+        }
+      },
       "else": {"properties": {"matched": {"type": "object", "properties": {"position": {"type": "null"}}}}}
     }
   ],
   "properties": {
     "evidence_kind": { "enum": ["real-agent", "deterministic-replay"] },
-    "benchmark_profile": { "enum": ["non-governance", "domain-limited"] },
+    "benchmark_profile": { "enum": ["governance", "non-governance", "domain-limited"] },
     "matched": {
       "type": "object",
       "required": ["plan_sha256", "variant", "position", "outcome", "reason", "evidence", "environment", "versions", "binding", "approvals", "acceptance", "metrics"],
@@ -52,7 +61,8 @@
             "source_commit": { "type": ["string", "null"], "pattern": "^[0-9a-f]{40}$" },
             "installed_plugin": { "type": ["string", "null"] },
             "loaded_plugin": { "type": ["string", "null"] },
-            "loaded_evidence": { "type": ["string", "null"] }
+            "loaded_evidence": { "type": ["string", "null"] },
+            "load_method": { "type": ["string", "null"] }
           }
         },
         "binding": {

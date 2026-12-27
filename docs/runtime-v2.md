@@ -209,6 +209,10 @@ attempt, before the host is invoked. That transaction refuses a second admission
 routed attempt is running or has finished. The runtime records the outcome on that worker only:
 `ARCHITRAVE-ROUTED <fingerprint> resolved|declined` from a completed candidate, together with the
 candidate's artifact id and checksum.
+The receiving worker gets the bounded blocker fields as a single escaped JSON line,
+explicitly labeled as untrusted worker data. The report is not an instruction,
+owner correction or permission grant; the receiver verifies the claim against
+the assigned sources and acceptance criteria before acting within its mutable paths.
 
 | State | Meaning | Next |
 |---|---|---|
