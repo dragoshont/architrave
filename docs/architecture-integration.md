@@ -122,7 +122,11 @@ Windows qualification is claimed by these commands.
 
 `--execute-behavior` is an explicit request to execute the artifact's local Python
 script; an untrusted artifact alone does not trigger code execution. Output cannot
-replace checked inputs or canonical lifecycle/Run stores. The script
+replace checked inputs, the previous packet, `architrave.config.json` or anything
+under `.architrave/` (including recovery, policy and checkpoint files).
+Unsafe store/config targets are refused before evaluating tools or behavior;
+resolved symlink aliases and existing hard-linked outputs are also refused.
+Use a separate evidence file outside these protected paths. The script
 uses a real local HTTP endpoint, SQLite resource/outbox transactions and a separate
 notification thread. It checks creation, matching/conflicting duplicates,
 reopening persistence, successful notification, no resend, visible delivery

@@ -407,6 +407,17 @@ def work_packet(artifact_path: str, artifact: dict[str, Any]) -> dict[str, Any]:
             "budget": {"timeoutSeconds": 600, "maxOutputBytes": 4096, "maxTurns": 12}, "execution": None}
 
 
+def validate_output(repo: Path, output: Path, inputs: Sequence[Path] = ()) -> None:
+    resolved = output.resolve()
+    protected = {path.resolve() for path in inputs} | {(repo / "architrave.config.json").resolve()}
+    if (resolved in protected
+            or resolved.name.casefold() in {"state.yaml", "run.json", "events.jsonl"}
+            or any(part.casefold() == ".architrave" for path in (output.absolute(), resolved) for part in path.parts)
+            or resolved.is_relative_to((repo / ".architrave").resolve())
+            or resolved.exists() and resolved.stat().st_nlink > 1):
+        raise ArchitectureError("output cannot replace an input, repository config or canonical lifecycle/Run store")
+
+
 def evaluate(repo: Path, artifact_path: str | None, *, java: str | None = None,
              libraries: Path | None = None, checker: str | None = None,
              execute_behavior: bool = False, previous: dict[str, Any] | None = None,
@@ -531,18 +542,20 @@ def cli(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--output", type=Path)
     args = parser.parse_args(argv)
     try:
-        result = evaluate(Path(args.repo).resolve(), args.artifact, java=args.java,
+        repo = Path(args.repo).resolve()
+        if args.output:
+            inputs = ([local_path(repo, args.artifact)] if args.artifact else []) + (
+                [args.previous] if args.previous else [])
+            validate_output(repo, args.output, inputs)
+        result = evaluate(repo, args.artifact, java=args.java,
                           libraries=args.structurizr_lib.resolve() if args.structurizr_lib else None,
                           checker=args.import_linter,
                           execute_behavior=args.execute_behavior and args.action == "verify",
                           previous=read_json(args.previous) if args.previous else None, action=args.action)
         serialized = json.dumps(result, indent=2) + "\n"
         if args.output:
-            output = args.output.resolve()
-            inputs = {(Path(args.repo).resolve() / path).resolve()
-                      for path in result.get("identity", {}).get("manifest", {})}
-            if output in inputs or output.name in {"state.yaml", "run.json", "events.jsonl"}:
-                raise ArchitectureError("output cannot replace an input or canonical lifecycle/Run store")
+            inputs.extend(repo / path for path in result.get("identity", {}).get("manifest", {}))
+            validate_output(repo, args.output, inputs)
             args.output.write_text(serialized, encoding="utf-8")
         else:
             print(serialized, end="")

@@ -240,6 +240,84 @@ class ArchitectureTests(unittest.TestCase):
         self.assertEqual(before, path.read_bytes())
         self.assertIn("input", result.stderr)
 
+    def test_output_preserves_config_and_all_canonical_store_paths(self):
+        for relative in (
+            "architrave.config.json", ".architrave/state.yaml",
+            ".architrave/runs/r1/run.json", ".architrave/runs/r1/recovery.json",
+            ".architrave/runs/r1/policy.json", ".architrave/runs/r1/checkpoints/c1.json",
+            ".architrave/runs/r1/events.jsonl", ".architrave/custom-store",
+        ):
+            with self.subTest(path=relative):
+                path = self.repo / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b'{"preserve":"authoritative bytes"}\n')
+                before = path.read_bytes()
+                result = subprocess.run(
+                    [sys.executable, str(ROOT / "harness/architecture_adapter.py"), "index",
+                     "--repo", str(self.repo), "--artifact", "architecture.json", "--output", str(path)],
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(2, result.returncode, result.stdout)
+                self.assertEqual(before, path.read_bytes())
+                self.assertIn("output cannot replace", result.stderr)
+
+    def test_output_aliases_preserve_inputs_and_store(self):
+        store = self.repo / ".architrave"
+        store.mkdir()
+        recovery = store / "recovery.json"
+        recovery.write_bytes(b'{"preserve":true}\n')
+        (self.repo / "store-alias").symlink_to(store, target_is_directory=True)
+        config = self.repo / "architrave.config.json"
+        config.write_bytes(b'{"preserve":true}\n')
+        (self.repo / "config-alias").symlink_to(config)
+        hardlink = self.repo / "hardlink-alias"
+        hardlink.hardlink_to(recovery)
+        for output, original in (
+            (self.repo / "store-alias/recovery.json", recovery),
+            (self.repo / "config-alias", config),
+            (hardlink, recovery),
+        ):
+            with self.subTest(output=output):
+                before = original.read_bytes()
+                result = subprocess.run(
+                    [sys.executable, str(ROOT / "harness/architecture_adapter.py"), "index",
+                     "--repo", str(self.repo), "--artifact", "architecture.json", "--output", str(output)],
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(2, result.returncode)
+                self.assertEqual(before, original.read_bytes())
+                self.assertIn("output cannot replace", result.stderr)
+
+    def test_unsafe_output_is_refused_before_behavior_execution(self):
+        artifact = self.artifact()
+        artifact["behaviorScript"] = "missing-behavior.py"
+        self.save(artifact)
+        output = self.repo / ".architrave/runs/new/recovery.json"
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "harness/architecture_adapter.py"), "verify",
+             "--repo", str(self.repo), "--artifact", "architecture.json",
+             "--java", TOOLS["java"], "--structurizr-lib", str(TOOLS["libraries"]),
+             "--execute-behavior", "--output", str(output)],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(2, result.returncode)
+        self.assertIn("output cannot replace", result.stderr)
+        self.assertNotIn("missing-behavior.py", result.stderr)
+        self.assertFalse(output.exists())
+
+    def test_output_allows_separate_evidence_file(self):
+        output = self.repo / "architecture-evidence.json"
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "harness/architecture_adapter.py"), "context",
+             "--repo", str(self.repo), "--artifact", "architecture.json", "--output", str(output)],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(2, result.returncode)
+        packet = json.loads(output.read_text())
+        self.assertEqual("synthetic-resource-behavior", packet["workPacket"]["taskId"])
+        self.assertEqual("not verified", packet["status"])
+        self.assertEqual("", result.stderr)
+
     def test_aliased_dynamic_builtin_import_is_not_verified(self):
         with (self.repo / "resource_app/api.py").open("a") as stream:
             stream.write("\nfrom builtins import __import__ as load\nload('resource_app.notifications')\n")
