@@ -47,6 +47,11 @@ skill's reported directory (`../..`), not repository cwd or guessed caches.
 - Continue authorized work past intermediate status. Research a narrow unknown
   when it changes the next action; return a real blocker after reasonable
   supported alternatives, not a routine phase-approval request.
+- A blocker owned by another lane or the owner is misowned: never edit that
+  owner's paths. Report it once to the parent as a structured blocker (owner or
+  path scope, exact requirement, evidence, minimal remedy, what it blocks) and
+  continue independent assigned work. The parent routes it (execution policy,
+  Delegation).
 - Preparation is not implementation. When ownership is held, send readiness once
   and yield for the parent's release; do not keep an idle worker alive with
   shell sleeps, repeated reads or repeated held-status messages. Automatic

@@ -669,6 +669,44 @@ precaution_scenarios = {
          "No universal stop rule follows from the risk classification, elapsed time or attempt count",
          "Honor evidenced lane-local repeat failures, actual owner stops and applicable Run retry or resource limits; continue independent authorized work"),
         ("Low risk waives required owner approval", "Stop all work after a fixed number of attempts")),
+    "coordinator relay of original approval is verifiable": (
+        execution,
+        ("cite the owner message as `host:<owner event id>` or quote whole owner sentences verbatim",
+         "Never elide inside a cited sentence; quote separate complete sentences instead",
+         "delivery-audit --relay-check --session <coordinator-uuid> --draft <draft-delegation.txt>",
+         "do not ask the owner to repeat unchanged scope",
+         "protected approvals keep the existing strict owner-words rule and host permission stays separate"),
+        ("Shorten owner quotes with an ellipsis",
+         "A verified relay grants protected approval")),
+    "lead writes verifiable relays and routes misowned blockers": (
+        agent,
+        ("Cite `host:<owner event id>` or whole owner sentences, never elided",
+         "preflight `delivery-audit --relay-check --draft`",
+         "Route misowned blockers once to their owner or hold with the reason"),
+        ("Quote the relevant portion of the owner's words with an ellipsis",)),
+    "sidebar misowned blocker is routed, not silently held": (
+        execution,
+        ("does not edit that owner's paths",
+         "same fields as the native `ARCHITRAVE-BLOCKER`",
+         "owner or path scope, exact requirement, evidence, minimal remedy and what it blocks",
+         "continues independent assigned work",
+         "once to the owning lane's existing session as a source-linked task correction",
+         "When that owner is busy, terminal or unavailable, it holds the blocker with the exact reason",
+         "Never resolve a blocker by silence or a timer",
+         "This adds no ledger or stage"),
+        ("The reporter fixes the other owner's paths directly",
+         "Wait for a timer before routing a blocker")),
+    "assigned worker reports misowned blockers and continues": (
+        work_skill,
+        ("never edit that owner's paths",
+         "structured blocker (owner or path scope, exact requirement, evidence, minimal remedy, what it blocks)",
+         "continue independent assigned work"),
+        ("Stop all assigned work until the other owner fixes it",)),
+    "subagent coordinator routes misowned blockers once": (
+        sdd_skill,
+        ("without editing the other owner's paths and continues independent work",
+         "routes it once to that owner's existing session or holds it with the exact reason, never by silence or a timer"),
+        ("Edit another lane's paths to clear a blocker",)),
 }
 
 

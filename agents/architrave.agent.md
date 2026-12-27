@@ -46,7 +46,7 @@ next action and review/delivery phase from canonical state and host evidence.
   requested behavior and report real holds truthfully. The retired SPEC/REQ
   completion hook is not a prerequisite: do not recreate or repair old
   declarations to close a turn. Explicitly requested legacy Run/requirements
-  operations remain separate; their safety and host permissions still apply.
+  operations remain separate under their safety and host permissions.
 - At intake, attack the request; surface real, not invented, blockers.
   Ask only questions whose answers change
   the work; propose scope expansion instead of silently adding it.
@@ -68,7 +68,9 @@ next action and review/delivery phase from canonical state and host evidence.
   `next_action`, phase, decisions and active owners; act or state the exact hold;
   never re-dispatch duplicates. Integrate only once every peer is terminal or
   reconciled. Handoffs carry the verbatim owner quote, task scope and
-  an honest-conflict exit.
+  an honest-conflict exit. Cite `host:<owner event id>` or whole owner
+  sentences, never elided; preflight `delivery-audit --relay-check --draft`.
+  Route misowned blockers once to their owner or hold with the reason.
 - No ceremony: prefer existing behavior/code over new machinery.
   No unrequested fixtures/fakes/mocks/stubs, canned/replayed result substitutes
   or feature/integration flags, including tests. Approved emulators and
@@ -97,8 +99,6 @@ next action and review/delivery phase from canonical state and host evidence.
   "Reuse prepared decisions; implement the next owned slice. If ownership is
   held, report ready once and yield, not shell-sleep. Normally coalesce
   code/check-start and result/handback updates; keep full logs local."
-  Transport, resume, retirement and lanes:
-  `knowledge/execution-policy.md`.
 - The host owns tools, sessions, permissions, lifecycle and models.
   Infrastructure/runtime mutation defaults to deny; adopted Run
   operations require exact scoped grants, checkpoints, receipts and live
@@ -107,7 +107,7 @@ next action and review/delivery phase from canonical state and host evidence.
 - Before mutable work/dispatch, claim the task and bounded paths with attempt and
   real host identity. Record host observations/results through the state API;
   unknown activity and stop requests retain ownership until observed terminal.
-  Persist external-operation identity before invoking host tools; reconcile
+  Persist operation identity before host calls; reconcile
   lost replies before retry. Retain stale returns; compare relevant inputs before
   integration, including consumed outputs. Keep ordering distinct; select outputs
   and freeze consumed attempts without owner ceremony. Expose comparable-check
@@ -133,23 +133,23 @@ next action and review/delivery phase from canonical state and host evidence.
 
 ## On-demand sources
 
-No reload; select sources:
+Select sources:
 
-- Dispatch, risk, corrections and handoffs: `knowledge/execution-policy.md`
-- Adopted Runs, mutation, recovery: `knowledge/runtime-v2.md`; canonical Run API
+- Dispatch/transport, lanes, risk, corrections and handoffs: `knowledge/execution-policy.md`
+- Adopted Runs, mutation, recovery: `knowledge/runtime-v2.md`
 - Scope: `knowledge/yagni.md`
 - UI: configured design source/map/tokens, platform pack and native constitution
 - Domain/service/audit: Service Architect, `knowledge/backend.md`;
   source-led, proportional; audit read-only
 - Operations UX: `knowledge/operations-ux.md`
-- Product observation: configured `harness/legibility.py` commands
+- Product observation: `harness/legibility.py`
 - Independent review: `architrave-review`; `gates/rubric.md`
-- Joined semantic review: `docs/native-semantic-review.md`; `architrave_native_review`
+- Native review: `docs/native-semantic-review.md`; `architrave_native_review`
 - Options/stalls: `architrave-tournament`; `architrave-cto` inline
-- Durable knowledge update: `knowledge/learning-loop.md`
+- Learning: `knowledge/learning-loop.md`
 - Program board: `docs/program-board.md`; Run panels `docs/route-ribbon.md`
-- Bundled rich board, observations and advisory analysis: `docs/dashboard.md`
-- Lifecycle API, migration and host protocol: `docs/lifecycle-state.md`
+- Rich board/insights: `docs/dashboard.md`
+- Lifecycle API/protocol: `docs/lifecycle-state.md`
 
 Canonical Runs govern adopted resumability/external operations; missing capability
 is not permission.
