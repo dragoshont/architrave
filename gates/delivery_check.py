@@ -381,11 +381,12 @@ def resolve_owner_sources(text: str, log: list[dict], before: datetime) -> dict:
                 note = f"{correction['kind']} {collection[:-1]} {target}: {json.dumps(changes, sort_keys=True)}"
             binding.append(f"{note} (owner sources {', '.join('host:' + r for r in sorted(refs))})")
     first = min(item["at"] for item in cited.values())
-    for item in inputs:
-        if item["at"] > first and item["id"] not in cited:
-            raise ValueError(f"later owner input host:{item['id']} is not cited; its effect on the cited direction "
-                             "cannot be established from canonical state at the coordinator's recorded working "
-                             f"directory {context['cwd']}")
+    missing = [f"host:{item['id']}" for item in inputs if item["at"] > first and item["id"] not in cited]
+    if missing:
+        subject = (f"later owner input {missing[0]} is not cited; its effect" if len(missing) == 1 else
+                   f"later owner inputs {', '.join(missing)} are not cited; their effect")
+        raise ValueError(f"{subject} on the cited direction cannot be established from canonical state at the "
+                         f"coordinator's recorded working directory {context['cwd']}")
     ordered = sorted(cited.values(), key=lambda item: item["at"])
     return {"owners": [item["choice"]["reference"] if "choice" in item else owner_reference(item["id"], log)
                        for item in ordered],

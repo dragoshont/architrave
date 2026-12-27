@@ -92,7 +92,9 @@ these hold:
    - every later owner input (a direct message or confirmed choice after the
      earliest cited source) must be cited too. A source pointer or a citation
      in a canonical row, decision or correction does not alone prove how the
-     later input affects the relayed direction;
+     later input affects the relayed direction. One failure lists every
+     uncited later input's `host:<event id>` in host order, so a draft
+     preflight needs one correction, not one rerun per missing citation;
    - every canonical correction (supersede, cancel, retire, defer, revise,
      reorder or activate) of an entity or decision a cited source originated
      must cite its owner sources too. A canonical decision or correction that
