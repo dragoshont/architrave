@@ -119,6 +119,7 @@ New active intent needs an available reported owner source.
 | Operation | Meaning |
 | --- | --- |
 | `record_source`, `observe_source` | Immutable original reference/excerpt; observe availability without rewriting original meaning |
+| `observe_prerequisite` | Criterion-bound availability observation; retain prior observation in its immutable command receipt, not a new tracker |
 | `record_request`, `add_criterion` | Add bounded intent or task acceptance; no implicit grant |
 | `apply_correction` | Source-backed change to one stable entity; retain before/after, kind and source; no deletion |
 | `record_question`, `resolve_decision`, `supersede_decision` | Consequential alternatives and one owner-sourced scoped answer; explicit supersession retains the old decision, never clears unrelated ones |
@@ -193,6 +194,58 @@ meaning before issuing a new command. Never blind-overwrite newer state.
    display-title renames and reordering do not. Update actual outcomes/criteria,
    not only display titles, when interpreting a behavioral correction.
    Resume from current phase, scoped holds and next eligible work.
+
+### Work classification and scoped preflight
+
+Progress remains blank, In progress or Code ready. `classification` and `dispatch`
+separately report `implementation_needed`, `ready_to_qualify`, `unknown_prerequisite`,
+`running`, `integration_review_pending`, `verified_complete`, `blocked` or `held`.
+`running` includes an admitted owner whose execution is still unknown; inspect
+`dispatch.activity` rather than inventing a worker start. `held` preserves authority,
+stop, migration, source and uncertain-effect constraints, not an inferred resource
+failure. A dependency routes to its existing owner, not a new global gate.
+`runnable_actions` lists all independently eligible scoped actions; `next_action`
+chooses one. The claim transaction still checks ownership and current state.
+
+An existing criterion may receive an `observe_prerequisite` payload:
+
+```json
+{
+  "criterion_id": "criterion-local",
+  "status": "unknown",
+  "evidence": "Configured endpoint availability has not been checked",
+  "reference": "host:discovery-observation",
+  "observed_at": "2026-12-27T17:00:00Z",
+  "preflight": {"action": "Read only the configured health endpoint", "grant_ref": "owner-source"}
+}
+```
+
+Statuses are `unknown`, `available`, `unavailable` and `denied`. Every observation
+needs evidence, reference and observed time; unavailable/denied also require
+`owner` and `release_condition`. The existing criterion fingerprint binds it.
+Unknown/unrun is not blocked, but cannot admit protected work. A preflight needs
+its bounded action and an available reported owner source for an **existing**
+inspection grant; neither that source nor this API authenticates permission.
+Host grants remain binding. `claim_task` with `read_only: true, purpose: "preflight"`
+admits only that inspection, without changing progress or enabling operation
+recording. Workers submit `observe_prerequisite` with their `attempt_id`; a current,
+unstopped assigned attempt is required. New observed availability releases only
+that prerequisite. Stale availability becomes unknown; denial survives changed
+criteria and needs coordinator-recorded owner `release_sources` to be released.
+Receipts retain the old observation; no evidence or acceptance is rewritten.
+
+Written but unchecked source routes to qualification, not completion. A
+`purpose: "qualification"` read-only claim freezes the current integrated
+`qualification_subject`. Its worker can record/finalize evidence for that exact
+subject without owning or rewriting the implementation result. Optional `criteria`
+restrict a read-only claim to existing unaffected criteria; a denied check remains
+held and all original acceptance is still required. Unknown effects, owner stops,
+live owners and governance-source holds are never bypassed. Without a known
+integrated subject, `reevaluate` obtains the missing binding, not invented proof.
+Legacy/partial/unfinalized checks stay runnable qualification, not real blockers.
+Verified complete requires current written and integrated source with every
+original criterion qualified by current finalized evidence; it is a read model,
+not permission to close an issue, deploy or skip independent final review.
 
 ### Consumed outputs versus ordering
 

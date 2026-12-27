@@ -1128,6 +1128,45 @@ class NativeHostTests(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         return json.loads(result.stdout)["result"]["routes"]
 
+    def test_classification_unknown_report_is_preflight_not_external_block(self):
+        run_id = self.ownership_run("classification")
+        unknown = dict(kind="external", decision="Fixture dependency health", status="unknown",
+                       evidence="Availability not checked", preflight="Read configured health only")
+        code, frames = self.native_dispatch(run_id, "integrate-b", "ARCHITRAVE-BLOCKER " + json.dumps(unknown))
+        self.assertEqual(0, code, frames)
+        report = frames[-1]["result"]["ownership"]
+        self.assertEqual(("inspect-prerequisite", "unknown_prerequisite"),
+                         (report["blockers"][0]["route"], report["blockers"][0]["classification"]))
+        self.assertEqual([], report["heldRoutes"])
+        self.assertEqual(1, len(report["preflightRoutes"]))
+        invalid = dict(unknown, status="unavailable")
+        code, frames = self.native_dispatch(run_id, "observer-c", "ARCHITRAVE-BLOCKER " + json.dumps(invalid))
+        self.assertEqual(0, code, frames)
+        self.assertEqual(1, frames[-1]["result"]["ownership"]["invalidBlockerLines"])
+        denied = dict(unknown, status="denied", requirement="FIX: original startup acceptance",
+                      evidence="Host refused this exact protected action", owner="owner:permission",
+                      release_condition="Owner and host grant exactly this action")
+        code, frames = self.native_dispatch(run_id, "spare-d", "ARCHITRAVE-BLOCKER " + json.dumps(denied))
+        self.assertEqual(0, code, frames)
+        route = self.native_routes(run_id)[0]
+        self.assertEqual(("owner-decision", "blocked", 2),
+                         (route["route"], route["classification"], len(route["reports"])))
+
+    def test_classification_native_status_preserves_runnable_qualification_and_independent_start(self):
+        run_id = self.ownership_run("classification-status")
+        code, frames = self.native_dispatch(run_id, "integrate-b", "Written fixture candidate, not accepted")
+        self.assertEqual(0, code, frames)
+        request = dict(repo=str(self.repo), action="status", runId=run_id)
+        observed = subprocess.run([sys.executable, str(ROOT / "harness/native_host.py")],
+            input=json.dumps(request) + "\n", capture_output=True, text=True, check=True)
+        status = json.loads(observed.stdout)["result"]
+        candidate = status["execution"]["finishedCandidates"][0]
+        self.assertEqual(("produce-artifacts", "implementation_needed"),
+                         (candidate["disposition"], candidate["classification"]))
+        self.assertTrue(any(a["kind"] == "dispatch-ready" for a in status["execution"]["runnableActions"]))
+        code, frames = self.native_dispatch(run_id, "spare-d", "Independent useful fixture result")
+        self.assertEqual(0, code, frames)
+
     def test_misowned_blocker_routes_once_to_owner_and_hands_back(self):
         run_id = self.ownership_run()
         blocker = {"path": "a/start.py", "requirement": "startup imports config before plugins",

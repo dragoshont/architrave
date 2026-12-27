@@ -84,6 +84,21 @@ lists from config.
 
 `status` also reports `execution`, `holds`, and one `nextAction`.
 
+When this legacy Run is explicitly selected, `execution.runnableActions` exposes
+independent ready dispatch alongside scoped candidate qualification/integration.
+Finished candidates report classification separately from task status. Unrun
+target identity is `unknown_prerequisite`, not observed unavailability; its
+`inspect-prerequisite` action grants nothing and leaves the protected action held.
+Use existing task-bound target verification under actual host grants. The native
+status pipe carries the same projection; it does not launch sessions while a
+coordinator is busy. Lifecycle-selected projects use `state context` instead.
+Native external reports can name `status: unknown` and a bounded `preflight`;
+these appear as `preflightRoutes`, not `heldRoutes`. Observed unavailable/denied
+reports require the exact `requirement`, `owner` and `release_condition`, beside
+evidence and decision. Legacy incomplete reports retain an authority hold, never
+manufactured blocker metadata. New observed failures reclassify a retained unknown
+route without duplicate assignment; reports alone never clear a denied permission.
+
 - `execution` shows lease records. Host execution is always `UNKNOWN`. READY
   tasks that `task-start` would refuse now are listed with its refusal code,
   checked in its order, including `STALE_REPOSITORY` and feasibility-lane

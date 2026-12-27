@@ -81,6 +81,15 @@ skill's reported directory (`../..`), not repository cwd or guessed caches.
   Check existing grants and the actual scope of any pause; do not turn an old
   error or a stop on other work into a new approval request. A current denial
   still blocks its operation.
+- Unknown/unrun is not blocked. Return missing implementation, ready qualification,
+  running, integration/review pending and verified result separately. Use only the
+  assigned required oracle; a legacy/unfinalized check needs its unfinished check
+  scope, not repeated full suites. Under existing grants, an unknown prerequisite
+  can receive a bounded read-only preflight claim, never a protected action.
+  Observed blockers name the exact criterion, evidence, responsible owner/decision
+  path and release condition. Preserve denied actions, stops, unknown effects and
+  exclusive owners; continue unaffected assigned read-only criteria and independent
+  work. Record new observations through the assigned state API, not a new tracker.
 - Scope owner stops precisely; automatic continuation neither clears them nor
   requires false completion. When unchanged rereads replace implementation,
   stop rechecking, reuse findings and change the next action or report the exact blocker

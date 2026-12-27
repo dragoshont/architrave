@@ -39,6 +39,23 @@ they neither determine business truth nor grant mutation authority.
 
 ### Worker readiness and observable handback
 
+Unknown/unrun is not blocked. Lifecycle `classification` separates implementation
+needed, ready qualification, running, integration/review pending, verified complete,
+observed blockers and other authority/ownership holds without changing progress.
+Read `runnable_actions` incrementally: claim and dispatch independently eligible
+work while other qualification, discovery and integration remain pending.
+A real blocker binds its exact criterion, observed supporting evidence, responsible
+owner/decision path and release condition. An unknown prerequisite instead receives
+a bounded read-only preflight only under existing host grants. A reported grant
+reference is not authority; no sidebar or state API can enforce private host tools.
+Never label unfinalized/legacy checks or elapsed time as observed unavailability.
+Run the existing matched required oracle, not a new aggregate research/qualification
+sequence or repeated broad suites. Reclassify only affected observations and keep
+receipt, evidence, original criteria and scope reservations intact. A paid-action
+denial holds that action, not permitted independent metadata/source review; scoped
+read-only qualification can retain unaffected criteria while full acceptance
+remains unmet. Owner stops, unknown effects and live conflicting owners still bind.
+
 Code ready includes written in-scope behavior and its producer/consumer wiring.
 An interface-only adapter, disabled required composition or unconnected helper
 is missing implementation, not merely absent runtime qualification. Distinguish

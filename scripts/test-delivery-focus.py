@@ -40,6 +40,11 @@ codex_roles = "\n".join(
 )
 
 required = {
+    "lead unknown is not blocked": (agent, "Unknown/unrun is not blocked"),
+    "lead uses classification and runnable actions": (agent, "Read each task's `classification`, `dispatch` and `runnable_actions`"),
+    "worker unknown is not blocked": (work_skill, "Unknown/unrun is not blocked"),
+    "worker keeps exact release condition": (work_skill, "responsible owner/decision path and release condition"),
+    "policy preserves denial while independent review runs": (execution, "A paid-action denial holds that action, not permitted independent metadata/source review"),
     "lead foregrounds development loop": (agent, "## Development loop"),
     "lead honors owner loop corrections": (agent, "explicit owner changes take precedence"),
     "policy one implementation case": (execution, "Select one implementation case at a time"),

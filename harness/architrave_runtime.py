@@ -7605,6 +7605,9 @@ def execution_projection(state: dict[str, Any], store: "RunStore", events: list[
         else:
             disposition = ("complete-task", f"task-complete {run_id} {task['id']} --evidence gate:{passed[-1]}")
         candidates.append({"taskId": task["id"], "disposition": disposition[0], "command": disposition[1],
+                           "classification": ("ready_to_qualify" if disposition[0] == "run-gate" else
+                                              "integration_review_pending" if disposition[0] in
+                                              {"integrate-candidate", "complete-task"} else "implementation_needed"),
                            "failedGates": failed, "passGates": passed, "missingArtifacts": missing})
 
     try:
@@ -7665,7 +7668,9 @@ def execution_projection(state: dict[str, Any], store: "RunStore", events: list[
                 "EXTERNAL_CHECKPOINT_PENDING": "owner or external principal must resolve the pending external checkpoint",
             }[code])
         else:
-            not_dispatchable.append({"taskId": task["id"], "code": code, **retry_projection(failure)})
+            not_dispatchable.append({"taskId": task["id"], "code": code,
+                                     "classification": "unknown_prerequisite" if code == "TARGET_IDENTITY_REQUIRED" else "held",
+                                     **retry_projection(failure)})
 
     # Pass (b): select admissible tasks that could start together; the rest are sequenced, never refused.
     dispatch: list[str] = []
@@ -7734,6 +7739,11 @@ def execution_projection(state: dict[str, Any], store: "RunStore", events: list[
         next_action = action("owner-hold", held, "; ".join(item["code"] for item in holds.values()), None, owner=True)
     elif not current:
         next_action = action("plan-tasks", [], "no open current-objective tasks", None)
+    elif any(item["code"] == "TARGET_IDENTITY_REQUIRED" for item in not_dispatchable):
+        next_action = action("inspect-prerequisite", [item["taskId"] for item in not_dispatchable
+                             if item["code"] == "TARGET_IDENTITY_REQUIRED"],
+                             "target identity is unverified, not observed unavailable; inspect only under existing "
+                             "host grants, then use the existing task-bound target verification; protected action stays held", None)
     else:
         next_action = action("blocked", [item["taskId"] for item in not_dispatchable] or [task["id"] for task in current],
                              "; ".join(sorted({item["code"] for item in not_dispatchable})) or "no admissible action", None)
@@ -7751,6 +7761,11 @@ def execution_projection(state: dict[str, Any], store: "RunStore", events: list[
         "sequenced": sequenced[:PROJECTION_ID_CAP],
         "finishedCandidates": [{key: value for key, value in item.items() if key != "command"}
                                for item in candidates[:PROJECTION_ID_CAP]],
+        "runnableActions": ([action("dispatch-ready", dispatch, "Mirrored admission; transaction rechecks authority", None)]
+                            if dispatch and not terminal else []) + [
+                                action(item["disposition"], [item["taskId"]], "Scoped candidate work, not acceptance",
+                                       item["command"]) for item in candidates[:PROJECTION_ID_CAP]
+                                if not terminal and (not live or item["disposition"] != "integrate-candidate")],
     }
     execution["truncated"] = truncated or max(len(not_dispatchable), len(sequenced), len(candidates)) > PROJECTION_ID_CAP
     return execution, hold_list, next_action

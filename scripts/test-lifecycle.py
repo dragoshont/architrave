@@ -33,6 +33,16 @@ def writer(root, cid, ready, output):
     except StateError as exc:
         output.put((exc.code, None))
 
+def classification_claim_writer(root, revision, cid, ready, output):
+    ready.wait()
+    try:
+        receipt = StateStore(root).apply(dict(project_id="project", command_id=cid, expected_revision=revision,
+            operation="claim_task", payload=dict(id=cid, task_id="local", worker=cid, host="fixture:host",
+                                                read_only=True, purpose="preflight")))
+        output.put(("ok", receipt["revision"]))
+    except StateError as exc:
+        output.put((exc.code, None))
+
 
 class Lifecycle(unittest.TestCase):
     def setUp(self):
@@ -1651,6 +1661,183 @@ StateStore(sys.argv[2]).apply(dict(project_id='project', command_id='crash', exp
         self.request()
         self.command("observe_source", {"id": "owner", "available": False})
         self.assertIn("source unavailable: owner", snapshot(self.store.read(), now=NOW)["tasks"][0]["holds"])
+
+    def test_classification_dispatches_unrun_qualification_without_verifying_it(self):
+        self.request()
+        self.candidate("local", "written", "tree:written")
+        self.command("select_output", dict(task_id="local", attempt_id="written", checks=[]))
+        view = snapshot(self.store.read(), now=NOW)
+        self.assertEqual(("Code ready", "ready_to_qualify"), tuple(view["tasks"][0][k]
+                         for k in ("progress", "classification")))
+        self.assertEqual({"kind": "qualify", "task_id": "local"}, view["next_action"])
+        self.command("claim_task", dict(id="qualifier", task_id="local", worker="review-worker",
+                                        host="host:qualifier", read_only=True, purpose="qualification"))
+        self.assertEqual("Code ready", self.store.read()["tasks"]["local"]["progress"])
+        self.assertEqual("running", snapshot(self.store.read(), now=NOW)["tasks"][0]["classification"])
+        s = self.store.read()
+        proof = copy.deepcopy(s["evidence"]["proof-written"])
+        proof.update(id="qualified", artifact="check:qualified")
+        proof.pop("finalization")
+        self.command("record_evidence", proof, worker="review-worker")
+        self.command("finalize_evidence", dict(evidence_id="qualified", outcome="completed",
+                     reference="teardown:qualified", observed_at=NOW), worker="review-worker")
+        self.observation("completed", aid="qualifier")
+        self.command("select_output", dict(task_id="local", attempt_id="written", checks=["qualified"]))
+        self.assertEqual("verified_complete", snapshot(self.store.read(), now=NOW)["tasks"][0]["classification"])
+
+    def test_classification_unknown_preflight_reclassifies_only_affected_work(self):
+        self.request()
+        self.request("independent")
+        unknown = dict(criterion_id="criterion-local", status="unknown", evidence="Availability has not been checked",
+                       reference="observation:unrun", observed_at=NOW,
+                       preflight=dict(action="Read the configured service health only", grant_ref="owner"))
+        receipt = self.command("observe_prerequisite", unknown)
+        s = self.store.read()
+        original_inputs = inputs(s, "local")
+        view = snapshot(s, now=NOW)
+        self.assertEqual("unknown_prerequisite", view["tasks"][0]["classification"])
+        self.assertEqual({"work", "preflight"}, {a["kind"] for a in view["runnable_actions"]})
+        with self.assertRaisesRegex(StateError, "prerequisite"):
+            self.claim()
+        self.command("claim_task", dict(id="inspect", task_id="local", worker="worker",
+                                        host="host:read-only", read_only=True, purpose="preflight"))
+        with self.assertRaisesRegex(StateError, "read-only"):
+            self.operation(aid="inspect")
+        self.command("observe_prerequisite", dict(criterion_id="criterion-local", status="available",
+                     evidence="Read-only health returned the required endpoint", reference="host:health",
+                     observed_at=NOW, attempt_id="inspect"), worker="worker")
+        self.observation("completed", aid="inspect")
+        s = self.store.read()
+        self.assertEqual(original_inputs, inputs(s, "local"))
+        self.assertEqual("unknown", receipt["result"]["observation"]["status"])
+        self.assertEqual(["work", "work"], [a["kind"] for a in snapshot(s, now=NOW)["runnable_actions"]])
+        self.claim()
+
+    def test_classification_real_blockers_require_metadata_and_denial_release(self):
+        self.request()
+        self.request("spare")
+        denied = dict(criterion_id="criterion-local", status="denied", evidence="Host denied the configured action",
+                      reference="host:denied", observed_at=NOW)
+        with self.assertRaisesRegex(StateError, "responsible owner"):
+            self.command("observe_prerequisite", denied)
+        denied.update(owner="owner:permission", release_condition="Host grants exactly the configured action")
+        self.command("observe_prerequisite", denied)
+        view = snapshot(self.store.read(), now=NOW)
+        self.assertEqual("blocked", view["tasks"][0]["classification"])
+        self.assertEqual("criterion-local", view["tasks"][0]["dispatch"]["blockers"][0]["criterion_id"])
+        self.assertEqual([{"kind": "work", "task_id": "spare"}], view["runnable_actions"])
+        self.correction("criterion-local", {"expected": "Revised criterion"}, collection="criteria")
+        self.assertEqual("blocked", snapshot(self.store.read(), now=NOW)["tasks"][0]["classification"])
+        released = dict(criterion_id="criterion-local", status="available", evidence="Host observed exact new grant",
+                        reference="host:grant", observed_at=NOW)
+        with self.assertRaises(StateError):
+            self.command("observe_prerequisite", released)
+        self.command("observe_prerequisite", dict(released, release_sources=["owner"]))
+        self.assertEqual("implementation_needed", snapshot(self.store.read(), now=NOW)["tasks"][0]["classification"])
+
+    def test_classification_partial_legacy_checks_are_runnable_not_real_blockers(self):
+        self.request()
+        self.candidate("local", "written", "tree:written")
+        self.command("select_output", dict(task_id="local", attempt_id="written", checks=[]))
+        s = self.store.read()
+        proof = copy.deepcopy(s["evidence"]["proof-written"])
+        proof.update(id="legacy", artifact="check:legacy", check={"name": "legacy", "environment": "fixture-local"})
+        proof.pop("finalization")
+        self.command("record_evidence", proof)
+        self.command("select_output", dict(task_id="local", attempt_id="written", checks=["legacy"]))
+        task = snapshot(self.store.read(), now=NOW)["tasks"][0]
+        self.assertEqual("unfinalized", task["acceptance"][0]["qualification"]["status"])
+        self.assertEqual("ready_to_qualify", task["classification"])
+        self.assertTrue(task["dispatch"]["eligible"])
+        self.assertEqual([], task["dispatch"]["blockers"])
+
+    def test_classification_denied_check_does_not_hold_other_read_only_criteria(self):
+        self.request()
+        self.command("add_criterion", dict(id="metadata", task_id="local", expected="Read configured metadata",
+                                           source_refs=["owner"], kind="runtime"))
+        self.candidate("local", "written", "tree:written")
+        self.command("observe_prerequisite", dict(criterion_id="criterion-local", status="denied",
+                     evidence="Paid comparison prohibited", reference="host:prohibition", observed_at=NOW,
+                     owner="owner:paid-comparison", release_condition="Owner authorizes only the paid comparison"))
+        task = snapshot(self.store.read(), now=NOW)["tasks"][0]
+        self.assertEqual("ready_to_qualify", task["classification"])
+        self.assertEqual(["metadata"], task["dispatch"]["criteria"])
+        self.command("claim_task", dict(id="metadata-worker", task_id="local", worker="reader", host="host:reader",
+                                        read_only=True, purpose="qualification", criteria=["metadata"]))
+        s = self.store.read()
+        proof = copy.deepcopy(s["evidence"]["proof-written"])
+        proof.update(id="forbidden", artifact="check:forbidden")
+        with self.assertRaises(StateError):
+            self.command("record_evidence", proof, worker="reader")
+        proof.update(id="metadata-proof", artifact="check:metadata", criterion_id="metadata",
+                     inputs=inputs(s, "local", "metadata"))
+        self.command("record_evidence", proof, worker="reader")
+        self.observation("completed", aid="metadata-worker")
+        self.assertEqual("denied", self.store.read()["criteria"]["criterion-local"]["prerequisite"]["status"])
+        self.assertNotEqual("verified_complete", snapshot(self.store.read(), now=NOW)["tasks"][0]["classification"])
+
+    def test_classification_concurrent_and_duplicate_preflight_claims_have_one_owner(self):
+        self.request()
+        self.command("observe_prerequisite", dict(criterion_id="criterion-local", status="unknown",
+                     evidence="Inspection unrun", reference="fixture:unrun", observed_at=NOW,
+                     preflight=dict(action="Read configured health only", grant_ref="owner")))
+        revision = self.store.read()["revision"]
+        ctx = multiprocessing.get_context("spawn")
+        ready, output = ctx.Event(), ctx.Queue()
+        children = [ctx.Process(target=classification_claim_writer, args=(str(self.root), revision, cid, ready, output))
+                    for cid in ("preflight-a", "preflight-b")]
+        for child in children:
+            child.start()
+        ready.set()
+        results = [output.get(timeout=10) for _ in children]
+        for child in children:
+            child.join(10)
+            self.assertEqual(0, child.exitcode)
+        self.assertEqual(["STALE_REVISION", "ok"], sorted(result[0] for result in results))
+        s = self.store.read()
+        self.assertEqual(1, len(s["attempts"]))
+        winner = next(iter(s["attempts"]))
+        replay = dict(project_id="project", command_id=winner, expected_revision=revision, operation="claim_task",
+                      payload=dict(id=winner, task_id="local", worker=winner, host="fixture:host",
+                                   read_only=True, purpose="preflight"))
+        self.assertEqual(s["receipts"][winner], self.store.apply(replay))
+        with self.assertRaises(StateError):
+            self.command("claim_task", dict(id="third", task_id="local", worker="third", host="fixture:third",
+                                            read_only=True, purpose="preflight"))
+        self.assertEqual("running", snapshot(self.store.read(), now=NOW)["tasks"][0]["classification"])
+
+    def test_classification_unknown_without_grant_and_stopped_preflight_cannot_release(self):
+        self.request()
+        unknown = dict(criterion_id="criterion-local", status="unknown", evidence="Inspection unrun",
+                       reference="fixture:unrun", observed_at=NOW)
+        self.command("observe_prerequisite", unknown)
+        self.assertEqual("unknown_prerequisite", snapshot(self.store.read(), now=NOW)["tasks"][0]["classification"])
+        self.assertFalse(snapshot(self.store.read(), now=NOW)["tasks"][0]["dispatch"]["eligible"])
+        with self.assertRaises(StateError):
+            self.command("claim_task", dict(id="no-grant", task_id="local", worker="worker", host="fixture:host",
+                                            read_only=True, purpose="preflight"))
+        self.command("observe_prerequisite", dict(unknown, preflight=dict(action="Read configured health", grant_ref="owner")))
+        self.command("claim_task", dict(id="inspect", task_id="local", worker="worker", host="fixture:host",
+                                        read_only=True, purpose="preflight"))
+        self.command("request_stop", dict(attempt_id="inspect"))
+        with self.assertRaises(StateError):
+            self.command("observe_prerequisite", dict(criterion_id="criterion-local", status="available",
+                         evidence="Claimed health", reference="fixture:health", observed_at=NOW,
+                         attempt_id="inspect"), worker="worker")
+        self.assertEqual("unknown", self.store.read()["criteria"]["criterion-local"]["prerequisite"]["status"])
+
+    def test_classification_stop_uncertain_effect_and_no_evidence_never_complete(self):
+        self.request()
+        self.claim()
+        self.operation()
+        self.command("request_stop", dict(attempt_id="attempt"))
+        self.observation("cancelled", ack=True)
+        self.command("record_progress", dict(task_id="local", progress="Code ready"))
+        task = snapshot(self.store.read(), now=NOW)["tasks"][0]
+        self.assertEqual("held", task["classification"])
+        self.assertFalse(task["dispatch"]["eligible"])
+        self.assertEqual("unavailable", task["acceptance"][0]["qualification"]["status"])
+        self.assertEqual([], task["dispatch"]["blockers"])
 
     def test_cli_round_trip_real_import_context_and_board(self):
         root = self.root / "cli"

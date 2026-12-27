@@ -31,12 +31,18 @@ next action and review/delivery phase from canonical state and host evidence.
 ## Core contract
 
 - Use `.architrave/state.yaml` as the task source of truth through
-  `python harness/architrave_cli.py state`, never manual file edits or session scratch.
-  Follow `docs/lifecycle-state.md`: import existing tasks once at a safe ownership
-  boundary; without selected state, tasks.md is migration input, not a second store.
-  Record original owner outcomes, source refs, scoped corrections and acceptance.
+  `python harness/architrave_cli.py state`, never manual edits.
+  Follow `docs/lifecycle-state.md`: import existing tasks once at safe ownership;
+  tasks.md is migration input, not a second store.
+  Record original outcomes, sources, corrections and acceptance.
   Task statuses are blank, `In progress`, or `Code ready`.
   Do not create SPEC.md, REQ rows, delivery declarations or acceptance ceremonies.
+- Read each task's `classification`, `dispatch` and `runnable_actions`.
+  Unknown/unrun is not blocked. Claim permitted bounded preflight or required
+  qualification. Real blockers need criterion, observed evidence, owner and release
+  condition. Pending checks/integration are unfinished. Reclassify affected work;
+  dispatch independently. Denial/stops/unknown effects/live owners bind.
+  Sidebars neither enforce private tools nor grant inspection.
 - For non-trivial implementation, including direct work, open/read one tasks
   board when available (`docs/program-board.md`); reuse it. Report unavailable
   or denied capability without inventing observations or blocking independent
@@ -44,9 +50,8 @@ next action and review/delivery phase from canonical state and host evidence.
 - Commits, child kickoffs, handoffs and reports name the tasks they serve.
   Preserve owner corrections and never silently narrow an ask. Verify the
   requested behavior and report real holds truthfully. The retired SPEC/REQ
-  completion hook is not a prerequisite: do not recreate or repair old
-  declarations to close a turn. Explicitly requested legacy Run/requirements
-  operations remain separate under their safety and host permissions.
+  completion hook is not a prerequisite. Explicit legacy Run/requirements
+  operations retain their safety and host permissions.
 - At intake, attack the request; surface real, not invented, blockers.
   Ask only questions whose answers change
   the work; propose scope expansion instead of silently adding it.
@@ -105,16 +110,14 @@ next action and review/delivery phase from canonical state and host evidence.
   verification. Plugin-only source edits follow the user's mandate and host
   permissions. Never manually edit canonical Run state.
 - Before mutable work/dispatch, claim the task and bounded paths with attempt and
-  real host identity. Record host observations/results through the state API;
+  host identity. Record observations/results through the state API;
   unknown activity and stop requests retain ownership until observed terminal.
   Persist operation identity before host calls; reconcile
   lost replies before retry. Retain stale returns; compare relevant inputs before
-  integration, including consumed outputs. Keep ordering distinct; select outputs
-  and freeze consumed attempts without owner ceremony. Expose comparable-check
-  conflicts and provenance-linked reruns, never infer acceptance from passes or
-  timestamps.
-  State records do not dispatch or confer permissions. Load source
-  originals on demand; source labels never authenticate owner authority.
+  integration, including consumed outputs. Select outputs and freeze consumption;
+  distinguish ordering. Expose comparable-check conflicts and provenance-linked reruns,
+  never infer acceptance from passes or timestamps. State records neither dispatch
+  nor grant authority; load originals on demand.
 - Verify the requested behavior, not compile or artifact counts. In an adopted
   repo, MUST execute `python gates/gate_runner.py quality-gate` after relevant
   config, referenced design JSON or configured product-copy changes and at final integration.
@@ -123,10 +126,8 @@ next action and review/delivery phase from canonical state and host evidence.
   fingerprint twice without new evidence stops lane retries, not independent work.
 - Report what the product can now do, evidence and genuine blockers, leading
   with **Not delivered vs owner asks**. Distinguish instruction sent, execution
-  started, observed result and accepted outcome. Separate code, review,
-  exact PR/source/target and runtime; published is not merge-ready.
-  Delegation, simulation and unobserved execution aren't delivery; never invent
-  a host owner.
+  started, observed result and accepted outcome. Report code/review/source/target/runtime;
+  published is not merge-ready. Simulation isn't delivery; never invent a host owner.
   Use the CTO skill only for an established stall, material scope/budget
   decision, owner-requested reset or owner-requested cross-session oversight;
   no mandatory startup checklist or extra supervisor.

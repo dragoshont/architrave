@@ -2779,6 +2779,39 @@ class RuntimeV2Tests(unittest.TestCase):
     def next_action(self, run_id: str) -> dict[str, object]:
         return self.runtime_cli("status", run_id)["result"]["nextAction"]
 
+    def test_classification_unrun_target_identity_is_unknown_not_observed_blocked(self) -> None:
+        run_id = str(self.create()["runId"])
+        self.store.add_task(run_id, {"id": "unknown", "objective": "Inspect configured target",
+                                    "acceptanceCriteria": ["OUTCOME-001"], "risk": "R0", "operations": ["test"]})
+        status = self.runtime_cli("status", run_id)["result"]
+        self.assertEqual(("inspect-prerequisite", None),
+                         (status["nextAction"]["kind"], status["nextAction"]["command"]))
+        unknown = status["execution"]["notDispatchable"][0]
+        self.assertEqual(("TARGET_IDENTITY_REQUIRED", "unknown_prerequisite"),
+                         (unknown["code"], unknown["classification"]))
+        self.assertEqual("TARGET_IDENTITY_REQUIRED",
+                         self.runtime_cli("task-start", run_id, "unknown", "--worker-id", "protected",
+                                          expected=1)["error"]["code"])
+        self.add_task(run_id, "independent", risk="R0")
+        status = self.runtime_cli("status", run_id)["result"]
+        self.assertEqual(("dispatch-ready", ["independent"]),
+                         (status["nextAction"]["kind"], status["nextAction"]["taskIds"]))
+        self.assertEqual(0, len(self.store.load(run_id)["workers"]))
+
+    def test_classification_unrun_gate_and_ready_work_are_both_exposed(self) -> None:
+        run_id = str(self.create()["runId"])
+        self.add_task(run_id, "written", risk="R0")
+        self.store.start_task(run_id, "written", worker_id="writer")
+        self.store.finish_worker(run_id, "written", worker_id="writer", status="FINISHED")
+        self.add_task(run_id, "independent", risk="R0")
+        status = self.runtime_cli("status", run_id)["result"]
+        self.assertEqual("ready_to_qualify", status["execution"]["finishedCandidates"][0]["classification"])
+        self.assertEqual({"run-gate", "dispatch-ready"},
+                         {a["kind"] for a in status["execution"]["runnableActions"]})
+        self.assertEqual("run-gate", status["nextAction"]["kind"])
+        self.assertNotEqual("PASS", self.store.load(run_id)["acceptanceCriteria"][0]["status"])
+        self.store.start_task(run_id, "independent", worker_id="independent")
+
     def test_status_next_action_follows_cli_lifecycle(self) -> None:
         run_id = str(self.create(autonomy="current-task")["runId"])
         self.assertEqual("plan-tasks", self.next_action(run_id)["kind"])

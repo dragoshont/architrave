@@ -28,7 +28,10 @@ BLOCKER_CONTRACT = (
     "in-scope work, then end with one line per blocker: "
     f'{BLOCKER_MARK}{{"path":"<repo-relative path>","requirement":"<violated requirement>",'
     '"evidence":"<observed failure>","remedy":"<minimal fix>"}. For a missing owner decision, permission, '
-    'credential or resource use {"kind":"external","decision":"<exact missing item>","evidence":"..."}.\n'
+    'credential or resource, report kind external, decision, evidence, status (unknown/unavailable/denied). '
+    'An observed unavailable/denied prerequisite also needs requirement, owner and release_condition. '
+    'Unknown/unrun is not blocked: name a bounded read-only preflight, only under existing host grants. '
+    'Do not infer permission, waive a stop or replay an unknown effect; independent work continues.\n'
 )
 
 
@@ -50,10 +53,21 @@ def parse_blockers(text: str) -> tuple[list[dict], int]:
                 raise ValueError("blocker must be an object")
             kind = value.get("kind", "misowned")
             if kind == "external":
-                if set(value) - {"kind", "decision", "evidence"}:
+                if set(value) - {"kind", "decision", "evidence", "status", "requirement", "owner",
+                                 "release_condition", "preflight"}:
                     raise ValueError("unknown external blocker field")
                 blocker = {"kind": kind, "decision": _bounded_text(value.get("decision"), 400, "decision"),
                            "evidence": _bounded_text(value.get("evidence"), 800, "evidence")}
+                if "status" in value:
+                    if value["status"] not in {"unknown", "unavailable", "denied"}:
+                        raise ValueError("invalid prerequisite status")
+                    blocker["status"] = value["status"]
+                for field in ("requirement", "owner", "release_condition", "preflight"):
+                    if field in value:
+                        blocker[field] = _bounded_text(value[field], 800, field)
+                if blocker.get("status") in {"unavailable", "denied"} and not all(
+                        field in blocker for field in ("requirement", "owner", "release_condition")):
+                    raise ValueError("observed blockers require criterion, owner and release condition")
             elif kind == "misowned":
                 if set(value) - {"kind", "path", "requirement", "evidence", "remedy"}:
                     raise ValueError("unknown blocker field")
@@ -121,8 +135,14 @@ def _owner_hold(state: dict, owner: dict) -> str | None:
 
 def _responsible(state: dict, origin_task: dict, blocker: dict) -> dict:
     if blocker["kind"] == "external":
+        if blocker.get("status") == "unknown":
+            return {"route": "inspect-prerequisite", "classification": "unknown_prerequisite",
+                    "action": "Unknown is not unavailable. Run only the bounded permitted read-only preflight; "
+                    "no protected action is authorized and independent tasks continue.",
+                    "decision": blocker["decision"], "preflight": blocker.get("preflight")}
         return {"route": "owner-decision", "action": "Surface only this missing decision/permission/resource; "
-                "keep independent tasks moving.", "decision": blocker["decision"]}
+                "keep independent tasks moving.", "decision": blocker["decision"],
+                "classification": "blocked" if blocker.get("status") in {"unavailable", "denied"} else "held"}
     if path_allowed(blocker["path"], origin_task["mutablePaths"]):
         return {"route": "self", "action": "Path is inside the reporting task's own scope; fix it there."}
     owners = [task for task in state["tasks"]
@@ -225,6 +245,11 @@ def blocker_routes(store: RunStore, state: dict) -> list[dict]:
             if fingerprint in routes:
                 if origin not in routes[fingerprint]["reports"]:
                     routes[fingerprint]["reports"].append(origin)
+                previous = routes[fingerprint]
+                if (blocker["kind"] == "external" and blocker.get("status") in {"unavailable", "denied"}
+                        and previous["blocker"].get("status") != "denied"):
+                    previous["blocker"] = blocker
+                    previous.update(_responsible(state, task, blocker))
                 continue
             route = {"fingerprint": fingerprint, "blocker": blocker, "origin": origin, "reports": [origin],
                      "status": "pending", "timeline": {"detectedAt": result["createdAt"]},
@@ -315,9 +340,13 @@ def actionable_routes(state: dict, routes: list[dict]) -> dict:
     A route whose own routed attempt already failed reopens for the coordinator's retry decision, never automatically.
     """
     tasks = {task["id"]: task for task in state["tasks"]}
-    actionable, held = [], []
+    actionable, held, preflights = [], [], []
     for route in routes:
         if route["status"] != "pending":
+            continue
+        if route["route"] == "inspect-prerequisite":
+            preflights.append({"fingerprint": route["fingerprint"], "originTaskId": route["origin"]["taskId"],
+                               "preflight": route.get("preflight"), "authority": "existing host grants only"})
             continue
         if route["route"] == "dispatch-owner" and not route.get("assignedAttempts"):
             actionable.append({"fingerprint": route["fingerprint"], "responsibleTaskId": route["responsibleTaskId"],
@@ -328,7 +357,7 @@ def actionable_routes(state: dict, routes: list[dict]) -> dict:
             "routed-attempt-failed" if route["route"] == "dispatch-owner" else None)
         held.append({"fingerprint": route["fingerprint"], "route": route["route"],
                      **({"holdReason": reason} if reason else {})})
-    return {"actionableRoutes": actionable, "heldRoutes": held}
+    return {"actionableRoutes": actionable, "heldRoutes": held, "preflightRoutes": preflights}
 
 
 def receive():

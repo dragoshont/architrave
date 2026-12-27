@@ -43,8 +43,9 @@ FIELDS = {
 OPTIONAL_FIELDS = {
     "sources": {"timestamp"},
     "tasks": {"ready_inputs", "ready_attempt", "consumes", "selected_output", "path_policy"},
+    "criteria": {"prerequisite"},
     "decisions": {"superseded_by"},
-    "attempts": {"scope", "consumed", "integration_checks", "qualification_checks"},
+    "attempts": {"scope", "consumed", "integration_checks", "qualification_checks", "purpose", "qualification_subject", "criteria"},
     "evidence": {"identity", "attempt_id", "check", "supersedes", "finalization", "carried_from"},
     "operations": {"identity"},
 }
@@ -247,6 +248,22 @@ def validate(state: dict) -> None:
         require(row["task_id"] in state["tasks"] and row["id"] in state["tasks"][row["task_id"]]["criteria"]
                 and text(row["expected"]) and row["kind"] in {"implementation", "review", "integration", "runtime"},
                 "CRITERION", "invalid criterion binding/kind")
+        if "prerequisite" in row:
+            observation = row["prerequisite"]
+            keys(observation, {"status", "inputs", "evidence", "reference", "observed_at"},
+                 {"owner", "release_condition", "preflight", "release_sources"})
+            require(observation["status"] in {"unknown", "available", "unavailable", "denied"}
+                    and all(text(observation[k]) for k in ("inputs", "evidence", "reference"))
+                    and timestamp(observation["observed_at"]), "PREREQUISITE", "invalid prerequisite observation")
+            if observation["status"] in {"unavailable", "denied"}:
+                require(all(text(observation.get(k)) for k in ("owner", "release_condition")),
+                        "PREREQUISITE", "a real blocker needs its responsible owner and exact release condition")
+            if "preflight" in observation:
+                keys(observation["preflight"], {"action", "grant_ref"})
+                require(all(text(v) for v in observation["preflight"].values()),
+                        "PREREQUISITE", "preflight needs a bounded read-only action and reported existing grant")
+            if "release_sources" in observation:
+                refs(state, observation["release_sources"], "sources")
     for row in state["decisions"].values():
         refs(state, row["affected"], "tasks")
         refs(state, row["resolution_sources"], "sources")
@@ -263,6 +280,20 @@ def validate(state: dict) -> None:
                 and text(row["inputs"]) and row["activity"] in TERMINAL | {"unknown", "running", "dispatched"}
                 and row["stop"] in {"none", "requested", "acknowledged"}
                 and type(row["integrated"]) is bool, "ATTEMPT", "invalid attempt")
+        if "purpose" in row:
+            require(row["purpose"] in {"implementation", "qualification", "preflight"}
+                    and (row["purpose"] == "implementation" or row.get("scope", {}).get("mode") == "read_only"),
+                    "SCOPE", "qualification and preflight attempts must remain read-only")
+        if "qualification_subject" in row:
+            subject = state["attempts"].get(row["qualification_subject"])
+            require(row.get("purpose") == "qualification" and subject is not None
+                    and subject["task_id"] == row["task_id"] and subject["integrated"],
+                    "CHECKS", "qualification ownership needs the exact integrated subject")
+        if "criteria" in row:
+            require(unique(row["criteria"]) and bool(row["criteria"])
+                    and set(row["criteria"]) <= set(state["tasks"][row["task_id"]]["criteria"])
+                    and row.get("scope", {}).get("mode") == "read_only",
+                    "SCOPE", "scoped read-only criteria must belong to this task")
         scope = row.get("scope")
         if "scope" in row:
             keys(scope, {"mode", "paths"}, {"path_policy"})
@@ -650,8 +681,26 @@ def qualification(state: dict, cid: str, aid: str | None, *, selected_checks: li
     return dict(attempt_id=aid, status=status, checks=checks)
 
 
+def prerequisite_observations(state: dict, tid: str) -> list[dict]:
+    observations = []
+    for cid in state["tasks"][tid]["criteria"]:
+        row = state["criteria"][cid].get("prerequisite")
+        if row:
+            current = row["inputs"] == inputs(state, tid, cid)
+            # A changed criterion cannot erase a denied permission.
+            observations.append(dict(copy.deepcopy(row), criterion_id=cid, applicability="current" if current else "stale",
+                                     status=row["status"] if current or row["status"] == "denied" else "unknown"))
+    return observations
+
+
+def preflight_permitted(state: dict, observation: dict) -> bool:
+    grant = state["sources"].get(observation.get("preflight", {}).get("grant_ref"))
+    return bool(grant and grant["kind"] == "owner" and grant["available"]
+                and observation["status"] == "unknown")
+
+
 def holds(state: dict, tid: str, *, ignore_attempt: str | None = None, read_only: bool = False,
-          path_policy: dict | None = None) -> list[str]:
+          path_policy: dict | None = None, purpose: str | None = None, criteria: list | None = None) -> list[str]:
     task = state["tasks"][tid]
     result = []
     if task["disposition"] != "active":
@@ -686,7 +735,61 @@ def holds(state: dict, tid: str, *, ignore_attempt: str | None = None, read_only
         if tid in row["affected"]:
             relevant += row["source_refs"] + row["resolution_sources"]
     result += [f"source unavailable: {sid}" for sid in sorted(set(relevant)) if not state["sources"][sid]["available"]]
+    result += [f"prerequisite {o['criterion_id']} {o['status']}" for o in prerequisite_observations(state, tid)
+               if (not read_only or criteria is None or o["criterion_id"] in criteria)
+               if o["status"] != "available"
+               and not (purpose == "preflight" and preflight_permitted(state, o))]
     return result
+
+
+def classify_work(state: dict, task: dict) -> dict:
+    """Scheduling disposition, never an acceptance declaration or a host permission grant."""
+    tid = task["id"]
+    observations = prerequisite_observations(state, tid)
+    blocked = [o for o in observations if o["status"] in {"unavailable", "denied"}]
+    unknown = [o for o in observations if o["status"] == "unknown"]
+    result = dict(eligible=False, read_only=False, purpose="implementation", action="hold",
+                  criteria=[c["id"] for c in task["acceptance"] if c["qualification"]["status"] != "pass"],
+                  prerequisites=observations, blockers=blocked)
+    if task["owners"]:
+        return dict(result, classification="running", action="wait-for-worker",
+                    activity=task["owners"][0]["activity"])
+    if blocked:
+        unaffected = [cid for cid in result["criteria"] if cid not in {o["criterion_id"] for o in blocked + unknown}]
+        subject = state["attempts"].get(task["qualification_subject"])
+        other_holds = [h for h in task["holds"] if not h.startswith("prerequisite ")]
+        if unaffected and subject and subject["integrated"] and task["readiness"] == "current" and not other_holds:
+            return dict(result, classification="ready_to_qualify", action="qualify", purpose="qualification",
+                        read_only=True, eligible=True, criteria=unaffected)
+        return dict(result, classification="blocked", action="resolve-prerequisite")
+    if unknown:
+        remaining = holds(state, tid, read_only=True, purpose="preflight")
+        remaining += [h for h in task["holds"] if "after stop; no automatic restart" in h]
+        return dict(result, classification="unknown_prerequisite", purpose="preflight", read_only=True,
+                    eligible=not remaining, action="preflight" if not remaining else "inspect-prerequisite")
+    if task["holds"]:
+        dependency_only = all(h.startswith(("dependency ", "consumed output ")) for h in task["holds"])
+        return dict(result, classification="integration_review_pending" if dependency_only else "held")
+    subject = state["attempts"].get(task["qualification_subject"])
+    if (task["readiness"] == "current" and subject and subject["integrated"]
+            and subject["activity"] == "completed" and attempt_applicability(state, subject) == "current"
+            and task["acceptance"] and not result["criteria"]):
+        return dict(result, classification="verified_complete", action="none")
+    written = next((a for a in reversed(list(state["attempts"].values())) if a["task_id"] == tid
+                    and a.get("scope", {}).get("mode") != "read_only" and a["result"]
+                    and a["activity"] == "completed" and attempt_applicability(state, a) == "current"), None)
+    if written and not written["integrated"]:
+        if written["stop"] != "none":
+            return dict(result, classification="held")
+        return dict(result, classification="integration_review_pending", action="integrate", eligible=True)
+    if task["progress"] == "Code ready" and task["readiness"] != "stale":
+        pending_review = any(c["kind"] in {"review", "integration"} and c["id"] in result["criteria"]
+                             for c in task["acceptance"])
+        return dict(result, classification="integration_review_pending" if pending_review else "ready_to_qualify",
+                    purpose="qualification", read_only=True, eligible=True,
+                    action="qualify" if subject and subject["integrated"] else "reevaluate")
+    return dict(result, classification="implementation_needed", eligible=True,
+                action="reevaluate" if task["progress"] == "Code ready" else "work")
 
 
 def snapshot(state: dict, *, now: str, task_ids: list[str] | None = None) -> dict:
@@ -729,8 +832,12 @@ def snapshot(state: dict, *, now: str, task_ids: list[str] | None = None) -> dic
                 {e["attempt_id"] for e in criterion["evidence"] if "attempt_id" in e})]
             task["acceptance"].append(criterion)
         task["constraints"] = copy.deepcopy(applicable_constraints(state, tid))
+        task["dispatch"] = classify_work(state, task)
+        task["classification"] = task["dispatch"]["classification"]
         tasks.append(task)
-    eligible = [t for t in tasks if not t["holds"] and t["readiness"] != "current"]
+    eligible = [t for t in tasks if t["dispatch"]["eligible"]]
+    eligible.sort(key=lambda t: t["classification"] != "implementation_needed")
+    runnable = [dict(kind=t["dispatch"]["action"], task_id=t["id"]) for t in eligible]
     relevant_goals = {t["goal_id"] for t in tasks}
     relevant_criteria = {c for t in tasks for c in t["criteria"]}
     scope_ids = set(selected) | relevant_goals
@@ -770,10 +877,10 @@ def snapshot(state: dict, *, now: str, task_ids: list[str] | None = None) -> dic
                                            applicability=attempt_applicability(state, a)))
                          for a in state["attempts"].values() if a["task_id"] in selected],
             "operations": copy.deepcopy([o for o in state["operations"].values() if o["task_id"] in selected]),
-            "next_action": {"kind": "reevaluate" if eligible[0]["progress"] == "Code ready" else "work",
-                            "task_id": eligible[0]["id"]} if eligible else
+            "runnable_actions": runnable,
+            "next_action": runnable[0] if runnable else
                            {"kind": "hold" if any(t["holds"] for t in tasks) else "review",
-                            "reason": "No eligible implementation; inspect holds and acceptance separately"},
+                            "reason": "No eligible action; inspect scoped ownership, authority and acceptance separately"},
             "authority": "Reported sources are not authenticated grants; host permissions remain authoritative"}
 
 
@@ -921,7 +1028,8 @@ class StateStore:
     def _transition(self, s: dict, op: str, p: dict, worker: str | None) -> dict:
         require(isinstance(p, dict), "COMMAND", "payload must be a mapping")
         if worker is not None:
-            require(op in {"observe_attempt", "record_result", "record_evidence", "finalize_evidence"}, "ROLE", "worker cannot revise intent or grant authority")
+            require(op in {"observe_attempt", "observe_prerequisite", "record_result", "record_evidence", "finalize_evidence"},
+                    "ROLE", "worker cannot revise intent or grant authority")
         def source_refs(values):
             refs(s, values, "sources")
             require(bool(values), "SOURCE", "source references required")
@@ -934,6 +1042,19 @@ class StateStore:
             row = s["attempts"][aid]
             require(worker is None or row["worker"] == worker, "ROLE", "attempt belongs to another worker")
             return row
+        def evidence_subject(proof):
+            subject = s["attempts"].get(proof["attempt_id"])
+            delegated = worker is not None and subject is not None and any(
+                a["worker"] == worker and a["task_id"] == subject["task_id"]
+                and a.get("qualification_subject") == subject["id"] and a["activity"] not in TERMINAL
+                and a["stop"] == "none" and attempt_applicability(s, a) == "current"
+                and proof["criterion_id"] in a.get("criteria", s["tasks"][a["task_id"]]["criteria"])
+                for a in s["attempts"].values())
+            if not delegated:
+                row = attempt(proof["attempt_id"])
+                if worker is not None:
+                    require(proof["criterion_id"] in row.get("criteria", s["tasks"][row["task_id"]]["criteria"]),
+                            "ROLE", "evidence is outside the assigned criteria")
         if op == "record_source":
             keys(p, FIELDS["sources"], {"timestamp"})
             require(p["id"] not in s["sources"], "IMMUTABLE_SOURCE", "retain original; add a new source for corrections")
@@ -942,6 +1063,27 @@ class StateStore:
             keys(p, {"id", "available"})
             require(p["id"] in s["sources"] and type(p["available"]) is bool, "SOURCE", "invalid source observation")
             s["sources"][p["id"]]["available"] = p["available"]
+        elif op == "observe_prerequisite":
+            keys(p, {"criterion_id", "status", "evidence", "reference", "observed_at"},
+                 {"owner", "release_condition", "preflight", "release_sources", "attempt_id"})
+            require(p["criterion_id"] in s["criteria"], "REFERENCE", "unknown affected criterion")
+            criterion = s["criteria"][p["criterion_id"]]
+            old = criterion.get("prerequisite")
+            if worker is not None:
+                row = attempt(p.get("attempt_id"))
+                require(row["task_id"] == criterion["task_id"] and row["activity"] not in TERMINAL
+                        and row["stop"] == "none" and attempt_applicability(s, row) == "current",
+                        "ROLE", "prerequisite observation must belong to a current unstopped assigned attempt")
+                require(p["criterion_id"] in row.get("criteria", s["tasks"][row["task_id"]]["criteria"]),
+                        "ROLE", "prerequisite observation is outside the assigned criteria")
+            if old and old["status"] == "denied" and p["status"] != "denied":
+                require(worker is None, "ROLE", "a worker cannot release denied authority")
+                owner_sources(p.get("release_sources", []))
+            observation = {k: copy.deepcopy(v) for k, v in p.items() if k not in {"criterion_id", "attempt_id"}}
+            observation["inputs"] = inputs(s, criterion["task_id"], criterion["id"])
+            criterion["prerequisite"] = observation
+            return dict(operation=op, criterion_id=criterion["id"], before=copy.deepcopy(old),
+                        observation=copy.deepcopy(observation))
         elif op == "record_request":
             keys(p, {"goal", "tasks", "criteria", "constraints"})
             for collection, rows in (("goals", [p["goal"]]), ("tasks", p["tasks"]),
@@ -1035,10 +1177,27 @@ class StateStore:
                 row["qualification_checks"] = copy.deepcopy(p["checks"])
             s["tasks"][p["task_id"]]["selected_output"] = row["id"]
         elif op == "claim_task":
-            keys(p, {"id", "task_id", "worker", "host"}, {"read_only", "consumed"})
+            keys(p, {"id", "task_id", "worker", "host"}, {"read_only", "consumed", "purpose", "criteria"})
             require(p["id"] not in s["attempts"] and p["task_id"] in s["tasks"], "REFERENCE", "invalid attempt/task")
             read_only = p.get("read_only", False)
             require(type(read_only) is bool, "SCOPE", "read_only must be explicit boolean")
+            purpose = p.get("purpose")
+            require(purpose is None or purpose in {"implementation", "qualification", "preflight"}
+                    and (purpose == "implementation" or read_only), "SCOPE", "preflight and qualification are read-only")
+            task = s["tasks"][p["task_id"]]
+            if "criteria" in p:
+                require(read_only and unique(p["criteria"]) and bool(p["criteria"])
+                        and set(p["criteria"]) <= set(task["criteria"]),
+                        "SCOPE", "only read-only claims can focus on existing task criteria")
+            subject = task.get("selected_output") or task.get("ready_attempt")
+            if purpose == "qualification":
+                require(subject is not None and s["attempts"][subject]["integrated"]
+                        and attempt_applicability(s, s["attempts"][subject]) == "current",
+                        "CHECKS", "qualification needs the current integrated subject, not a fabricated candidate")
+            if purpose == "preflight":
+                observations = prerequisite_observations(s, p["task_id"])
+                require(any(preflight_permitted(s, o) for o in observations),
+                        "PREREQUISITE", "no bounded unknown preflight under a reported existing inspection grant")
             paths = copy.deepcopy(s["tasks"][p["task_id"]]["paths"])
             require(read_only or bool(paths), "SCOPE", "mutable claim needs known nonempty paths; use read_only for reviews")
             consumed = p.get("consumed", {})
@@ -1048,13 +1207,25 @@ class StateStore:
             for dep, aid in consumed.items():
                 require(aid == s["tasks"][dep].get("selected_output"), "CONSUMES", "consumed output is not selected")
             policy = observe_path_policy(self.root, paths) if not read_only else None
-            blockers = holds(s, p["task_id"], read_only=read_only, path_policy=policy)
+            blockers = holds(s, p["task_id"], read_only=read_only, path_policy=policy, purpose=purpose,
+                             criteria=p.get("criteria"))
+            if purpose in {"preflight", "qualification"}:
+                latest = next((a for a in reversed(list(s["attempts"].values())) if a["task_id"] == p["task_id"]
+                               and a.get("scope", {}).get("mode") != "read_only"), None)
+                if latest and latest["activity"] in TERMINAL and latest["stop"] != "none":
+                    blockers.append(f"attempt {latest['id']} stopped; no automatic qualification/preflight restart")
             require(not blockers, "HELD", "; ".join(blockers))
             s["attempts"][p["id"]] = dict(id=p["id"], task_id=p["task_id"], worker=p["worker"], host=p["host"],
                                           scope=dict(mode="read_only" if read_only else "mutable", paths=paths),
                                           inputs=inputs(s, p["task_id"]), activity="unknown",
                                           stop="none", observation=None, result=None, integrated=False,
                                           consumed=copy.deepcopy(consumed))
+            if purpose:
+                s["attempts"][p["id"]]["purpose"] = purpose
+            if "criteria" in p:
+                s["attempts"][p["id"]]["criteria"] = copy.deepcopy(p["criteria"])
+            if purpose == "qualification":
+                s["attempts"][p["id"]]["qualification_subject"] = subject
             if not read_only:
                 s["attempts"][p["id"]]["scope"]["path_policy"] = policy
                 s["tasks"][p["task_id"]]["path_policy"] = policy
@@ -1116,7 +1287,7 @@ class StateStore:
             require(p["criterion_id"] in s["criteria"] and p["id"] not in s["evidence"], "REFERENCE", "invalid criterion/evidence")
             validate_identity(p["identity"])
             if "attempt_id" in p:
-                attempt(p["attempt_id"])
+                evidence_subject(p)
             if worker is not None:
                 tid = s["criteria"][p["criterion_id"]]["task_id"]
                 require(any(a["worker"] == worker and a["task_id"] == tid for a in s["attempts"].values()),
@@ -1135,7 +1306,7 @@ class StateStore:
             require(row is not None, "REFERENCE", "unknown evidence")
             require(worker is None or "attempt_id" in row, "ROLE", "workers finalize only evidence bound to their own attempt")
             if "attempt_id" in row:
-                attempt(row["attempt_id"])
+                evidence_subject(row)
             final = {k: p[k] for k in ("outcome", "reference", "observed_at", "reason") if k in p}
             require(row.get("finalization", final) == final, "FINALIZED",
                     "teardown acknowledgement is immutable; record a new run instead")
