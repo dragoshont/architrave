@@ -1586,8 +1586,11 @@ reinventing them** — including when you hand it a task or a screenshot.
   them up too).
 
 ### Upgrade notes
-- In an **already‑adopted repo**, run `tools/update.sh` (or `tools/update.ps1` on Windows) after updating
-  the plugin — this copies the constitutions in and refreshes the `AGENTS.md` stanza. A plain
+- Historical command erratum: in an **already‑adopted repo**, the current command is
+  `python /path/to/architrave/tools/install_update.py update /path/to/your/repo`
+  after updating the plugin — this copies the constitutions in and refreshes the `AGENTS.md` stanza.
+  This pointer correction does not claim that the historical upgrade was rerun or a new installation
+  performed. A plain
   `copilot plugin update architrave` refreshes the plugin's agents but **not** the per‑repo copied assets,
   so the root‑level constitutions won't appear until you run the updater.
 
