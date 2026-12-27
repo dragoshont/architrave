@@ -14,12 +14,17 @@ security/data risk, complexity, and verification burden. The options always
 include a "do nothing" baseline and a "smallest viable" option alongside the
 others, typed as `DO_NOTHING` and `SMALLEST_VIABLE`, plus `winner` and
 `winnerBeatsDoNothing`, `task` (the original decision task id) and `source`
-(the compared revision). Return one recommended plan, explicit non-goals, and
+(the compared revision). Include a credible alternative to the baselines or
+explain why none is viable. Compare each option's costs and reversibility.
+Cite independent evidence that distinguishes the options or name the missing
+check and which result would favor which option. Name the observation that
+would reopen the decision. Return one recommended plan, explicit non-goals, and
 why the chosen
 option beats doing nothing.
 
 For a held specification ambiguity, compare the sidebar research child's
-technical interpretations and return the recommended one for a REQ correction.
+technical interpretations and return the recommended one for a source-linked
+task correction.
 Owner-intent choices go to the owner; a tournament does not decide them.
 
 The optional `python "<kit-root>/harness/architrave_cli.py" tournament-review
@@ -29,5 +34,5 @@ another attempt. Keep the original task's budget and failure identity in the
 existing owning host/Run; do not create a separate allowance ledger or reset a
 budget by renaming the task. The retired `--allowance` flag refuses without
 writing files. Turn the observed recommendation into one disposition and next
-action within existing authority. Automatic cross-successor comparison
-accounting remains unqualified.
+action in the existing decision record, within existing authority. Automatic
+cross-successor comparison accounting remains unqualified.
