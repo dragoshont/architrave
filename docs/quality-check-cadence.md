@@ -37,6 +37,67 @@ required configured checks. Host permissions and human approvals remain
 host-owned; explicitly invoked native tools retain their admission, source and
 evidence checks.
 
+## Interrupted qualification and requirement-bound cadence (#93)
+
+Use the existing lifecycle evidence and receipts, not a new progress registry.
+A completed body is not a finalized module: require its observed terminal/teardown
+acknowledgement. Retain finalized, current independent results across interruption;
+missing, interrupted, failed or stale evidence never becomes PASS by resumption.
+Current criterion, candidate, source, config and oracle bindings govern reuse, not
+elapsed time, file-touch counts or the latest global revision. A source-backed
+criterion correction invalidates only its affected proof; retain the original
+receipt and run the required changed selector. Do not relabel an old result.
+
+| Gate or limit | Provenance and next action |
+| --- | --- |
+| Required issue acceptance and full integrated check | Owner/contract requirement. Focused case receipts cannot replace the integrated oracle; run it at the relevant integration milestone. |
+| Check identity and terminal acknowledgement | Existing lifecycle safety. Reuse only finalized applicable evidence; redo unfinished scope and preserve failures and contradictory evidence. |
+| Run-v2 task checker budget | Explicit WorkPacket policy, not a product deadline. The retained neutral recurrence used the same one-second budget before/after correction; exhaustion remains unverified/BLOCKED, and never replays the confirmed effect. |
+| Cancellation cleanup grace | Process safety after an actual signal, not an uncancelled recipe deadline. Preserve cancellation and unknown effects; no automatic reset or deadline-based success. |
+| Reported 60-second fixture freshness and 30-second inner/test bounds | Original #93 observations, not proven Architrave policy. Inspect the actual production requirement, test manifest, clocks and terminal result before a scoped correction; unknown provenance is not authority to remove them. |
+| Required long integration, reported 50-minute file, or CI job limit | Keep original coverage. Establish comparable source/environment and the actual failure before changing policy; elapsed time alone does not identify stagnation or a defect. |
+| Advisory repeated-read/session hook bounds | Monitoring only; not task admission, acceptance, cancellation or a deadline for meaningful code. |
+
+The working cadence is case/fix, matched focused regression, retained receipt,
+then the next independent permitted case. After a local change, run its affected
+selector rather than repeat unrelated full suites. Schedule required full
+integration and independent final review on the integrated candidate; neither
+incremental receipts nor an unavailable service waives that acceptance.
+Actual permission denials, owner stops, resource failures and unknown effects
+hold only their affected operations. Keep permitted independent qualification
+runnable and route a known internal dependency to its current owner.
+
+`python scripts/test-checker-receipts.py` exercises the distinct neutral scenario
+requested in [the 25/10 comment](https://github.com/dragoshont/architrave/issues/93#issuecomment-8114172758):
+25 identified local checks, actual process interruption after ten finalized
+receipts, the remaining fifteen on resume, one corrected criterion and one
+required integrated oracle. It runs the actual existing Python lifecycle and
+`gate_runner checks --evidence` paths. Negative controls retain genuine failure,
+denial, unknown effects, duplicate-command conflicts and unfinalized/failing
+teardown. The fixture uses temporary local state and pinned checker source, not a
+new external tracker, a protected service or a claimed installed-product result.
+No recipe elapsed cap is added; bounded process cleanup in the regression is
+not a new acceptance timer.
+
+Use `--matched-original <unchanged-source-directory> --output <session-json>` to
+compare the same neutral inputs, graph, oracle and policy against pinned c45.
+The historical incident's actual 25-case manifest/commands are unavailable in
+the issue; do not invent them or claim that this neutral regression reproduces
+its root cause. If unchanged c45 already preserves the receipts, record that
+non-reproduction instead of forcing a wasteful restart arm. Retained d422
+checker-recurrence, 8dc coverage and cancellation evidence stay on their original
+identities; these new cases are not permission to repeat those passed arms.
+Live host/queue effectiveness and original incident qualification remain separate.
+
+Retained source evidence is independently scoped: neutral checker correction
+`d4225be8f868dcc65015b71c63bbd7fd12f1cbac` (patch-equivalent to the c45 input),
+coverage correction `8dc312a5d0577ab92f9f69c4f905957edb056c42`, and cancellation
+repair `25649ca89ec5f536fe63d287877328b70a895b30`. Their original matched results
+cover exhausted checker budget without effect replay, unverified coverage versus
+genuine failure, and ignored-signal cleanup versus a normal long recipe.
+Read and retain those receipts on their original identities rather than repeating
+their unchanged nine/fifteen-case arms for this new 25-case scenario.
+
 ## Compact default-session bootstrap
 
 The Copilot plugin's `plugin.json` references root `hooks.json`. Its command
