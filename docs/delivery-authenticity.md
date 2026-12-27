@@ -6,9 +6,9 @@ through `python harness/architrave_cli.py state` (see
 `tasks.md` is a one-time migration input, not a competing authority. The
 SPEC/REQ completion barrier is retired. Startup guidance and advisory loop
 detection remain; retained pre-tool-use handlers leave old declarations
-untouched and return `{}`. Everything below the next section is a **legacy
-explicit opt-in** check for a session that chooses to declare REQ delivery. It
-is not a prerequisite for closing an ordinary turn.
+untouched and return `{}`. The declaration workflow from **Declare the original
+task** onward is a **legacy explicit opt-in** check for a session that chooses
+to declare REQ delivery. It is not a prerequisite for closing an ordinary turn.
 
 The owner's requested outcome is the acceptance target. Working UI, storage or
 orchestration is not evidence that an unexecuted provider worked. A test-only
@@ -34,6 +34,89 @@ and development-to-cloud endpoint/adapter selection are valid targets, not
 permission to substitute application behavior. A fixture that arranges a real
 test environment is different from a fabricated service result; uncertain
 authorization stays unresolved.
+
+## Governance obligations and cheapest honest recovery
+
+This inventory addresses [#75](https://github.com/dragoshont/architrave/issues/75).
+A product can behave correctly while its acceptance, ownership or permission
+remains unresolved. Hold the affected operation, not unrelated authorized work.
+Unknown or unrun evidence is not a policy denial, and Code ready is written
+implementation, not acceptance. These decisions document the existing controls;
+they do not relax policy or introduce a global approval or completion gate.
+
+### Current workflow
+
+| Obligation | Purpose | Protected property | Blocking failure | Cheapest honest recovery | Decision |
+| --- | --- | --- | --- | --- | --- |
+| Selected lifecycle state and one-time task import | Keep one resumable task authority | Original tasks, corrections and command receipts survive migration | Malformed selected state, unresolved import or competing `tasks.md` edits prevent state-dependent work | Report the exact conflict and reconcile through the lifecycle protocol; preserve originals and receipts. Never fall back to SPEC, delete state or start another tracker. | Keep as is |
+| Original owner scope and current corrections | Build the requested outcome rather than an agent's reconstruction | Conditions, exclusions, assets and source identities remain binding | Missing owner sources or superseded criteria leave affected acceptance unsupported | Recover available originals and apply the scoped correction through the coordinator/API. Keep unavailable sources explicit; retain unrelated work and unchanged evidence. | Keep as is |
+| Consequential unresolved choices | Avoid guessing a materially different outcome or operation | Only the affected decision needs owner direction | An unresolved choice genuinely changes scope, risk or behavior | Inspect facts and reuse applicable answers first; hold only dependent actions. Do not turn routine design or bookkeeping into an approval stage. | Keep as is |
+| Scoped board open/read | Make progress visible without fabricating host observations | Board and agent context refer to the same canonical revision | Canvas is unavailable, denied or unobserved; generated HTML alone is not a shown board | Reuse the parent board for assigned work. Report the exact capability limitation and continue independent authorized work; do not invent display evidence or retroactive timing. | Keep the current non-blocking rule |
+| Bounded mutable ownership | Prevent competing writers | Frozen literal paths and actual host attempt state determine ownership | An overlapping attempt is active or unknown, even if a worker says it has finished | Reconcile with its actual host; release only on observed terminal execution or supported reconciliation. Continue non-overlapping work; do not create a replacement writer. | Keep as is |
+| Consumed output and candidate identity | Keep evidence attached to the implementation it checked | Selected producer output, attempt, candidate/source/base and check inputs remain distinct | A changed consumed output or missing identity makes dependent readiness/proof unavailable | Select the actual integrated output through the coordinator and refresh only affected evidence. Retain equivalent outputs and unrelated checks; never copy a new identity onto old proof. | Keep as is |
+| Focused checks, qualification and independent final review | Accept actual integrated behavior | Failed, stale, conflicting or missing checks cannot become a PASS or review | Required check/review is unavailable or contradicts another comparable result | Report implementation-written separately. Execute only the missing/affected check or review on the actual candidate; use linked reruns to resolve comparable conflicts without erasing prior results. | Keep as is |
+| Fixture and test-double authorization | Keep execution evidence honest | No new fixture, fake, mock, stub, canned/replayed substitute or suppressing flag without a specific owner request | Proposed proof uses an unapproved substitute or the real required service is unavailable | Preserve existing regressions and real safety controls. Use available real paths or an explicitly approved official emulator/endpoint; report the missing integration criterion, never fabricated success. | Keep unchanged; only the owner may approve a policy change |
+| Owner grant, host permission and default deny | Limit consequential effects to the authorized target and operation | Owner intent does not grant host permission; unconfigured infrastructure/runtime stays plan/read-only | Grant is absent, mismatched or revoked, host denies execution, or required scoped Run policy/checkpoint is missing | Reuse a current matching grant and satisfy actual host/Run requirements. Hold the denied or uncovered effect; a relay, board, review or digest cannot authorize it. | Keep as is |
+| Scoped stops, retry limits and uncertain effects | Avoid stopped work and duplicate mutations | Requested stop, acknowledgement and observed termination are different; an unknown effect is not safely retryable | Latest implementation is stopped, retry policy is exhausted, or a mutation reply is uncertain | Observe the actual host/target and reconcile before retry or ownership transfer. A new implementation claim needs separate authorization; continuation does not clear a stop. Continue independent safe work. | Keep as is |
+
+### Explicit legacy delivery checks
+
+These obligations apply only when the legacy operation is selected. References
+below and later in this document to completion-hook policy describe retained
+explicit checker semantics, not an installed automatic completion barrier.
+
+| Obligation | Purpose | Protected property | Blocking failure | Cheapest honest recovery | Decision |
+| --- | --- | --- | --- | --- | --- |
+| Original REQ declaration | Bind an explicit delivery claim to its actual repository, session, base and owner | Nonempty original scope cannot be silently replaced | Missing, wrong-session or unfinished declaration prevents the selected delivery check | Prepare the actual authorized legacy scope; amend or withdraw an unfinished declaration using newer distinct owner direction. Do not repair it merely to end an ordinary turn. | Keep as is |
+| Verified owner references and delegated relay | Transfer original direction without laundering agent text into authority | Whole owner statements, recipient/call identity, attachments and later corrections stay bound | Unsupported relay, clipped quotation or uncited later owner input invalidates the reference | Use `--relay-check` early; cite all missing original inputs identified by the denial and preserve their conditions. Report an unavailable host link once; ask only for a genuinely new decision. | Keep as is |
+| Declared source boundary and digests | Bind proof to relevant implementation, dependencies, documents, config and assets | Explicit scope detects drift, additions/deletions and linked-path escape | Changed bound files or invalid paths stale the selected claim, even when the product still works | Inspect the named drift. Re-seal authorized implementation changes and re-observe affected outcomes; boundary changes require owner-bound amendment with every retained path. Never restore bytes or edit hashes to bypass drift. | Keep as is |
+| Owner-bound amendment and explicit removal | Preserve history when acceptance or source scope changes | Older intake remains; removed REQs require exact `--drop`; changed outcomes cannot reuse old proof | A stale contract, omitted removal or reused owner event prevents amendment/acceptance | Use newer distinct applicable owner direction, repeat retained source paths and name exact removals. Keep only unchanged outcomes with unchanged bound evidence; changed outcomes need post-capture proof and renewed aggregate review. | Keep as is |
+| Owner-bound withdrawal | Retire mis-scoped delivery without accepting it | Withdrawal retains the report and never accepts requirements or Run completion | Missing/newer-owner reference, invalid quotation or changed withdrawn scope blocks the explicit transition | Use a whole verified owner quotation with `--withdraw`; subsequent work needs an authorized new scope. Do not delete the declaration or withdraw someone else's repository. | Keep as is |
+| Pause and exact non-delivery summary | Record a genuine blocked/waiting/handoff outcome without claiming delivery | Reason, owner/source/terminal evidence and first completion summary agree | Missing evidence, stale pause or success-shaped summary fails explicit non-delivery validation | Save actual immutable evidence and use `--pause`'s exact summary; retrieve it read-only with `--completion-summary`. Keep requirements NOT DELIVERED and dependent acceptance open. | Keep as is |
+| Paused evidence freshness and explicit resume | Prevent mutable historical evidence from being presented as an unchanged pause | Terminal file identities and source/owner bindings survive resume | A bound pause-evidence file changes before first completion; repeating pause/summary/resume cannot clear it | Use immutable saved copies from the start. After drift, retain history and obtain newer distinct direction for `--amend`, then record a fresh pause and its new summary. Resume only unchanged valid scope; do not edit the report or restore old evidence bytes. | Keep as is |
+| Legacy board scope and ordering | Prove the selected scope was observed before implementation/seal | Actual successful host open/read IDs, or honest capability failure, not generation alone | Missing/stale board scope, unobserved canvas or a read after the first recorded edit blocks delivery evidence | Open/read early when supported; record actual failed capability or host-tool absence without claiming displayed success. A late read cannot repair timing: report non-delivery and reconcile the authorized scope, never alter event timestamps. | Keep as is for explicit legacy checks |
+| Candidate dispositions and owner-requested substitutes | Review suspicious source without treating lexical matches as permission | Purpose, reachability and effective state are resolved; authorization uses complete bound owner words | Unknown/stale candidate, document mention or clipped/negated quote cannot authorize a fixture | Inspect the real wiring and classify existing/not-substitute/owner-requested honestly. Cite a specific whole owner request when applicable; otherwise hold that acceptance. Do not rename candidates or delete tests to clear the scan. | Keep as is; fixture policy unchanged |
+| Outcome kind and fresh linked proof | Distinguish source, integration and visual acceptance | Successful tool/proof digest, fresh same-run provider/target/config and actual rendered coverage match the expectation | Unclassified outcome, missing/failed tool, old proof, fake/readback/flag-off output or wrong provider/target cannot pass | Run the actual affected path after capture and bind its useful result. Keep source success separate from unavailable native/provider/visual qualification; no claim that hashes prove semantics or model selection. | Keep as is |
+| Independent review digest | Review the exact report against original intent | Reviewer's actual PASS names the current complete report digest | Missing PASS, wrong digest or changed report/source invalidates aggregate review | Have the independent reviewer inspect the current scope and evidence after relevant changes; retain unaffected evidence but never copy an old PASS to a new report. | Keep as is |
+| Scoped requirements completion | Avoid demanding unrelated program completion while preserving structural safety | `--delivery-session` checks selected REQs plus relevant findings/lanes; pause/withdrawal is not delivery | Selected evidence fails, or ambiguous/global findings or conflicting mutable owners remain unresolved | Use the explicit selector for a scoped claim and reconcile the actual relevant blocker. Do not suppress global structural conflicts or call paused/withdrawn work accepted. | Keep as is |
+| Completed-scope retirement and follow-up | Allow unrelated read-only follow-up without reviving old acceptance | Actual matching host completion retires hook-only historical checks; new edits do not inherit old scope | Missing completion event or recorded new edits prevents explicit follow-up eligibility | Verify the real event; a supported nonempty read-only follow-up need not rehash mutable historical source. New repository work needs newer owner-bound scope; explicit delivery checks still revalidate evidence. | Keep as is |
+| Automatic SPEC/REQ completion barrier | Historically checked turn endings for declared work | Current ordinary turns are not governed by old declarations | No current automatic barrier: `hooks.json` has no pre-tool matcher and retained handlers return `{}` | Leave historical evidence untouched. Diagnose actual host behavior from its loaded configuration/logs, not this retired guard; invoke a legacy check only intentionally. | Keep retired |
+
+### Protected implementation and retained regressions
+
+This is a documentation-only inventory, not a new executed qualification result.
+The protected implementation and existing negative/positive regressions remain
+unchanged:
+
+- [Lifecycle store](../harness/lifecycle.py) and
+  [lifecycle regressions](../scripts/test-lifecycle.py): migration/no SPEC
+  fallback, frozen ownership, scoped corrections/stops, uncertain operations,
+  consumed-output identity and comparable-check conflict/linked-rerun cases.
+- [Registered hooks](../hooks.json), [compatibility handler](../gates/session_guard.py)
+  and [session-guard regressions](../scripts/test-session-guard.py):
+  `test_retired_completion_command_does_not_consult_declarations`,
+  `test_retired_adapter_never_invokes_an_old_checker` and
+  `test_plugin_registers_only_supported_narrow_copilot_commands`.
+- [Explicit checker](../gates/delivery_check.py) and
+  [delivery-check regressions](../scripts/test-delivery-check.py): scoped
+  inventory/completion, owner-bound amendment/removal/withdrawal, pause drift,
+  early board observations, fresh same-run proof and actual review digest.
+  Fixture authorization retains
+  `test_fixture_permission_needs_the_owners_verbatim_request`,
+  `test_fixture_permission_does_not_drop_owner_conditions_or_negation`,
+  `test_official_local_emulator_and_environment_selection_allowed` and
+  `test_host_permission_is_not_owner_approval`.
+- [Source scanner](../gates/delivery_audit.py) and
+  [scanner regressions](../scripts/test-delivery-audit.py): unchanged dependency
+  binding, test-directory coverage and document mentions that are not permission.
+  [Lifecycle protocol](lifecycle-state.md) and
+  [execution policy](../knowledge/execution-policy.md#proportional-ceremony)
+  define the current recovery/permission boundaries.
+
+Any later implemented denial-text or policy change needs a focused regression
+that exercises its real failure/recovery path and proves the protected property
+still holds. A proposed narrowing is not authority to implement it. Do not add
+substitutes or rerun unchanged passing checks merely to certify this inventory.
 
 ## Declare the original task
 
@@ -439,12 +522,11 @@ meaning, while checking the current host declaration when present. Historical
 ledgers without declarations retain their old validation scope; this is not
 retroactive certification of prior accepted work.
 
-The plugin's narrow completion hook checks `task_complete` for declared work.
-It does not run full builds after every edit, block unrelated tools, answer
-permission prompts or repeatedly force agentStop continuation. A missing/stale/
-failed declared check denies that completion request. Report genuine blockers
-without calling incomplete work accepted. Read-only/undeclared sessions are
-untouched.
+The retained explicit checker has `task_complete` validation semantics for
+declared work. The current plugin registers no completion hook, and its
+compatibility pre-tool handler returns `{}`. A missing/stale/failed declared
+check fails the selected legacy validation, not an ordinary turn ending.
+Report genuine blockers without calling incomplete work accepted.
 
 After verified host completion, the hook permits an ordinary nonempty read-only
 follow-up summary with no recorded repository edits after the original
@@ -469,8 +551,8 @@ against its declared repository; active declarations still require that reposito
 
 This is not a security sandbox or an assurance that every agent will declare
 every non-trivial task. Host hooks can be unavailable/disabled, and documented
-host timeouts can fail open. Startup instructions plus the source-bound
-completion check reduce ordinary mistakes within the supported declared
+host timeouts can fail open. Startup instructions plus an explicitly selected source-bound
+delivery check reduce ordinary mistakes within the supported declared
 workflow; they cannot prevent deliberate forging of writable local logs,
 reports or provider observations. Unsupported hosts must disclose which checks
 were not run.
