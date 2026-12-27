@@ -51,14 +51,19 @@ object per line in `.architrave/learning/improvements.jsonl`. Rows retain the id
 source lesson ids or `--failure-fingerprint`, kind (`gate|test|lint|skill|instruction|retire`),
 repo-relative target, summary, before/after commands, observed exit codes and short
 redacted output tails, status (`proposed|approved|merged|rejected`), and approver.
-`list` prints the ledger. Each command accepts `--repo DIR` after its subcommand.
+`list` prints the ledger as JSON lines. Historical `approved` and `merged` rows
+without an original owner event reference remain unchanged; `list` reports on
+stderr that they need re-approval. Their status and approver are historical
+evidence, not authority to promote or apply a change. Use a fresh proposal
+and exact original-owner approval for a new change.
+Each command accepts `--repo DIR` after its subcommand.
 Checks execute the recorded shell command in that repo (60-second default timeout,
 `--timeout` up to 3600); run only trusted commands within the caller's authorization.
 A failed check returns 1 but still records evidence; usage or approval errors return 2.
 Rerunning before discards after evidence; changing the target after a passing check
-requires another after check before approval. `--by` is a human-consent attestation,
-not authentication: agents propose, the human reviews the diff/evaluation and approves,
-and the normal human-controlled merge records merged/rejected disposition in the ledger.
+requires another after check before approval. The owner's exact approval event
+is required; `--by` is not authentication. The normal human-controlled merge
+records merged/rejected disposition in the ledger.
 These improvement approval commands do not edit the target or delete a rule.
 The separate, explicitly owner-bound lesson application/rollback path above
 records its provenance in this same register; it is not autonomous learning.
