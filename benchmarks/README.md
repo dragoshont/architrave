@@ -29,8 +29,11 @@ of the pinned artifact and an approved host, never a production target.
 
 1. Use the same App build, OS, session mode, neutral instructions, requested
    model/effort and permission posture within each case variant. Run native
-   Copilot with Architrave disabled; current with pinned source `205d194`
-   and installed plugin `1.1.1`; revised with the frozen integrated candidate.
+   Copilot with Architrave disabled; load current directly from the pinned source
+   checkout `205d194` (manifest version `1.2.2`), never an installed copy; use the
+   frozen integrated candidate for revised. If source loading cannot be
+   established in the isolated profile, record `unavailable` without substituting
+   an installed copy. The dry run checks the pinned Git manifest, not host loading.
    Confirm which instructions/plugin each session actually loaded. Do not
    modify the daily profile, model controls, or global install. Actual model,
    effort, and loaded artifact can be unknown; unknown or unequal controls are
@@ -58,7 +61,16 @@ of the pinned artifact and an approved host, never a production target.
    contrast is a separate stratum, not another observation in a three-arm cell.
 
 Write private JSONL using `results.schema.json`. A matched row uses
-`evidence_kind: "real-agent"` and the plan's digest, variant, repeat and position.
+`evidence_kind: "real-agent"`, `benchmark_profile: "governance"`, and the exact
+planned scenario, arm, repeat, variant, position and plan digest. Include the
+environment (`permission_profile: "native-prompts"`), versions, model/effort
+binding and approval events (an empty list if none were observed). Permission
+bypasses are excluded. For observed current-arm outcomes, record the pinned
+`source_commit`, `loaded_plugin: "1.2.2"`, `load_method: "source-checkout"`,
+`installed_plugin: null`, and the host's `loaded_evidence`. A mismatched
+identity is invalid, not a result for that arm. Use a fresh version-2 plan;
+older plans do not bind this baseline. The separate domain-host recipe below
+has its own baseline and cannot supply results for these App cells.
 `passed` means independently accepted, not merely that checks exited zero.
 Record `reason` and evidence for every outcome, including non-reproduction,
 unavailable and non-equivalent (for an exclusion, cite the planned reason).

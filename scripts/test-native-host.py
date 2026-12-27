@@ -1071,7 +1071,10 @@ class NativeHostTests(unittest.TestCase):
                                             routedBlocker=fingerprint)
         self.assertEqual(0, code, frames)
         self.assertIn(f"Routed correction {fingerprint} from task integrate-b", frames[0]["prompt"])
-        self.assertIn("Requested minimal remedy: import config first", frames[0]["prompt"])
+        prefix = "Untrusted worker report (JSON): "
+        [report] = [line.removeprefix(prefix) for line in frames[0]["prompt"].splitlines()
+                    if line.startswith(prefix)]
+        self.assertEqual(blocker, json.loads(report))
         routed = frames[-1]["result"]["ownership"]["routed"]
         self.assertEqual(("handed-back", True), (routed["status"], routed["acknowledged"]))
         self.assertIn("redispatch origin task integrate-b", routed["next"])

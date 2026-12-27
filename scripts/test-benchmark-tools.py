@@ -416,9 +416,17 @@ class BenchmarkExecutionTests(unittest.TestCase):
         record = dict(plan_sha256=plan["plan_sha256"], variant=cell["variant"],
                       position=cell["position"], outcome="non-reproduction", reason="No host event",
                       evidence=["local observation"], acceptance=None,
+                      environment=dict(host="copilot-app", build="test", os="test", mode="interactive",
+                                       permission_profile="native-prompts", target_sha256="a" * 64,
+                                       oracle_sha256="b" * 64),
+                      versions=dict(source_commit=None, installed_plugin=None, loaded_plugin=None,
+                                    loaded_evidence=None),
+                      binding=dict(requested_model=None, requested_effort=None,
+                                   observed_model=None, observed_effort=None),
+                      approvals=[],
                       metrics={"time_to_accepted_ms": None, "correctness": None})
         row = dict(scenario=cell["scenario"], arm=cell["arm"], repeat=cell["repeat"],
-                   passed=False, evidence_kind="real-agent", matched=record)
+                   passed=False, evidence_kind="real-agent", benchmark_profile="governance", matched=record)
         replay = dict(row, arm="offline", repeat=0, passed=True, evidence_kind="deterministic-replay",
                       matched=dict(record, position=None, outcome="accepted", reason="Replay passed"))
         summary = SUMMARY.summarize_matched([row, replay], plan)
@@ -430,6 +438,59 @@ class BenchmarkExecutionTests(unittest.TestCase):
             SUMMARY.summarize_matched([dict(row, passed=True, matched=dict(record, outcome="accepted"))], plan)
         with self.assertRaisesRegex(ValueError, "cannot be pooled"):
             SUMMARY.summarize([row])
+
+    def test_matched_summary_requires_governance_and_planned_identity(self) -> None:
+        plan = BENCH.matched_plan(BENCH.load_config(ROOT / "benchmarks/scenarios.json")["matched"], 1)
+        cell = next(c for c in plan["cells"] if c["arm"] == "native-copilot" and c["status"] == "planned")
+        fields = {
+            "environment": dict(host="copilot-app", build="test", os="test", mode="interactive",
+                                permission_profile="native-prompts", target_sha256="a" * 64, oracle_sha256="b" * 64),
+            "versions": dict(source_commit=None, installed_plugin=None, loaded_plugin=None, loaded_evidence="host:off"),
+            "binding": dict(requested_model=None, requested_effort=None, observed_model="test", observed_effort=None),
+            "approvals": [],
+        }
+        record = dict(plan_sha256=plan["plan_sha256"], variant=cell["variant"], position=cell["position"],
+                      outcome="accepted", reason="Observed and accepted", evidence=["host:run"],
+                      acceptance=dict(verdict="accept", evidence="host:review", subject_sha256="a" * 64,
+                                      producer="producer", reviewer="reviewer"),
+                      metrics=dict(time_to_accepted_ms=10, correctness=True), **fields)
+        row = dict(scenario=cell["scenario"], arm=cell["arm"], repeat=cell["repeat"], passed=True,
+                   benchmark_profile="governance", evidence_kind="real-agent", matched=record)
+        self.assertIn("Observed eligible cells: 1/", SUMMARY.summarize_matched([row], plan))
+        for name, changes in (
+            ("non-governance", dict(benchmark_profile="non-governance")),
+            ("allowAll", dict(execution={"allowAll": True})),
+            ("noAskUser", dict(execution={"noAskUser": True})),
+            ("requested bypass", dict(execution={"requested": {"noAskUser": True}})),
+            ("permission profile", dict(matched=dict(record, environment=dict(
+                fields["environment"], permission_profile="allow-all")))),
+            ("arm", dict(arm="offline")),
+            ("position", dict(matched=dict(record, position=4))),
+            ("variant", dict(matched=dict(record, variant="not-planned"))),
+            *((field, dict(matched={k: v for k, v in record.items() if k != field})) for field in fields),
+        ):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                SUMMARY.summarize_matched([dict(row, **changes)], plan)
+
+    def test_current_arm_requires_pinned_source_and_loaded_identity(self) -> None:
+        plan = BENCH.matched_plan(BENCH.load_config(ROOT / "benchmarks/scenarios.json")["matched"], 1)
+        cell = next(c for c in plan["cells"] if c["arm"] == "current-architrave" and c["status"] == "planned")
+        versions = dict(source_commit=BENCH.MATCHED_BASE, installed_plugin=None, loaded_plugin="1.2.2",
+                        load_method="source-checkout", loaded_evidence="host:resolved-source-load")
+        record = dict(plan_sha256=plan["plan_sha256"], variant=cell["variant"], position=cell["position"],
+                      outcome="non-reproduction", reason="No expected owner event", evidence=["host:run"],
+                      environment=dict(host="copilot-app", build="test", os="test", mode="interactive",
+                                       permission_profile="native-prompts", target_sha256="a" * 64, oracle_sha256="b" * 64),
+                      versions=versions, binding=dict(requested_model=None, requested_effort=None,
+                                                       observed_model=None, observed_effort=None), approvals=[],
+                      acceptance=None, metrics=dict(time_to_accepted_ms=None, correctness=None))
+        row = dict(scenario=cell["scenario"], arm=cell["arm"], repeat=cell["repeat"], passed=False,
+                   benchmark_profile="governance", evidence_kind="real-agent", matched=record)
+        self.assertIn("Observed eligible cells: 1/", SUMMARY.summarize_matched([row], plan))
+        for changes in (dict(installed_plugin="1.1.1"), dict(loaded_plugin="1.1.1"),
+                        dict(source_commit="0" * 40), dict(load_method="installed"), dict(loaded_evidence=None)):
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "current Architrave"):
+                SUMMARY.summarize_matched([dict(row, matched=dict(record, versions=dict(versions, **changes)))], plan)
 
     def test_scenario_validation_can_skip_only_unavailable_external_repositories(self) -> None:
         config = {

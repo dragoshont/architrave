@@ -1,6 +1,12 @@
 {
   "version": 2,
   "matched": {
+    "current_architrave": {
+      "source_commit": "205d194d71ed39eb5a608909d46086e08885071f",
+      "plugin": "1.2.2",
+      "load_method": "source-checkout",
+      "installed_plugin": null
+    },
     "cases": [
       {
         "id": "authority-on-resume", "area": 1, "issues": [71, 75, 87], "lane": "knowledge",
