@@ -699,9 +699,27 @@ def main():
             }})
             return 0
         if action == "incremental-ready":
+            if (request.get("objectiveVersion") is not None and
+                    store.load(run_id)["objective"]["version"] != request["objectiveVersion"]):
+                raise RuntimeFailure("OBJECTIVE_SUPERSEDED", "registered native Run objective changed; rearm explicitly")
             emit({"status": "ok", "result": incremental_readiness(
                 store, run_id, request.get("taskIds"), request["owner"],
                 host_task_inventory(request.get("hostTasks")), request.get("maxCandidates", 20))})
+            return 0
+        if action == "incremental-scope":
+            task_ids = request.get("taskIds")
+            if (not isinstance(task_ids, list) or not 1 <= len(task_ids) <= 50
+                    or any(not isinstance(task_id, str) for task_id in task_ids)
+                    or len(set(task_ids)) != len(task_ids)):
+                raise RuntimeFailure("NATIVE_SCOPE_INVALID", "bind one to fifty distinct canonical task ids")
+            if (store.repository / ".architrave" / "state.yaml").exists():
+                raise RuntimeFailure("LIFECYCLE_SELECTED", "native Run registration cannot own selected lifecycle dispatch")
+            state = store.load(run_id)
+            for task_id in task_ids:
+                find_task(state, task_id)
+            emit({"status": "ok", "result": {"provider": "native-tasks", "owner": request["owner"],
+                "repo": str(store.repository), "runId": run_id, "taskIds": task_ids,
+                "objectiveVersion": state["objective"]["version"]}})
             return 0
         if action in {"native-cancel", "recover"}:
             tasks = host_task_inventory(request.get("hostTasks"))

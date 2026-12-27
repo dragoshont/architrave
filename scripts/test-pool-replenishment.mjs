@@ -1,0 +1,407 @@
+import assert from "node:assert/strict";
+import { readFile, mkdtemp, mkdir, writeFile, readdir, copyFile, rm, realpath } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import vm from "node:vm";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createPoolReplenishment } from "../extensions/architrave-native/pool_replenishment.mjs";
+
+const ROOT = fileURLToPath(new URL("../", import.meta.url));
+const fixture = JSON.parse(await readFile(new URL("../benchmarks/fixtures/incremental-dispatch/event-refill.json", import.meta.url)));
+const binding = { provider: "native-tasks", owner: "joined-fixture", repo: "/synthetic/repo", runId: "pool" };
+const defer = () => { let resolve; const promise = new Promise(yes => { resolve = yes; }); return { promise, resolve }; };
+const ticks = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
+const sha = value => createHash("sha256").update(value).digest("hex");
+
+async function joinedRpcCase() {
+  const temporary = await realpath(await mkdtemp(join(tmpdir(), "architrave-event-rpc-")));
+  const repo = join(temporary, "repo"), trust = join(temporary, "trust");
+  const python = execFileSync(process.env.PYTHON || "python3", ["-c",
+    "import sys;from pathlib import Path;print(Path(sys.executable).resolve())"], { encoding: "utf8" }).trim();
+  const listeners = new Set(), tasks = new Map();
+  let tools, starts = 0;
+  try {
+    execFileSync(python, ["-c", `
+import sys,json,subprocess
+from pathlib import Path
+sys.path.insert(0,str(Path(sys.argv[1])/'harness'))
+from architrave_runtime import RunStore
+r=Path(sys.argv[2]);r.mkdir()
+def git(*args):subprocess.run(['git',*args],cwd=r,check=True,capture_output=True)
+git('init','-q');git('config','user.name','Fixture');git('config','user.email','fixture@example.invalid')
+(r/'README.md').write_text('Synthetic source\\n');(r/'.gitignore').write_text('.architrave/\\n')
+(r/'architrave.config.json').write_text(json.dumps({'workers':{'maxParallel':2}}))
+git('add','.');git('commit','-qm','event fixture')
+s=RunStore(r);s.create(run_id='event',goal='Event refill',outcome='Candidates, not acceptance',criteria=[{'id':'EV','description':'Scoped outcomes','scope':'fixture','risk':'R0','verificationType':'deterministic','blocking':True}])
+for i in range(4):
+ s.add_task('event',{'id':f't{i}','objective':'Read README','workerProfile':'native','acceptanceCriteria':['EV'],'risk':'R0','pushback':'KEEP:authorized event fixture','workPacket':{'budget':{'timeoutSeconds':30,'maxTurns':4,'maxOutputBytes':800}}})
+`, ROOT, repo]);
+    await mkdir(join(trust, "harness"), { recursive: true });
+    const files = {};
+    for (const name of await readdir(join(ROOT, "harness"))) if (name.endsWith(".py")) {
+      const destination = join(trust, "harness", name);
+      await copyFile(join(ROOT, "harness", name), destination);
+      files[destination] = sha(await readFile(destination));
+    }
+    await mkdir(join(trust, "gates"));
+    const gate = join(trust, "gates", "gate_runner.py");
+    await copyFile(join(ROOT, "gates", "gate_runner.py"), gate);
+    files[gate] = sha(await readFile(gate));
+    const helper = join(trust, "extensions", "architrave-native", "pool_replenishment.mjs");
+    await mkdir(join(trust, "extensions", "architrave-native"), { recursive: true });
+    await copyFile(join(ROOT, "extensions", "architrave-native", "pool_replenishment.mjs"), helper);
+    files[helper] = sha(await readFile(helper));
+    const source = await readFile(join(ROOT, "extensions", "architrave-native", "bridge.mjs"), "utf8");
+    const entry = join(trust, "extension.mjs");
+    await writeFile(entry, source);
+    await writeFile(join(trust, "installation.json"), JSON.stringify({ root: trust, version: "synthetic",
+      python, pythonSha256: sha(await readFile(python)), extensionSha256: sha(source), files }));
+    const emit = event => { for (const listener of listeners) listener(event); };
+    const sdk = { joinSession: async options => {
+      tools = options.tools;
+      return { sessionId: "event-owner", on: listener => {
+        listeners.add(listener); return () => listeners.delete(listener);
+      }, rpc: { tasks: {
+        list: async () => ({ tasks: [...tasks.values()] }),
+        startAgent: async args => {
+          const id = `event-agent-${++starts}`;
+          tasks.set(id, { id, type: "agent", status: "running", prompt: args.prompt, description: args.description });
+          emit({ type: "assistant.turn_start", agentId: id, timestamp: new Date().toISOString() });
+          return { agentId: id };
+        },
+        cancel: async ({ id }) => {
+          if (tasks.has(id)) tasks.get(id).status = "cancelled";
+          return { cancelled: true };
+        },
+        remove: async ({ id }) => { tasks.delete(id); return { removed: true }; },
+      } } };
+    } };
+    const context = vm.createContext({ Buffer, process, performance, setTimeout, clearTimeout });
+    const module = new vm.SourceTextModule(source, { context, identifier: entry,
+      initializeImportMeta: meta => { meta.url = new URL(`file://${entry}`).href; },
+      importModuleDynamically: async () => {
+        const helperModule = new vm.SourceTextModule(await readFile(helper, "utf8"), { context });
+        await helperModule.link(() => { throw new Error("pure helper must not import another runtime"); });
+        await helperModule.evaluate(); return helperModule;
+      },
+    });
+    await module.link(async name => {
+      const values = name === "@github/copilot-sdk/extension" ? sdk : await import(name);
+      return new vm.SyntheticModule(Object.keys(values), function () {
+        for (const [key, value] of Object.entries(values)) this.setExport(key, value);
+      }, { context });
+    });
+    await module.evaluate();
+    const tool = tools.find(item => item.name === "architrave_native_watch");
+    assert.ok(tool, "actual bridge lacks event scope registration");
+    const invalid = JSON.parse((await tool.handler({ repo, run_id: "event", action: "arm",
+      task_ids: ["not-a-canonical-task"] }, { sessionId: "event-owner", toolCallId: "invalid-scope" })).textResultForLlm);
+    assert.equal(invalid.status, "failed");
+    assert.equal(invalid.error.code, "TASK_NOT_FOUND");
+    assert.equal(starts, 0);
+    const call = action => tool.handler({ repo, run_id: "event", action,
+      ...(action === "arm" ? { task_ids: ["t0","t1","t2","t3"] } : {}) },
+      { sessionId: "event-owner", toolCallId: `synthetic-${action}` }).then(r => JSON.parse(r.textResultForLlm));
+    tasks.set("outside-one", { id: "outside-one", type: "agent", status: "running" });
+    tasks.set("outside-two", { id: "outside-two", type: "agent", status: "running" });
+    const armed = await call("arm");
+    assert.equal(starts, 0);
+    assert.equal(armed.status, "watching");
+    // The arm operation has returned. No deputy or coordinator dispatch calls follow.
+    tasks.delete("outside-one"); tasks.delete("outside-two");
+    emit({ type: "session.background_tasks_changed" });
+    async function observe(predicate) {
+      const deadline = Date.now() + 15000;
+      while (!await predicate()) {
+        assert.ok(Date.now() < deadline, JSON.stringify({ failure: "bounded fixture observation expired",
+          starts, pool: await call("status"), tasks: [...tasks.values()] }));
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+    }
+    await observe(() => starts === 2);
+    const firstWave = [...tasks.values()];
+    for (const task of firstWave) {
+      task.status = "idle"; task.latestResponse = "Synthetic native candidate";
+      emit({ type: "subagent.completed", id: `done-${task.id}`, agentId: task.id,
+        timestamp: new Date().toISOString(), data: { firstDispatchedModel: "gpt-fixture" } });
+    }
+    await observe(() => starts === 4);
+    assert.equal(firstWave.every(task => !tasks.has(task.id)), true, "first wave cleanup settled before refill");
+    for (const task of [...tasks.values()]) {
+      task.status = "idle"; task.latestResponse = "Synthetic native candidate";
+      emit({ type: "subagent.completed", id: `done-${task.id}`, agentId: task.id,
+        timestamp: new Date().toISOString(), data: { firstDispatchedModel: "gpt-fixture" } });
+    }
+    await observe(() => tasks.size === 0);
+    let state = await call("status");
+    await observe(async () => { state = await call("status"); return state.outcomes.length === 4; });
+    state = await call("status");
+    assert.equal(state.outcomes.length, 4);
+    assert.equal(state.status, "settled");
+    assert.ok(state.outcomes.every(row => row.outcome.result.hostObservation.actualStartedAt &&
+      row.outcome.result.hostObservation.acknowledgedAt), "actual observer evidence differs from registration");
+    await call("disarm");
+    emit({ type: "session.background_tasks_changed" }); await ticks();
+    assert.equal(starts, 4);
+    execFileSync(python, ["-c", `
+import sys
+from pathlib import Path
+sys.path.insert(0,str(Path(sys.argv[1])/'harness'))
+from lifecycle import StateStore
+StateStore(Path(sys.argv[2])).initialize('selected-fixture')
+`, ROOT, repo]);
+    const selected = await call("arm");
+    assert.equal(selected.status, "failed");
+    assert.equal(selected.error.code, "LIFECYCLE_SELECTED");
+    assert.equal(starts, 4);
+    return { evidence: "actual bridge/Run/persistence with simulated joined SDK, not real Copilot-project acceptance",
+      startedAfterArmReturned: 4, replacementWaves: 2, deputyCalls: 0, nativeOutcomes: 4,
+      invalidScope: "TASK_NOT_FOUND; zero requests", selectedLifecycle: "LIFECYCLE_SELECTED; no bypass" };
+  } finally {
+    for (const listener of [...listeners]) listeners.delete(listener);
+    await rm(temporary, { recursive: true, maxRetries: 5, retryDelay: 100 });
+  }
+}
+
+async function failureDuringReadiness(code) {
+  const a = defer(), b = defer(), inspectAgain = defer(), startedRead = defer();
+  const requests = [];
+  let reads = 0;
+  const pool = createPoolReplenishment({
+    binding, taskIds: ["A","B","C"],
+    inspect: async () => {
+      if (!reads++) return { slots: 2, ready: [{ taskId: "A" }, { taskId: "B" }], held: [] };
+      startedRead.resolve();
+      return inspectAgain.promise;
+    },
+    dispatch: packet => {
+      requests.push(packet.taskId);
+      return packet.taskId === "A" ? a.promise : packet.taskId === "B" ? b.promise :
+        Promise.resolve({ status: "ok" });
+    },
+  });
+  await pool.wake("register"); await ticks();
+  a.resolve({ status: "ok" }); await startedRead.promise;
+  b.resolve({ status: "failed", error: { code, message: code } }); await ticks();
+  inspectAgain.resolve({ slots: 1, ready: [{ taskId: "C" }], held: [] }); await ticks();
+  if (code === "NATIVE_HOST_FAILED") {
+    assert.deepEqual(requests, ["A","B"]);
+    assert.deepEqual(pool.snapshot().remainingTaskIds, ["C"]);
+    assert.equal(pool.snapshot().error.code, code);
+    assert.equal(pool.snapshot().outcomes.length, 2);
+  } else {
+    assert.deepEqual(requests, ["A","B","C"]);
+    assert.equal(pool.snapshot().error, undefined);
+  }
+  return { code, requests, outcomes: pool.snapshot().outcomes.length };
+}
+
+async function frozenFailureControl(current = false) {
+  const source = current ? await readFile(new URL("../extensions/architrave-native/bridge.mjs", import.meta.url), "utf8") :
+    execFileSync("git", ["show", "01b4f944:extensions/architrave-native/bridge.mjs"],
+      { cwd: ROOT, encoding: "utf8" });
+  const begin = source.indexOf("export async function incrementalDispatch(");
+  const core = source.slice(begin, source.indexOf("// workers.maxParallel", begin)).replace("export ", "");
+  const frozen = vm.runInNewContext(core + "; incrementalDispatch");
+  const a = defer(), b = defer(), read = defer(), entered = defer();
+  const requests = [];
+  let inspections = 0;
+  const running = frozen(["A","B","C"], async () => {
+    if (!inspections++) return { slots: 2, ready: [{ taskId: "A" }, { taskId: "B" }], held: [] };
+    entered.resolve(); return read.promise;
+  }, packet => {
+    requests.push(packet.taskId);
+    return packet.taskId === "A" ? a.promise : packet.taskId === "B" ? b.promise :
+      Promise.resolve({ status: "ok" });
+  });
+  await ticks(); a.resolve({ status: "ok" }); await entered.promise;
+  b.resolve({ status: "failed", error: { code: "NATIVE_HOST_FAILED", message: "controlled provider failure" } });
+  await ticks(); read.resolve({ slots: 1, ready: [{ taskId: "C" }], held: [] });
+  const outcome = await running;
+  assert.deepEqual(requests, current ? ["A","B"] : ["A","B","C"]);
+  assert.equal(outcome.error.code, "NATIVE_HOST_FAILED");
+  if (current) {
+    assert.deepEqual(Array.from(outcome.remainingTaskIds), ["C"]);
+    assert.equal(outcome.outcomes.length, 2);
+  }
+  return { feature: current ? "corrected-finite-core" : "01b4f944", coreSha256: sha(core), requests,
+    finding: current ? "D1 corrected in existing finite consumer" :
+      "D1 reproduced: C requested after provider failure during inspection" };
+}
+
+async function eventControls() {
+  const read = defer(), request = defer();
+  let inspections = 0, requests = 0;
+  const pool = createPoolReplenishment({ binding, taskIds: ["one"],
+    inspect: async () => { inspections++; return read.promise; },
+    dispatch: () => { requests++; return request.promise; } });
+  const first = pool.wake("register");
+  for (let i = 0; i < 10; i++) void pool.wake("duplicate-event");
+  read.resolve({ slots: 1, ready: [{ taskId: "one" }], held: [] });
+  await first; await ticks();
+  assert.equal(requests, 1);
+  request.resolve({ status: "failed", error: { code: "NATIVE_RECOVERY_PENDING", message: "unknown owner" } });
+  await ticks(); await pool.wake("late-ack");
+  assert.equal(requests, 1);
+  assert.equal(pool.snapshot().outcomes.length, 1);
+  const blocked = createPoolReplenishment({ binding, taskIds: ["held"],
+    inspect: async () => ({ slots: 0, ready: [], held: [{ taskId: "held", code: "CHILD_LIMIT" }] }),
+    dispatch: () => { throw new Error("no resource cannot dispatch"); } });
+  await blocked.wake(); await blocked.wake("long-legitimate-work");
+  assert.equal(blocked.snapshot().outcomes.length, 0);
+  const stopRead = defer();
+  const stopped = createPoolReplenishment({ binding, taskIds: ["stopped"],
+    inspect: () => stopRead.promise, dispatch: () => { throw new Error("disarmed during read"); } });
+  const pending = stopped.wake(); await ticks(); stopped.disarm();
+  stopRead.resolve({ slots: 1, ready: [{ taskId: "stopped" }], held: [] }); await pending;
+  assert.equal(stopped.snapshot().status, "disarmed");
+  assert.throws(() => createPoolReplenishment({ binding: { ...binding, provider: "desktop-session" },
+    taskIds: ["one"], inspect: () => {}, dispatch: () => {} }), /NATIVE_SCOPE_INVALID/);
+  const lifecycle = createPoolReplenishment({ binding, taskIds: ["selected"],
+    inspect: () => { throw new Error("LIFECYCLE_SELECTED: native Run cannot own the selected lifecycle"); },
+    dispatch: () => { throw new Error("boundary must not dispatch"); } });
+  await lifecycle.wake();
+  assert.equal(lifecycle.snapshot().error.code, "LIFECYCLE_SELECTED");
+  const cancellation = defer();
+  let admitted = 0;
+  const cancelled = createPoolReplenishment({ binding, taskIds: ["admitted","later"],
+    inspect: async () => ({ slots: 1, ready: [{ taskId: "admitted" }, { taskId: "later" }], held: [] }),
+    dispatch: () => { admitted++; return cancellation.promise; } });
+  await cancelled.wake(); cancelled.disarm();
+  cancellation.resolve({ status: "ok" }); await ticks(); await cancelled.wake();
+  assert.equal(admitted, 1);
+  assert.equal(cancelled.snapshot().outcomes.length, 1);
+  return { duplicateEvents: 10, requests, coalescedInspections: inspections,
+    unknownOwnerRedispatches: 0, disarm: "no new request; admitted outcome retained",
+    selectedLifecycle: "explicit hold, no Run dispatch", unavailableResourceStarts: 0 };
+}
+
+async function replay(arm, pattern) {
+  let now = 0, active = 10, area = 0, accounted = 0, deputyCalls = 0;
+  let settled = 0, requests = 0, duplicates = 0, conflicts = 0, falseReady = 0;
+  let deputyScheduled = false, deputyInspections = 0;
+  const events = [], traces = [], outcomes = [], inFlight = new Set(), scopes = new Set(fixture.initialRunning);
+  const reserved = new Set(), availableSlots = [];
+  const initial = new Set(fixture.initialRunning), candidates = new Set();
+  const ids = Array.from({ length: fixture.packets }, (_, i) => `t${String(i + 1).padStart(2, "0")}`);
+  const readyIds = fixture.independentWaves.flat();
+  const remaining = new Set(ids);
+  const accepted = new Set(fixture.completed);
+  let pool;
+  const schedule = (time, action) => events.push({ time, action });
+  const account = () => { area += active * (now - accounted); accounted = now; };
+  const inspect = async taskIds => {
+    const ready = taskIds.filter(id => readyIds.includes(id) && !inFlight.has(id) && !candidates.has(id));
+    return { slots: Math.max(0, fixture.capacity - initial.size - reserved.size),
+      ready: ready.map(taskId => ({ taskId })),
+      held: taskIds.filter(id => !ready.includes(id)).map(taskId => ({ taskId,
+        code: initial.has(taskId) ? "OWNER_LIVE" : fixture.needsInput.includes(taskId) ? "NEEDS_INPUT" :
+          taskId === "t48" ? "DEPENDENCY_UNACCEPTED" : taskId === "t49" ? "RESOURCE_CONFLICT" :
+            taskId === "t50" ? "MUTATION_DENIED" : "CANDIDATE_OR_COMPLETED" })) };
+  };
+  const dispatch = packet => {
+    const id = packet.taskId;
+    if (inFlight.has(id) || candidates.has(id)) duplicates++;
+    if (!readyIds.includes(id)) falseReady++;
+    inFlight.add(id); reserved.add(id); requests++;
+    const slot = availableSlots.shift();
+    assert.ok(slot, "a canonical settled slot must exist before request");
+    const trace = { id, ready: 0, slotAvailable: slot.at, previousHandback: slot.handback,
+      request: now, ack: null, start: null, handback: null,
+      settlement: null, independentlyAccepted: false, closesIssue: false };
+    traces.push(trace);
+    return new Promise(resolve => schedule(now + fixture.ackTicks, () => {
+      trace.ack = now; inFlight.delete(id);
+      if (scopes.has(id)) conflicts++;
+      scopes.add(id); account(); active++; trace.start = now;
+      schedule(now + fixture.usefulTicks, () => {
+        trace.handback = now; candidates.add(id); account(); active--; scopes.delete(id);
+        notify("host-completion");
+        schedule(now + fixture.persistenceTicks, () => {
+          trace.settlement = now; settled++; reserved.delete(id);
+          availableSlots.push({ at: now, handback: trace.handback });
+          outcomes.push({ id, checksum: sha(id) });
+          resolve({ status: "ok", checksum: sha(id) });
+          if (arm === "B") scheduleDeputy();
+        });
+      });
+    }));
+  };
+  const scheduleDeputy = () => {
+    if (deputyScheduled) return;
+    deputyScheduled = true;
+    schedule(now + fixture.manualDeputyTicks, async () => {
+    deputyScheduled = false; deputyInspections++;
+    const reading = await inspect([...remaining]);
+    for (const packet of reading.ready.slice(0, reading.slots)) {
+      remaining.delete(packet.taskId); deputyCalls++; void dispatch(packet);
+    }
+    });
+  };
+  function notify() {
+    if (arm === "C") void pool.wake("native-invalidation");
+    if (arm === "B") scheduleDeputy();
+  }
+  if (arm === "C") {
+    pool = createPoolReplenishment({ binding, taskIds: ids, inspect, dispatch });
+    await pool.wake("register"); await ticks();
+    assert.equal(requests, 0, "registration cannot treat ten occupied slots as available");
+  }
+  fixture.initialRunning.forEach((id, i) => schedule(pattern === "simultaneous" ? 10 : 10 + i, () => {
+    candidates.add(id); account(); active--; scopes.delete(id);
+    // An initial handback is not accepted. It cannot unblock t48.
+    notify("host-completion");
+    const handback = now;
+    schedule(now + fixture.persistenceTicks, () => {
+      initial.delete(id); availableSlots.push({ at: now, handback }); notify("canonical-settled");
+    });
+  }));
+  for (let step = 0; events.length && step < 10000; step++) {
+    events.sort((a, b) => a.time - b.time);
+    const event = events.shift(); now = event.time; await event.action(); await ticks();
+  }
+  await ticks();
+  const finishedAt = now;
+  now = Math.max(now, fixture.observationTicks); account();
+  if (arm !== "A") {
+    assert.equal(settled, 20);
+    assert.equal(traces.filter(t => fixture.independentWaves[1].includes(t.id)).length, 10);
+  } else assert.equal(requests, 0);
+  assert.equal(duplicates + conflicts + falseReady, 0);
+  assert.equal(accepted.has("t01"), false);
+  assert.equal(traces.some(t => t.id === "t48"), false);
+  assert.ok(outcomes.every(outcome => readyIds.includes(outcome.id) && outcome.checksum === sha(outcome.id)),
+    "immutable shared candidate oracle must be checked outside the dispatcher");
+  assert.ok(traces.every(t => t.request >= t.slotAvailable), "ephemeral event cannot release canonical reservation");
+  const latencies = traces.map(t => t.start - t.previousHandback);
+  const quantile = q => latencies.slice().sort((a,b) => a-b)[Math.ceil(q * latencies.length) - 1] ?? null;
+  return { arm, pattern, packets: 50, coordinatorBusy: true, deputyCalls, deputyInspections, modelCalls: 0,
+    requests, candidates: settled, acceptedNew: 0, issueClosures: null, elapsedTicks: now,
+    checkedSyntheticCandidates: outcomes.length, oracleSha256: sha(JSON.stringify(readyIds.map(id => [id, sha(id)]))),
+    finishedAtTick: finishedAt, observationTicks: fixture.observationTicks,
+    occupancy: now ? area / (fixture.capacity * now) : 0,
+    handbackToNextStartP50Ticks: quantile(.5), handbackToNextStartP95Ticks: quantile(.95),
+    readyUnrun: 20 - settled, duplicates, conflicts, falseReadiness: falseReady,
+    perSlotIdleReadyTicks: traces.map(t => t.start - t.slotAvailable),
+    remainingIdleReadySlotTicks: arm === "A" ? availableSlots.map(slot => now - slot.at) : [],
+    needsInputActive: 0, traces, cost: null };
+}
+
+if (process.argv.includes("--sdk")) {
+  console.log(JSON.stringify(await joinedRpcCase(), null, 2));
+} else {
+const baseline = execFileSync("git", ["show", `${fixture.baseline}:extensions/architrave-native/bridge.mjs`], { cwd: ROOT });
+assert.equal(baseline.includes(Buffer.from("architrave_native_incremental")), false);
+const results = [];
+for (const pattern of fixture.patterns) for (const arm of ["A","B","C"]) results.push(await replay(arm, pattern));
+const controls = [await frozenFailureControl(), await frozenFailureControl(true),
+  await failureDuringReadiness("NATIVE_HOST_FAILED"),
+  await failureDuringReadiness("TASK_NOT_READY")];
+const eventResults = await eventControls();
+console.log(JSON.stringify({ evidence: "controlled synthetic events on actual event core; no model/SDK/host effects",
+  baseline: fixture.baseline, baselineSha256: sha(baseline), fixtureSha256: sha(JSON.stringify(fixture)),
+  AandBLimit: "Baseline/manual policy modeled; real native A/B/C project demonstration remains unrun",
+  results, controls, eventControls: eventResults }, null, 2));
+}

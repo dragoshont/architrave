@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { readFileSync, lstatSync, realpathSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, join, resolve, relative, isAbsolute, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { createInterface } from "node:readline";
 
 const ownPath = fileURLToPath(import.meta.url);
@@ -18,9 +18,12 @@ function verifyFile(path, expected) {
 verifyFile(ownPath, installed.extensionSha256);
 verifyFile(installed.python, installed.pythonSha256);
 for (const [path, digest] of Object.entries(installed.files)) verifyFile(path, digest);
+const { createPoolReplenishment } = await import(pathToFileURL(
+  join(installed.root, "extensions", "architrave-native", "pool_replenishment.mjs")).href);
 const bridgePath = join(installed.root, "harness", "native_host.py");
 const active = new Map();
 const incrementalScopes = new Set();
+const watchedPools = new Map();
 let pendingDispatches = 0;
 let semanticScope;
 let session;
@@ -208,7 +211,7 @@ function observeTask(maxTurns, requireCompletion = false) {
 
 function result(value) {
   return { textResultForLlm: JSON.stringify(value),
-    resultType: value.status === "failed" || ["FAIL", "BLOCKED", "failed"].includes(value.result?.status) ? "failure" : "success" };
+    resultType: value.error || value.status === "failed" || ["FAIL", "BLOCKED", "failed"].includes(value.result?.status) ? "failure" : "success" };
 }
 
 const HARD_CHILD_CAP = 20;
@@ -227,14 +230,24 @@ export async function incrementalDispatch(taskIds, inspect, dispatch, signal) {
         held = reading.held;
         let slots = Math.max(0, reading.slots);
         for (const packet of reading.ready) {
+          if (stopped || signal?.aborted) break;
           if (!slots || !remaining.has(packet.taskId) || attempted.has(packet.taskId)) continue;
           remaining.delete(packet.taskId);
           attempted.add(packet.taskId);
           slots--;
           const pending = Promise.resolve().then(() => dispatch(packet)).then(
-            outcome => ({ taskId: packet.taskId, discoveredAt: packet.discoveredAt ?? null,
-              readinessObservedAt: packet.readinessObservedAt ?? null, outcome }),
-            error => ({ taskId: packet.taskId, outcome: thrownFailure(error) }));
+            outcome => {
+              if (outcome.error && !["NATIVE_RECOVERY_PENDING", "NATIVE_DISPATCH_ACTIVE", "RESOURCE_CONFLICT",
+                  "MUTATION_DENIED", "TASK_NOT_READY"].includes(outcome.error.code)) stopped ||= outcome.error;
+              return { taskId: packet.taskId, discoveredAt: packet.discoveredAt ?? null,
+                readinessObservedAt: packet.readinessObservedAt ?? null, outcome };
+            },
+            error => {
+              const outcome = thrownFailure(error);
+              if (!["NATIVE_RECOVERY_PENDING", "NATIVE_DISPATCH_ACTIVE", "RESOURCE_CONFLICT",
+                  "MUTATION_DENIED", "TASK_NOT_READY"].includes(outcome.error.code)) stopped ||= outcome.error;
+              return { taskId: packet.taskId, outcome };
+            });
           running.set(packet.taskId, pending);
         }
       } catch (error) {
@@ -1138,6 +1151,92 @@ tools.push({
   },
 });
 
+async function inspectIncremental(args, invocation, taskIds) {
+  if (semanticScope) return { slots: 0, ready: [], held: taskIds.map(taskId => ({
+    taskId, code: "SEMANTIC_REVIEW_BUSY", reason: "Frozen qualification owns this joined session" })) };
+  const until = performance.now() + PREFLIGHT_MS;
+  const tasks = await bounded(hostTasks(), "preflight", until,
+    { signal: invocation.signal, clock: () => performance.now() });
+  const owned = new Set([...active.values()].map(entry => entry.hostTaskId).filter(Boolean));
+  const outside = tasks.filter(task => task.type === "agent" && task.status === "running" && !owned.has(task.id)).length;
+  const reservations = await nativeCapacity(args, invocation, tasks, until);
+  const current = new Set([...active.values()].map(entry => entry.attemptId).filter(Boolean));
+  const unseen = reservations.filter(id => !current.has(id)).length;
+  const retained = [...active.values()].filter(entry => entry.dispatch && entry.recoveryPending).length;
+  const slots = Math.max(0, childCap(args.repo) - outside - unseen - pendingDispatches - retained);
+  if (!slots) return { slots: 0, ready: [], held: taskIds.map(taskId => ({
+    taskId, code: "CHILD_LIMIT", reason: "No observed authorized host capacity; live owners retain their slots",
+    owners: tasks.filter(task => task.type === "agent" && task.status === "running").map(task => task.id),
+    unresolvedAttemptIds: reservations,
+    nextAction: "Wait for observed terminal work or reconcile an uncertain owner; never force a minimum" })) };
+  const connection = pipe({ ...request(args, "incremental-ready", invocation),
+    taskIds, maxCandidates: slots, objectiveVersion: args.objectiveVersion, hostTasks: hostTaskInventory(tasks) });
+  try {
+    const reply = await bounded(connection.next(), "preflight", until,
+      { signal: invocation.signal, clock: () => performance.now() });
+    if (reply.status !== "ok" || !Array.isArray(reply.result?.ready) || !Array.isArray(reply.result?.held))
+      throw staged("preflight", `${reply.error?.code || "NATIVE_READINESS_UNAVAILABLE"}: ${
+        reply.error?.message || "Canonical incremental readiness unavailable"}`);
+    return { ...reply.result, slots };
+  } finally {
+    try { await bounded(connection.close(), "cleanup", Date.now() + RECOVERY_MS); }
+    catch { connection.child.kill(); }
+  }
+}
+
+function dispatchPacket(args, invocation, packet) {
+  return dispatchOnce({ repo: args.repo, run_id: args.run_id, task_id: packet.taskId,
+    ...(packet.reqs?.length ? { reqs: packet.reqs } : {}),
+    ...(packet.ownerHandle ? { owner_handle: packet.ownerHandle } : {}),
+  }, invocation).then(reply => JSON.parse(reply.textResultForLlm));
+}
+
+tools.push({
+  name: "architrave_native_watch",
+  description: "Explicitly arm a finite native-tasks Run scope for event-driven refill after this tool returns, or read/disarm its session-local registration. Uses canonical admission and observed completion/settlement, no deputy, timer, automatic retry or acceptance. Not desktop sidebar/selected-lifecycle dispatch authority.",
+  parameters: { type: "object", properties: {
+    repo: identitySchema.repo, run_id: identitySchema.run_id,
+    action: { type: "string", enum: ["arm", "status", "disarm"] },
+    task_ids: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 50, uniqueItems: true },
+  }, required: ["repo", "run_id", "action"], additionalProperties: false },
+  handler: async (args, invocation) => {
+    const input = request(args, "incremental-ready", invocation);
+    const key = JSON.stringify([input.repo, input.runId]);
+    const current = watchedPools.get(key);
+    if (args.action === "status") return result(current ? current.snapshot() : { status: "not_registered" });
+    if (args.action === "disarm") return result(current ? current.disarm() : { status: "not_registered" });
+    if (invocation.signal?.aborted) return result({ status: "failed",
+      error: { code: "NATIVE_ABORTED", message: "Registration aborted before admission" } });
+    if (current && (current.snapshot().status !== "disarmed" || current.snapshot().activeTaskIds.length))
+      return result({ status: "failed", error: { code: "NATIVE_DISPATCH_ACTIVE",
+        message: "This Run already has a scoped registration; read or disarm it without duplicating owners" } });
+    const scopeConnection = pipe({ ...request(args, "incremental-scope", invocation), taskIds: args.task_ids });
+    let scope;
+    try {
+      const reply = await bounded(scopeConnection.next(), "preflight", Date.now() + PREFLIGHT_MS,
+        { signal: invocation.signal });
+      if (reply.status !== "ok") return result(reply);
+      scope = reply.result;
+    } finally {
+      try { await bounded(scopeConnection.close(), "cleanup", Date.now() + RECOVERY_MS); }
+      catch { scopeConnection.child.kill(); }
+    }
+    const context = { sessionId: input.owner, toolCallId: `watch:${invocation.toolCallId}` };
+    const target = { repo: input.repo, run_id: input.runId, objectiveVersion: scope.objectiveVersion };
+    const pool = createPoolReplenishment({
+      binding: { provider: scope.provider, owner: scope.owner, repo: scope.repo, runId: scope.runId,
+        objectiveVersion: scope.objectiveVersion },
+      taskIds: scope.taskIds,
+      inspect: ids => inspectIncremental(target, context, ids),
+      dispatch: packet => dispatchPacket(target, context, packet),
+    });
+    watchedPools.set(key, pool);
+    const reading = await pool.wake("register");
+    if (invocation.signal?.aborted) pool.disarm();
+    return result(reading);
+  },
+});
+
 tools.push({
   name: "architrave_native_incremental",
   description: "Drain the currently eligible subset of one to fifty supplied canonical Run tasks through bounded native dispatch; refill on each actual terminal outcome, not whole-wave settlement. Never retries an attempted task, accepts a candidate, reconciles missing owners, or interrupts frozen qualification. No universal busy-sidebar launching guarantee.",
@@ -1152,44 +1251,9 @@ tools.push({
         reason: "Another incremental invocation owns this Run scope; no duplicate requests" })) });
     incrementalScopes.add(scope);
     try {
-    const inspect = async taskIds => {
-      if (semanticScope) return { slots: 0, ready: [], held: taskIds.map(taskId => ({
-        taskId, code: "SEMANTIC_REVIEW_BUSY", reason: "Frozen qualification owns this joined session" })) };
-      const until = performance.now() + PREFLIGHT_MS;
-      const tasks = await bounded(hostTasks(), "preflight", until,
-        { signal: invocation.signal, clock: () => performance.now() });
-      const owned = new Set([...active.values()].map(entry => entry.hostTaskId).filter(Boolean));
-      const outside = tasks.filter(task => task.type === "agent" && task.status === "running" && !owned.has(task.id)).length;
-      const reservations = await nativeCapacity(args, invocation, tasks, until);
-      const current = new Set([...active.values()].map(entry => entry.attemptId).filter(Boolean));
-      const unseen = reservations.filter(id => !current.has(id)).length;
-      const retained = [...active.values()].filter(entry => entry.dispatch && entry.recoveryPending).length;
-      const slots = Math.max(0, childCap(args.repo) - outside - unseen - pendingDispatches - retained);
-      if (!slots) return { slots: 0, ready: [], held: taskIds.map(taskId => ({
-        taskId, code: "CHILD_LIMIT", reason: "No observed authorized host capacity; live owners retain their slots",
-        owners: tasks.filter(task => task.type === "agent" && task.status === "running").map(task => task.id),
-        unresolvedAttemptIds: reservations,
-        nextAction: "Wait for observed terminal work or reconcile an uncertain owner; never force a minimum" })) };
-      const connection = pipe({ ...request(args, "incremental-ready", invocation),
-        taskIds, maxCandidates: slots, hostTasks: hostTaskInventory(tasks) });
-      let reading;
-      try {
-        const reply = await bounded(connection.next(), "preflight", until,
-          { signal: invocation.signal, clock: () => performance.now() });
-        if (reply.status !== "ok" || !Array.isArray(reply.result?.ready) || !Array.isArray(reply.result?.held))
-          throw staged("preflight", reply.error?.message || "Canonical incremental readiness unavailable");
-        reading = reply.result;
-      } finally {
-        try { await bounded(connection.close(), "cleanup", Date.now() + RECOVERY_MS); }
-        catch { connection.child.kill(); }
-      }
-      return { ...reading, slots };
-    };
-    const outcome = await incrementalDispatch(args.task_ids, inspect, packet => dispatchOnce({
-      repo: args.repo, run_id: args.run_id, task_id: packet.taskId,
-      ...(packet.reqs.length ? { reqs: packet.reqs } : {}),
-      ...(packet.ownerHandle ? { owner_handle: packet.ownerHandle } : {}),
-    }, invocation).then(reply => JSON.parse(reply.textResultForLlm)), invocation.signal);
+    const outcome = await incrementalDispatch(args.task_ids,
+      ids => inspectIncremental(args, invocation, ids),
+      packet => dispatchPacket(args, invocation, packet), invocation.signal);
     return result({ status: outcome.error || outcome.aborted || outcome.outcomes.some(item => item.outcome.status === "failed") ? "failed" : "ok",
       ...outcome });
     } finally { incrementalScopes.delete(scope); }
@@ -1247,4 +1311,22 @@ for (const [name, trigger] of [["architrave_native_cancel", "cancel"], ["architr
     await original(args, invocation));
 }
 
+function wakeRegisteredPools() {
+  for (const pool of watchedPools.values()) {
+    if (pool.snapshot().binding.owner !== session.sessionId) pool.disarm();
+    else void pool.wake("native-invalidation");
+  }
+}
+for (const tool of tools.filter(item => ["architrave_native_dispatch", "architrave_native_gate",
+    "architrave_native_cancel", "architrave_native_recover"].includes(item.name))) {
+  const original = tool.handler;
+  tool.handler = async (args, invocation) => {
+    try { return await original(args, invocation); }
+    finally { wakeRegisteredPools(); }
+  };
+}
 session = await joinSession({ tools });
+session.on(event => {
+  if (["session.background_tasks_changed", "subagent.completed", "subagent.failed"].includes(event.type))
+    wakeRegisteredPools();
+});

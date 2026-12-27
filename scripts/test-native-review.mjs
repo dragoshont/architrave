@@ -225,6 +225,10 @@ s.add_task('review',{'id':'source','objective':'Read source','acceptanceCriteria
         await copyFile(join(ROOT, "harness", name), destination);
         files[destination] = sha(await readFile(destination));
     }
+    const poolHelper = join(trust, "extensions", "architrave-native", "pool_replenishment.mjs");
+    await mkdir(join(trust, "extensions", "architrave-native"), { recursive: true });
+    await copyFile(join(ROOT, "extensions", "architrave-native", "pool_replenishment.mjs"), poolHelper);
+    files[poolHelper] = sha(await readFile(poolHelper));
     await mkdir(join(trust, "gates"));
     const gate = join(trust, "gates", "gate_runner.py");
     await copyFile(join(ROOT, "gates", "gate_runner.py"), gate);
@@ -297,6 +301,11 @@ s.add_task('review',{'id':'source','objective':'Read source','acceptanceCriteria
     const context = vm.createContext({ Buffer, process, performance, setTimeout, clearTimeout });
     const module = new vm.SourceTextModule(source, {
         context, identifier: entry, initializeImportMeta: meta => { meta.url = new URL(`file:///${entry.replaceAll("\\", "/")}`).href; },
+        importModuleDynamically: async () => {
+            const helper = new vm.SourceTextModule(await readFile(poolHelper, "utf8"), { context });
+            await helper.link(() => { throw new Error("Pool helper must not import another runtime"); });
+            await helper.evaluate(); return helper;
+        },
     });
     await module.link(async name => {
         const values = name === "@github/copilot-sdk/extension" ? sdk : await import(name);
@@ -379,7 +388,7 @@ s.add_task('incremental',{'id':'denied','objective':'Edit without a grant is hel
         const claims = await Promise.all([invoke("claims", ["t0","t1"], "claim-one"),
             invoke("claims", ["t0","t1"], "claim-two")]);
         ok(starts === 7 && maxRunning === 2, JSON.stringify(claims));
-        ok(tasks.size === 0 && listeners.size === 0, "fixture owners must be cleaned up");
+        ok(tasks.size === 0 && listeners.size === 1, "fixture owners cleaned up; one registered session observer remains");
         console.log(`PASS incremental joined-RPC fixtures: ${assertions} assertions; synthetic RPC, not live host qualification`);
     } else {
     assert.throws(() => module.namespace.semanticReviewPrompt("Bound subject", Array.from({ length: 4096 },
@@ -392,7 +401,7 @@ s.add_task('incremental',{'id':'denied','objective':'Edit without a grant is hel
     delete taskRpc.remove;
     await assert.rejects(() => definition.handler(args, invocation),
         error => error.message.includes("tasks.remove")); assertions++;
-    ok(count === 0 && tasks.size === 0 && listeners.size === 0);
+    ok(count === 0 && tasks.size === 0 && listeners.size === 1);
     ok(!Object.hasOwn(options, "hooks"));
     taskRpc.remove = remove;
     await assert.rejects(() => definition.handler({ ...args, firstDispatchedModel: "caller-claimed" }, invocation)); assertions++;
@@ -410,7 +419,7 @@ s.add_task('incremental',{'id':'denied','objective':'Edit without a grant is hel
     const recovered = JSON.parse((await cancelDefinition.handler(args, invocation)).textResultForLlm);
     ok(recovered.cancelled === true);
     ok(!Object.hasOwn(options, "hooks"));
-    ok(tasks.size === 0 && listeners.size === 0);
+    ok(tasks.size === 0 && listeners.size === 1);
     const second = JSON.parse((await definition.handler({ ...args, reviewer: "code-review" }, { ...invocation, toolCallId: "call-two" })).textResultForLlm);
     ok(second.status === "ok" && second.result.family === "openai");
     const repeated = JSON.parse((await definition.handler(args, { ...invocation, toolCallId: "call-three" })).textResultForLlm);

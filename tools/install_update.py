@@ -239,6 +239,9 @@ def install_native_host(kit: Path) -> int:
                      "harness/platform_launch.py", "gates/gate_runner.py"):
         require_source_file(kit / relative, "native-host-install")
     files = [(source, source.relative_to(kit).as_posix()) for source in sorted((kit / "harness").glob("*.py"))]
+    pool = kit / "extensions" / "architrave-native" / "pool_replenishment.mjs"
+    require_source_file(pool, "native-host-install")
+    files.append((pool, "extensions/architrave-native/pool_replenishment.mjs"))
     if (kit / "harness" / "architecture_adapter.py").exists():
         # The optional architecture command source-launches this helper beside the adapter.
         files.append((kit / "harness" / "StructurizrIndex.java", "harness/StructurizrIndex.java"))
@@ -255,6 +258,8 @@ def install_native_host(kit: Path) -> int:
     _ensure_private_directory(state_root / "native-host", "native-host-install")
     root = state_root / "native-host" / digest.hexdigest()
     _ensure_private_directory(root, "native-host-install")
+    _ensure_private_directory(root / "extensions", "native-host-install")
+    _ensure_private_directory(root / "extensions" / "architrave-native", "native-host-install")
     installed_files = {}
     for source, relative in files:
         destination = root / relative

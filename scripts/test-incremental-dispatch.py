@@ -18,7 +18,19 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, help="Optional generated synthetic trace report")
     parser.add_argument("--replay-only", action="store_true")
+    parser.add_argument("--event-refill", action="store_true", help="Only the new fifty-packet A/B/C event/D1 cases")
     args = parser.parse_args()
+    if args.event_refill:
+        replay = subprocess.run(["node", str(ROOT / "scripts/test-pool-replenishment.mjs")],
+                                cwd=ROOT, capture_output=True)
+        if replay.returncode:
+            sys.stderr.buffer.write(replay.stderr)
+            raise SystemExit(replay.returncode)
+        report = json.loads(replay.stdout)
+        if args.output:
+            args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        print(json.dumps({key: report[key] for key in ["evidence", "results", "controls", "eventControls"]}, indent=2))
+        return
     baseline = subprocess.check_output(["git", "show", f"{BASELINE}:extensions/architrave-native/bridge.mjs"], cwd=ROOT)
     if not args.replay_only:
         for command in [

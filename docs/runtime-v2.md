@@ -281,6 +281,32 @@ sessions and tools are not observed.
 
 ### Incremental native dispatch (#96)
 
+`architrave_native_watch` explicitly arms a finite `task_ids` scope for one
+native-tasks provider, repository, Run and joined host owner. `action: arm`
+returns the registration/requests snapshot; it is not actual-start or acceptance
+proof. After that invocation returns, a persistent supported session listener
+invalidates readiness on completion/background-change events. The coalesced,
+non-reentrant pump re-reads canonical readiness/ownership and refills through
+the existing guarded dispatcher. Dispatch persistence/cleanup settlement wakes
+it again: an earlier ephemeral completion event never releases a reservation.
+No main-coordinator turn, deputy, second model, polling timer or new task store
+is required for this registered native Run scope.
+
+Use `action: status` to read the registration and `action: disarm` to stop new
+admission without cancelling legitimate work. Restart/reload loses this
+session-local registration; rearming is explicit and unknown owners must still
+reconcile. Provider failures latch as their promises settle, including during
+an awaited readiness pass, before any further request. Task-local refusals do
+not suppress independent work, and no attempted task is automatically retried.
+The installer pins and bundles the internal pool helper before it is imported.
+
+This is **not** default desktop/sidebar or selected-lifecycle actuation.
+Native task IDs, desktop Project session IDs and optional management peer IDs
+are different namespaces. No management opt-in, permission or model setting is
+enabled. Selected lifecycle still refuses competing Run dispatch. An actual
+permitted binding/loaded extension and two real replenishment waves remain
+required acceptance evidence; local SDK/synthetic tests cannot substitute.
+
 `architrave_native_incremental` accepts `repo`, `run_id` and one to fifty distinct
 `task_ids` already recorded in that Run. It does not decompose tasks or require the
 rest of a programme to be planned. It inspects only enough eligible packets to

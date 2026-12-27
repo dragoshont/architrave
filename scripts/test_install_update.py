@@ -276,7 +276,8 @@ class InstallUpdateTests(unittest.TestCase):
 
     def test_native_host_bundle_hashes_architecture_helper_with_adapter(self) -> None:
         kit = self.workspace / "kit"
-        for relative in ["plugin.json", "extensions/architrave-native/bridge.mjs", "harness/StructurizrIndex.java",
+        for relative in ["plugin.json", "extensions/architrave-native/bridge.mjs",
+                         "extensions/architrave-native/pool_replenishment.mjs", "harness/StructurizrIndex.java",
                          *(f"gates/{name}" for name in ("gate_runner.py", "delivery_audit.py", "delivery_check.py")),
                          *(path.relative_to(ROOT).as_posix() for path in (ROOT / "harness").glob("*.py"))]:
             (kit / relative).parent.mkdir(parents=True, exist_ok=True)
@@ -295,6 +296,10 @@ class InstallUpdateTests(unittest.TestCase):
         helper = Path(manifest["root"]) / "harness" / "StructurizrIndex.java"
         self.assertEqual(digest(ROOT / "harness" / "StructurizrIndex.java"), manifest["files"][str(helper)])
         self.assertEqual(digest(helper), manifest["files"][str(helper)])
+        pool = Path(manifest["root"]) / "extensions" / "architrave-native" / "pool_replenishment.mjs"
+        self.assertEqual(digest(ROOT / "extensions" / "architrave-native" / "pool_replenishment.mjs"),
+                         manifest["files"][str(pool)])
+        self.assertEqual(digest(pool), manifest["files"][str(pool)])
         (kit / "harness" / "StructurizrIndex.java").unlink()
         with mock.patch.object(self.module, "trusted_user_state_root", return_value=state), \
                 self.assertRaisesRegex(self.module.InstallerError, "StructurizrIndex.java"):
