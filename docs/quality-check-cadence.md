@@ -7,8 +7,11 @@ guidance and advisory read/search loop detection. Retained `pre-tool-use`
 commands return `{}` without reading or changing old declarations, including
 when their requirements file has moved. They do not grant permission or prove
 delivery; normal host permissions, owner stops and truthful verification remain.
-Use `tasks.md` for current work. Do not recreate SPEC.md or repair old evidence
-just to close a turn.
+Use the selected [lifecycle state](lifecycle-state.md) for current work.
+Import `tasks.md` once at a reconciled ownership boundary; after selection it
+is historical input or a read-only generated view, not another writer.
+Malformed selected state never falls back to another task source. Do not
+recreate SPEC.md or repair old declarations just to close a turn.
 
 Architrave does not install or refresh automatic PostToolUse quality commands.
 **Executable logic remains:** profile/config validity, existing configured
@@ -22,8 +25,9 @@ python gates\gate_runner.py quality-gate
 ```
 
 Run after relevant config, referenced design JSON or configured product-copy
-changes, and final integration. Retain actual exit/output proof; mandatory
-failure blocks completion. Use the supported Python interpreter/native paths.
+changes, and final integration. Retain actual exit/output proof. A required
+failure holds dependent acceptance, not an honest report or independent work.
+Use the supported Python interpreter/native paths.
 Targeted build/test and configured verification remain required, not full suites
 each turn. Honor an owner's no-CI directive; local evidence is not a hosted run.
 
@@ -43,10 +47,11 @@ to that installed kit's skill and canonical lead paths. It does not inject the
 whole contract, submit a prompt, start a board, change permissions or write
 state. The default agent loads details on demand.
 
-For non-trivial direct or coordinated work the lead uses tasks.md and opens
-one tasks board when available (`docs/program-board.md`). Read-only/trivial work
-and assigned children/reviewers do not start recursive boards. An unavailable
-canvas is reported, not replaced with invented observations or an approval gate.
+For non-trivial direct or coordinated work, the lead opens and reads one scoped
+[board](program-board.md) when available. It reads the same lifecycle revision
+as scoped agent context. Read-only/trivial work needs no board, and assigned
+children/reviewers reuse the parent's scope. Report an unavailable canvas
+without inventing observations or blocking independent authorized work.
 
 ## Automatic repeated-investigation detection
 
@@ -102,17 +107,15 @@ prove the packaged detector and protocol, not live-host loading or agent recover
 
 ## Legacy explicit delivery checks (not registered as hooks)
 
-The following describes the retained optional `delivery-audit` commands and
-their historical completion policy. It is not the current task workflow, does
-not run automatically, and is not required for `task_complete`.
+The retained `delivery-audit` and `requirements --done --delivery-session`
+commands check only explicitly selected legacy work. They do not run
+automatically, change canonical task progress or gate `task_complete`.
 
-The adapter locates the declaration only at the current session's
+The legacy checker locates the declaration at the named session's
 `<COPILOT_HOME>/session-state/<uuid>/files/architrave-delivery.json`;
-`COPILOT_HOME` defaults to `~/.copilot`. File presence declares non-trivial
-work. There is no `active=false` escape: both `prepared` and `sealed`
-`architrave.delivery.v1` reports reach `delivery_check.check_session(repo, uuid)`.
-Completion of active work requires current accepted sealed evidence. This is
-an evidence artifact, not another requirements ledger.
+`COPILOT_HOME` defaults to `~/.copilot`. The report is an evidence artifact,
+not another task ledger or an authorization grant. A prepared report is
+not accepted delivery, and an `active=false` flag cannot make it so.
 
 New declarations carry explicit source/dependency paths. Closure via
 `requirements --done --delivery-session <uuid>` checks that slice and its relevant
@@ -121,47 +124,27 @@ Relevant config/docs and source drift still invalidate evidence. Legacy declarat
 without source paths retain full-repository freshness. Unchanged amendments can
 retain per-REQ evidence and original owner cutoffs, but never aggregate review.
 
-The checker may retire a sealed scope only with `sealed_at`, a verified
-digest-bound reviewer PASS and a later actual `session.task_complete` event.
-A new non-trivial declaration archives that completed report; active declarations
-cannot be overwritten. An earlier unrelated completion or an author-written
-inactive flag cannot retire prepared/unreviewed work.
-For later read-only follow-ups the hook accepts ordinary nonempty summaries;
-legacy follow-up labels are optional, not another completion prerequisite.
-It still rejects recorded edits after original completion. It does not rerun historical acceptance merely due to
-unrelated checkout churn. Explicit delivery checks still revalidate all bound
-evidence; the hook-only exception grants no new delivery acceptance or authority.
+Legacy declaration retirement still uses sealing time, a verified digest-bound
+reviewer PASS and a later actual `session.task_complete` event. A new explicit
+declaration may archive the completed report, not overwrite active work.
+The host event is evidence read by the legacy command, not a registered hook.
+Ordinary read-only follow-ups have no completion-hook summary requirement.
 
 An active declaration can instead use `delivery-audit --pause blocked|waiting|handoff`
 with a one-line reason and actual `--evidence` files. This is an honest non-delivery
-terminal, never acceptance. The hook requires the exact printed non-delivery summary
-and unchanged source/owner/evidence identities, so a successful-delivery summary
-cannot accompany a pause. Automatic reminders leave it paused. `--resume` is a
+terminal, never acceptance. The explicit `--completion-summary` command checks
+the source, owner and evidence bindings before emitting a non-delivery summary.
+Automatic reminders leave the scope paused. `--resume` is a
 deliberate same-scope transition; changed scope requires a newer owner-bound amendment.
 `--seal` alone cannot escape a pause. See `docs/delivery-authenticity.md` for fields
 and limits; no state transition changes host permissions or repository REQ status.
 
-No declaration returns `{}` without importing the checker. An existing
-malformed/unreadable report, missing or stale required evidence (including
-scoped board observation), or import/checker failure denies `task_complete`
-with `permissionDecision: "deny"` and `permissionDecisionReason`. Failures name
-the operation and exception type/OS error code without echoing raw inputs or
-exception messages that might contain secrets. Accepted evidence returns `{}`,
-not `allow`: normal host permissions still apply. The hook never denies
-unrelated tools, treats summary text as delivery evidence, rewrites results, logs
-prompts, grants permission or edits global user configuration.
-
-This is a **scoped acceptance barrier, not complete enforcement**. It cannot
-ensure every non-trivial task self-declares, prevent an agent with file access
-from forging/removing local evidence, or govern a host that skips completion
-tools or disables hooks. Copilot command errors fail closed for `preToolUse`,
-but **command timeouts fail open**, including policy hooks; warnings do not
-constitute acceptance. No `agentStop`/`subagentStop` forced-continuation loop,
-generic PostToolUse quality polling or automatic permission approval is used.
-Retain explicit verification and the `requirements --delivery-session` boundary.
-Explicit edit events can expose renewed mutation after completion; arbitrary
-shell effects and undeclared work are not inferred. A read-only summary is a
-claim constrained by observed events, not a permission barrier around every tool.
+Missing or stale required evidence, including scoped board observation in a
+legacy declaration, can fail that explicit delivery check. Report the failed
+evidence and check only the affected legacy scope; never rewrite historical
+evidence or recreate a declaration to unblock an ordinary turn. The checker
+does not infer arbitrary shell effects, authenticate owner authority or grant
+host permission. Keep the explicit check distinct from behavioral acceptance.
 
 ## Host compatibility
 
@@ -177,10 +160,12 @@ installed stanza/skill guidance without a claimed completion barrier.
 Copilot expands `${PLUGIN_ROOT}` in the packaged `bash`/`powershell` command
 paths before invocation. These are interpreter commands, not new shell
 entrypoint files or guessed cache paths. Python must already be available;
-the adapter never installs it. Plugin load, host hook support and actual
-fresh-session bootstrap must be checked on the target host after installation.
-Protocol-shaped subprocess checks and explicit checker-result unit tests prove
-adapter behavior only, not live-host loading or provider execution.
+the adapter never installs it. Plugin load, host hook support and actual fresh-session bootstrap must be
+checked on the target host when qualifying a release. Record the candidate
+source identity, the selected plugin directory and file identities on disk,
+and the fresh host session's observed bootstrap and loaded guidance separately.
+Protocol-shaped subprocess checks prove adapter behavior, not live-host
+loading, a refresh of older sessions or provider execution.
 
 Hook output contract rechecked 2026-11-09 for `postToolUse`/`additionalContext`;
 other compatibility sources checked 2026-10-29:

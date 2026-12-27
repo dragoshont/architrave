@@ -20,6 +20,8 @@ scoped agent context read the same revision without model-generated factual fiel
 Preserve the owner's requests and corrections and verify actual behavior. The obsolete
 SPEC/REQ completion barrier is retired; automatic loop detection remains.
 Do not create a SPEC, delivery declaration or extra approval stage to close a turn.
+Malformed selected state fails explicitly rather than falling back to another
+task source.
 
 The requirements/Run tools below are retained for explicitly selected legacy
 workflows. They are not the current default or a `task_complete` prerequisite.
@@ -63,6 +65,9 @@ opening or refreshing the board never calls a model. It ships through the
 existing installer, with a self-contained browser export and no separate plugin
 or frontend build. See [dashboard usage](docs/dashboard.md).
 
+**Explicit legacy requirements workflow.** This table describes the opt-in
+requirements file and gate, not the canonical lifecycle or its completion policy.
+
 | Stage | What the file records | What the gate enforces |
 |---|---|---|
 | **Research** | Evidence rows: question, source, claim, author, status, reviewer | A supported claim has a reviewer other than its author. Web sources carry a retrieval date. `<repo>@<commit>:<path>` sources must resolve in a configured local checkout. They fail as stale once that file changes, but only when the checkout's HEAD contains the cited commit; otherwise freshness is reported as unverified |
@@ -91,8 +96,8 @@ After verified completion, ordinary nonempty read-only replies need no special
 summary prefix. Recorded repository edits still require a newer owner-bound scope;
 active work and the exact first non-delivery termination keep their strict checks.
 
-**What is demonstrated and what is not.** In a live run on a multi-repository
-program, a coordinator committed the lane table, reused existing sessions, and
+**Historical legacy-run evidence.** In a live run on a multi-repository program,
+a coordinator committed the lane table, reused existing sessions, and
 dispatched lanes through the Copilot app. One child session delivered and
 passed independent review, and that whole chain is recorded in the program
 ledger. The gate caught a real file-ownership conflict and short session IDs.
@@ -107,9 +112,9 @@ integrated source, and publication reports the actual feature PR separately
 from review and runtime readiness. These are instruction changes, not new hooks
 or approval stages; unavailable credentials do not make written code unfinished.
 
-**1.0.5.** Retires SPEC/REQ completion blocking, including a compatibility no-op
-for retained hook commands. The board reads tasks.md without requiring a SPEC or
-REQ selection, and the lead/skill follow that same task source. Historical
+**1.0.5.** Retired SPEC/REQ completion blocking, including a compatibility no-op
+for retained hook commands. At that release the board and lead switched to
+tasks.md; the later lifecycle API superseded it as the task source. Historical
 evidence stays unchanged. Normal host permissions and owner stops still apply.
 Worker guidance now separates preparation, ownership-held, implementation,
 checking and handback. A bounded standalone-shell-wait advisory discourages
@@ -174,10 +179,10 @@ handover for continuing on another machine is #39. See the
 Development follows the [case-by-case loop](knowledge/execution-policy.md#development-loop):
 acceptance/design, implementation, focused checks and authorized scoped commit.
 Material specification ambiguity stays held for sidebar research while
-independent cases continue; a sourced, owner or tournament decision is recorded
-as a REQ correction before release.
+independent cases continue; a sourced decision is recorded as a task correction
+before releasing the affected hold.
 All in-scope cases must be code ready before two independent final sidebar
-reviews by default; accepted findings become REQ corrections routed to fresh
+reviews by default; accepted findings become task corrections routed to fresh
 implementers and are resolved before authorized deployment. Recover that phase after interruptions.
 Ground blocking restrictions in owner direction, applicable policy or evidence;
 do not promote agent assumptions into requirements or bypass real holds.
@@ -189,25 +194,19 @@ Permission and qualification holds still block their dependent operations and
 delivery acceptance, not independent source review.
 Review routing and deployment technology come from the task, not a global default.
 
-1. **Specify.** The request becomes REQ rows in `SPEC.md`: id, requirement,
-   testable acceptance, owner, status. A bounded task needs one to three rows;
-   read-only questions and one-line edits are exempt.
-2. **Build and trace.** Commits, child kickoffs, hand-offs and reports name
-   their REQ ids. When you change your mind, the change is recorded as a typed
-   correction row (`add`, `revise`, `retract`, `supersede`, `narrow`) before the
-   agent acts on it, so it survives context compaction and session restarts.
-3. **Finish the code, then perform required review.** Task statuses are **Not started**,
-   **Started** and **Code ready**. Mark a feature Code ready when its
-   implementation is finished, without waiting for review. When the owner or risk
-   policy requires review, review the complete feature set together only after all
-   feature code is ready, not feature by feature.
-   `python gates/gate_runner.py requirements --done` checks the final evidence
-   and review; Code ready alone does not pass that check.
-4. **Hand off.** The `## Handoff` note (Next, Failed approaches, Verify) lets a
-   fresh session resume in minutes without retrying dead ends.
+1. **Specify.** Record the original request, bounded tasks and observable
+   acceptance in the [lifecycle API](docs/lifecycle-state.md). Import existing
+   `tasks.md` once at a reconciled ownership boundary; never dual-write it.
+2. **Build and trace.** Name stable task IDs in commits, assignments and
+   handoffs. Record scoped corrections before acting on changed acceptance.
+3. **Finish the code, then review.** Record written implementation as
+   **Code ready** without waiting for review. Keep focused checks, independent
+   review, permission and runtime evidence separate from progress.
+4. **Resume.** Read scoped `state context` and observed host activity; recover
+   the current case, phase, holds and next action without replaying the transcript.
 
 See the [full capability set](#full-capability-set) and the plain-language
-guide to [long programs](docs/long-programs.md).
+guide to [explicit legacy requirements programs](docs/long-programs.md).
 
 **Session delivery audits.** `architrave-review` can assess explicitly selected
 real Copilot sessions or a turn, including sessions without Architrave. The
@@ -221,17 +220,17 @@ For an explicitly owner-approved change, the existing lead can apply
 keep integration ownership, execute the next missing outcome, isolate genuine
 blockers and observe subsequent work. This is instruction-driven host steering,
 not an automatic watchdog or permission override.
-Declared canonical Runs now require a shared finite recovery window after
+Explicit legacy canonical Runs require a shared finite recovery window after
 milestone-free churn; labels, path touches and task/lane renames do not replenish
 it. Direct host tools are not covered by that admission control. Copilot context
-work reuses native compaction and selected SPEC/Handoff retrieval, while audits
+work reuses native compaction and scoped lifecycle context, while audits
 report compaction consumption separately from ordinary calls.
 Specification guidance and independent review require owner-goal coverage,
 discriminating observable acceptance and explicit row-to-detail bindings, not
 an execution diary or a passing-test substitute for the requested behavior.
 
-Native work selects an explicit Run and exact REQ corrections rather than loading
-all history. Explicit `global` rules remain current; ambiguous legacy targets
+The optional Run bridge selects an explicit Run and applicable legacy corrections
+rather than loading all history. Explicit `global` rules remain current; ambiguous legacy targets
 remain visible but cannot grant permissions. Managed cross-run scratch selection
 is rejected, and selected source citations are checked against HEAD, index and
 worktree. Same-run resume retains evidence with existing binding checks. These
@@ -242,10 +241,10 @@ instructions or the [optional repo profile](knowledge/learning-loop.md#repo-prof
 ## Delivery authenticity and default-session startup
 
 The Copilot plugin adds a small session-start pointer to Architrave, not a full
-crew of always-loaded instructions. Current work is tracked in tasks.md; the
-tasks board shows its actual progress and is opened when available.
-Read-only questions, trivial edits and assigned child reviewers do not create
-another coordinator or require a declaration.
+crew of always-loaded instructions. For non-trivial work the lead opens and
+reads one available board from the selected state, including for direct work.
+It is not an approval gate. Read-only questions and trivial edits need no board
+or sidebar session; assigned children and reviewers reuse their parent's scope.
 Its read/search hook automatically nudges repeated unchanged investigation;
 it does not run quality checks after every tool or force continuation.
 
@@ -314,7 +313,11 @@ worktrees and non-overlapping ownership. A brief assignment needs an objective,
 owned scope, relevant context, and expected result. Add acceptance checks,
 explicit budgets, and recovery detail when the task or risk needs them.
 Children return compact results, not their entire transcripts.
-The default is at most three active children, one level deep; `workers.maxParallel` raises it to at most twenty. Multi-component programs (`components` with two or more entries) must configure a repository `requirements` file; the components gate fails without it. The file is a REQ table with acceptance, typed corrections and a `## Handoff` note. `requirements --claim REQ-1 --owner lane` writes ownership (commit before dispatch); `--done` checks acceptance; `--handoff --expect <predecessor-sha>` checks committed handoff state and successor ancestry. Claims use a single coordinator writer, not a cross-branch lock. Plain-language guide: [docs/long-programs.md](docs/long-programs.md).
+The default is at most three active children, one level deep;
+`workers.maxParallel` raises it to at most twenty. The lifecycle coordinator
+owns the selected state and records bounded claims and scoped evidence through
+its API; children reuse that scope. For the explicit legacy requirements
+workflow, see [the committed ledger and handoff guide](docs/long-programs.md).
 
 On hosts with app-native session controls, the lead can create child sessions,
 send them instructions, receive results, and inspect their status. In the
@@ -325,7 +328,7 @@ In a CLI, Architrave uses native subagents when available.
 Work that follows one continuous trace or touches the same files stays direct.
 Model and reasoning choices remain in your host settings.
 
-For cross-repository programs in the Copilot app, one committed `## GHC
+For the explicit legacy requirements workflow in the Copilot app, one committed `## GHC
 Scheduler` lane table in the requirements ledger holds repo/project, branch,
 push target, REQ dependencies, session/assignment IDs, state and owner-only
 decisions. The lead
@@ -390,9 +393,9 @@ and does not add a daemon or polling loop. Each CTO pass:
 
 - measures progress against each program's real goal, such as a game observed
   rendering, and treats commits, audits and status messages as activity only;
-- runs `requirements --handoff` so each program keeps one committed ledger,
-  and checks that every finished task has its gates, one independent review
-  and recorded evidence;
+- checks the governing acceptance and recorded evidence for each claimed
+  outcome; `requirements --handoff` applies only to an explicitly selected
+  legacy requirements program;
 - compares what sessions said they did with commits and evidence, and flags
   claims without proof or promised steps never taken;
 - spots loops (the same failure, audit or message repeated) and breaks them
@@ -412,8 +415,8 @@ and does not add a daemon or polling loop. Each CTO pass:
   owners, sending at most one message per session per pass.
 
 It never edits code. Each pass ends with a table per program and an owner
-queue. Committed requirements and Handoff notes are the shared state across
-worktrees and branches; host session messages steer live work. See
+queue. Use selected lifecycle state and observed host activity for current work;
+committed requirements and Handoff notes apply to explicit legacy work. See
 [`agents/cto.agent.md`](agents/cto.agent.md).
 
 ## See what is happening
@@ -425,13 +428,13 @@ extensions and canvases:
 
 | Panel | What it shows |
 |---|---|
-| **Program board** | A compact side-panel view of current ledger REQs and cumulative session history, with lane squares, tokens, context and minutes. It separates artifact identity, review execution, structural checks and completion acceptance; labels working-tree bytes, static snapshots and observation cutoffs; and preserves full names/values in print. The lead starts it for every non-trivial task; watched boards refresh every two minutes — [docs](docs/program-board.md). |
+| **Program board** | Scoped tasks, progress, holds and evidence from the selected lifecycle revision, with optional host observations. Open and read one when available for non-trivial work; it is neither an approval gate nor proof of acceptance — [docs](docs/program-board.md). |
 | **Session companion** | Session activity, host-reported model and effort, context usage, and expandable SDK subagent rows with names, roles, assigned work, and lifecycle status. App-native child-session rows are not yet exposed by the host integration. |
 | **Route Ribbon** | Run snapshots showing the route, workstreams, blockers, stops, retries, and evidence, with completed work kept separate from verified product results. |
 
 Session companion and Route Ribbon are extension canvases; the Route Ribbon
-needs an adopted Run. The Program board needs only a requirements file with a
-lane table and local session logs.
+needs an adopted Run. The Program board reads selected lifecycle state; legacy
+requirements and session-log views are optional compatibility paths.
 
 The session companion observes host events without recurring model calls.
 It follows the host theme, supports keyboard navigation and reduced motion,
@@ -723,7 +726,8 @@ requires permission for the target and operation.
 Everything Architrave ships, grouped by area. Paths point at the source of truth.
 
 ### Specification and requirements
-- Requirements file with REQ rows (id, requirement, acceptance, owner, status, evidence), typed correction rows and a Handoff note — `kit/examples/requirements.md`, `SPEC.md` default or config `requirements`.
+- Canonical lifecycle API for tasks, criteria, corrections, claims and evidence — `docs/lifecycle-state.md`.
+- Explicit legacy requirements: REQ rows, typed corrections and a Handoff note — `kit/examples/requirements.md`, `SPEC.md` default or config `requirements`.
 - `requirements` gate: validates Not started, Started and Code ready task progress, testable acceptance, typed corrections and Handoff; historical status spellings remain readable. `--claim <ids> --owner <lane>` records ownership without starting a Not started task and refuses conflicting or finished work; `--done` checks final evidence and review after the code is ready. `--handoff` rejects uncommitted requirements or newer local SDD progress and warns about sibling scratch; optional `--expect <predecessor-sha>` rejects stale successor history — `gates/gate_runner.py`.
 - `checks` and `quality-gate` validate the requirements file whenever one exists, and `components` fails a multi-component program without one — `gates/gate_runner.py`.
 - Run v2 binds tasks to REQ ids, records claims as events and refuses completion before the bound code is ready and the final review is present — `harness/architrave_runtime.py`, `docs/runtime-v2.md`.
@@ -732,16 +736,16 @@ Everything Architrave ships, grouped by area. Paths point at the source of truth
 - YAGNI ladder as a gate: delete, reuse, platform feature, then the smallest new code — `knowledge/yagni.md`.
 
 ### Supervision and multi-session work
-- One lead owns integration; children get an objective, owned scope, REQ ids and expected result, and return compact results — `agents/architrave.agent.md`, `knowledge/execution-policy.md`.
+- One lead owns integration; children get an objective, owned scope, task IDs and expected result, and return compact results — `agents/architrave.agent.md`, `knowledge/execution-policy.md`.
 - Child cap `workers.maxParallel` (default 3, up to 20), depth one, exclusive mutable ownership, enforced in the runtime and native dispatch — `harness/architrave_runtime.py`, `extensions/architrave-native/bridge.mjs`.
 - App-native child sessions in the Copilot app, native subagents in CLIs; never shells out to another agent harness — `harness/platform_launch.py`.
 - Component map: one writer per component repository, push only to its own repo, never upstream, service tests before UI tests — `gates/gate_runner.py components`, `kit/examples/coordination.architrave.json`.
 - Multi-repository lanes: native batch and Run claims are single-repository, so a program runs one writer session per component repository from one ledger; resolve each branch's effective push target before writing, confirm a child can run its commands and read its ledger before assigning it, and serialize heavy builds against the free-disk floor — `knowledge/execution-policy.md`.
-- Cross-repository GHC coordination: the lead's behavior uses the committed requirements lane table to enforce REQ dependencies, unique claims, mutable-path ownership, worker cap, preflight, build-slot admission and restart reconciliation; host session APIs remain owned by GHC.
+- Explicit legacy GHC coordination: the committed requirements lane table records REQ dependencies, claims and session identity; the host still owns session APIs.
 - Intent and recovery: typed, acknowledged narrowing; source-verified evidence; context-budget handoff; per-stream remaining work from the lane table; superseded sessions are never silently restarted.
 - Destination preflight: a child verifies repository, workspace and branch before writing — `skills/architrave-work/SKILL.md`.
 - Repeated-failure stop: the same failure fingerprint twice without new evidence stops the lane; a stalled primary criterion blocks unrelated new tasks — `harness/architrave_runtime.py` (`STALLED_PRIMARY_CRITERION`).
-- Coordinator rotation into a fresh session seeded from the requirements file, not the transcript — `knowledge/execution-policy.md` (Lead detail).
+- Coordinator handoff uses scoped lifecycle context and observed ownership, not the transcript — `knowledge/execution-policy.md`.
 - CTO role for an established stall, scope or budget decision, a feasibility reset with a finite evidence window, or owner-requested cross-session program oversight on a host-owned schedule — `agents/cto.agent.md`, `skills/architrave-cto/`.
 
 ### Durable Runs and recovery
@@ -768,7 +772,7 @@ Everything Architrave ships, grouped by area. Paths point at the source of truth
 - Host-owned semantic and tournament review guidance — `harness/architrave_cli.py semantic-review` and `tournament-review` emit advisory instructions; `--execute` refuses with `NATIVE_HOST_REQUIRED` instead of launching another agent CLI.
 - Material option decisions can consume an observed, task/source-bound native analyst artifact through `feasibility-record --comparison-ref`. The existing finite window and consumed allowance survive retries; imported JSON remains advisory and does not authorize a decision — `knowledge/runtime-v2.md`.
 - Application legibility: health, release and deployment checks against the deployed artifact — `harness/legibility.py`, `docs/application-legibility.md`.
-- Explicit quality cadence rather than post-edit hooks, plus the narrow default-session bootstrap and declared-completion check — `docs/quality-check-cadence.md`.
+- Explicit quality cadence, compact Copilot startup guidance and an advisory repeated-investigation detector; no registered completion gate — `docs/quality-check-cadence.md`.
 
 ### Specialist roles and grounding
 - Fourteen roles: Architrave, CTO, Product Research, Operations UX, UX Architect, UI Visual, Platform Design, Service Architect, Backend Planner, Backend Implementer, Infra Engineer, Runtime Observer, Tournament Analyst and Adversarial Judge — `agents/`.
