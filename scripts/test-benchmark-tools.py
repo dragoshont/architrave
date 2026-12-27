@@ -316,6 +316,101 @@ class JudgeSecurityTests(unittest.TestCase):
         self.assertFalse(JUDGE.judge_gate_eligible("observed-vendor", {**metadata, "tool_requests": 1}, judgment))
 
 
+class BenchmarkSchemaTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.config_path = ROOT / "benchmarks/scenarios.json"
+        self.config = json.loads(self.config_path.read_text(encoding="utf-8"))
+
+    def validate(self, path: Path) -> subprocess.CompletedProcess[str]:
+        npx = shutil.which("npx")
+        if npx is None:
+            raise RuntimeError("npx is required for offline benchmark schema checks")
+        return subprocess.run(
+            [npx, "--yes", "ajv-cli@5", "validate",
+             "-s", str(ROOT / "benchmarks/scenarios.schema.json"), "-d", str(path)],
+            cwd=ROOT, capture_output=True, text=True, timeout=30,
+            env={**os.environ, "npm_config_offline": "true", "npm_config_update_notifier": "false"},
+        )
+
+    def test_actual_scenarios_conform_to_schema(self) -> None:
+        result = self.validate(self.config_path)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+    def test_current_identity_requires_all_fields_and_valid_values(self) -> None:
+        invalid_values = (
+            ("source_commit", "a" * 39),
+            ("source_commit", "g" * 40),
+            ("source_commit", 1),
+            ("plugin", ""),
+            ("plugin", 1),
+            ("load_method", ""),
+            ("load_method", None),
+            ("installed_plugin", False),
+        )
+        mutations = [(field, None, "required") for field in self.config["matched"]["current_architrave"]]
+        mutations.extend((field, value, "pattern" if field == "source_commit" and isinstance(value, str)
+                          else "minLength" if value == "" else "type")
+                         for field, value in invalid_values)
+        with tempfile.TemporaryDirectory(prefix="benchmark-schema-") as directory:
+            path = Path(directory) / "scenarios.json"
+            for field, value, keyword in mutations:
+                with self.subTest(field=field, value=value, keyword=keyword):
+                    config = json.loads(json.dumps(self.config))
+                    identity = config["matched"]["current_architrave"]
+                    if keyword == "required":
+                        del identity[field]
+                    else:
+                        identity[field] = value
+                    path.write_text(json.dumps(config), encoding="utf-8")
+                    result = self.validate(path)
+                    output = result.stdout + result.stderr
+                    self.assertEqual(1, result.returncode, output)
+                    self.assertIn("instancePath: '/matched/current_architrave", output)
+                    self.assertIn(f"keyword: '{keyword}'", output)
+
+    def test_unknown_matched_and_identity_fields_are_rejected(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="benchmark-schema-") as directory:
+            path = Path(directory) / "scenarios.json"
+            for scope in ("matched", "current_architrave"):
+                with self.subTest(scope=scope):
+                    config = json.loads(json.dumps(self.config))
+                    target = config["matched"] if scope == "matched" else config["matched"][scope]
+                    target["unexpected"] = True
+                    path.write_text(json.dumps(config), encoding="utf-8")
+                    result = self.validate(path)
+                    output = result.stdout + result.stderr
+                    self.assertEqual(1, result.returncode, output)
+                    self.assertIn("keyword: 'additionalProperties'", output)
+                    self.assertIn("additionalProperty: 'unexpected'", output)
+
+    def test_identity_is_optional_and_installed_plugin_can_be_a_string(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="benchmark-schema-") as directory:
+            path = Path(directory) / "scenarios.json"
+            for installed_plugin in (None, "1.2.2"):
+                with self.subTest(installed_plugin=installed_plugin):
+                    config = json.loads(json.dumps(self.config))
+                    if installed_plugin is None:
+                        del config["matched"]["current_architrave"]
+                    else:
+                        config["matched"]["current_architrave"]["installed_plugin"] = installed_plugin
+                    path.write_text(json.dumps(config), encoding="utf-8")
+                    result = self.validate(path)
+                    self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+    def test_legacy_and_non_matched_configs_still_conform(self) -> None:
+        for filename in ("routing-scenarios.json", "domain-host-cases.json"):
+            with self.subTest(filename=filename):
+                result = self.validate(ROOT / "benchmarks" / filename)
+                self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        config = dict(self.config, version=1)
+        del config["matched"]
+        with tempfile.TemporaryDirectory(prefix="benchmark-schema-") as directory:
+            path = Path(directory) / "scenarios.json"
+            path.write_text(json.dumps(config), encoding="utf-8")
+            result = self.validate(path)
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+
 class BenchmarkExecutionTests(unittest.TestCase):
     def test_routine_scenarios_do_not_require_optional_process_artifacts(self) -> None:
         config = json.loads((ROOT / "benchmarks/scenarios.json").read_text(encoding="utf-8"))
