@@ -155,8 +155,7 @@ failure mode has been qualified.
 Native Windows and macOS are
 the 1.0 targets; WSL2 is not. The work makes CLI-created Runs honor the configured autonomy and mutation-policy
 defaults, reports each Run's execution, holds and one next action from
-canonical state (a conservative, best-effort mirror of `task-start`, which stays
-authoritative), bounds native dispatch stages, and adds continuation and
+canonical state, bounds native dispatch stages, and adds continuation and
 handoff guidance. Recovery retains uncertain ownership instead of treating an
 empty listing as proof of absence. Attempts carry an identity; preflight shares
 one deadline, abort signals are honored, and uncertain admissions reserve
@@ -826,7 +825,7 @@ Everything Architrave ships, grouped by area. Paths point at the source of truth
 ### Durable Runs and recovery
 - Run v2 state machine with API-owned state, authenticated event log, checkpoints and a rolling recovery snapshot; phase and status views are projections — `harness/architrave_runtime.py`, `knowledge/runtime-v2.md`.
 - Runs created from the CLI (`run`, the `create` alias and the `architrave_cli.py runtime` wrapper) apply the same configured autonomy and mutation-policy defaults as `RunStore.create`. An explicit flag overrides only its own field, an explicit list replaces the configured one, and repeated flags accumulate. `migrate-v1` is the exception for scope: it always creates an advisory-only Run, so a legacy summary cannot gain authority, while it still takes the configured allow and confirmation lists — `harness/architrave_runtime.py`.
-- `status` reports `execution` (lease-backed records, kept separate from host execution, which stays `UNKNOWN`), owner-required `holds`, and exactly one `nextAction` derived from canonical state. It is a reading, not an executor: `task-start` stays authoritative, and there is no daemon, polling or forced continuation — `harness/architrave_runtime.py`, `knowledge/runtime-v2.md`.
+- `status` reports `execution` (lease-backed records, kept separate from host execution, which stays `UNKNOWN`), owner-required `holds`, and exactly one `nextAction` derived from canonical state. The status snapshot uses the same ordered admission predicate as `task-start`; the latter remains authoritative under the Run lock with actual caller inputs and trusted target observations. Status does not dispatch — `harness/architrave_runtime.py`, `knowledge/runtime-v2.md`.
 - Task graph with dependencies, WorkPackets, worker completion recorded separately from task PASS, objective versioning, primary criterion and milestones — `harness/architrave_runtime.py` (`task-add`, `primary-set`, `criterion-set`, `milestone-advance`, `objective-replace`).
 - `WAITING_EXTERNAL` checkpoints for human sign-in, approvals and external systems, resolved only by trusted actors — `knowledge/runtime-v2.md`.
 - Default-deny mutation: infrastructure and runtime changes need scoped grants, target attestation, receipts, reconciliation of uncertain side effects and live verification — `harness/architrave_runtime.py` (`policy-check`, `reconcile-side-effect`, `target-attest`).
@@ -836,7 +835,7 @@ Everything Architrave ships, grouped by area. Paths point at the source of truth
 - Long-build runtime guidance — `docs/longbuild.md`.
 
 ### Native host bridge (Copilot)
-- `architrave_native_dispatch` and `_batch` (2–20 pre-decomposed packets, capped by `workers.maxParallel`, default 3) dispatch bounded WorkPackets through the joined host with owner binding, child limits, source binding and REQ acceptance in the kickoff. Preflight shares one fixed 30 s bound; later stages use the lease deadline and reserve cleanup time. Abort signals produce explicit failures; uncertain admissions retain capacity. Cancellation and removal confirmations are distinct; a timeout alone proves neither. Batch packets fail independently — `extensions/architrave-native/bridge.mjs`.
+- `architrave_native_dispatch` and `_batch` (2–20 pre-decomposed packets, capped by `workers.maxParallel`, default 3) dispatch bounded WorkPackets through the joined host with owner binding, child limits, source binding and REQ acceptance in the kickoff. Preflight shares one fixed 30 s bound; admission and observation are lease-bounded, then cleanup, Run persistence and bridge close each get a separate 5 s budget. Abort signals produce explicit failures; uncertain admissions retain capacity. Cancellation and removal confirmations are distinct; a timeout alone proves neither. Batch packets fail independently — `extensions/architrave-native/bridge.mjs`.
 - `architrave_native_status`, `_cancel` and `_recover` use actual ownership, never fabricated results. Recovery preserves an unresolved attempt and rejects replacement with `NATIVE_RECOVERY_PENDING`; an empty, failed or ambiguous listing does not prove absence. After restart the joined host can recover an exact persisted owner or uniquely identified attempt, persist that binding, and confirm cancellation and removal separately. Unknown cleanup remains blocked and counts against capacity. Transport regression evidence is not live supported-host qualification.
 - `architrave_native_gate` runs stored commands or observes configured workflows bound to the source, task and objective; `architrave_native_review` runs one fresh source-bound semantic review and admits only observed results — `docs/native-semantic-review.md`.
 

@@ -13,6 +13,11 @@ Releases at or before **v0.8.12** are on the
   a direct original owner message exactly matching the printed
   `ARCHITRAVE-IMPROVEMENT-APPROVAL v1` statement. `--by` and `--owner-approved`
   no longer authorize approval; the bound after check is rerun before recording it.
+- Run `status` now uses the same ordered admission predicate as `task-start`
+  rather than a best-effort subset. The snapshot is read-only and `task-start`
+  remains authoritative under the Run lock.
+- Native dispatch gives host cleanup, Run persistence and bridge close separate
+  5 s recovery budgets after lease-bounded admission and observation.
 
 ## 1.2.2 (2026-11-12)
 

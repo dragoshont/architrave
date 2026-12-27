@@ -159,6 +159,16 @@ stopped, done; the requirements gate enforces single live REQ/path owners,
 
 ## Corrections
 
+**2026-12-27 historical correction (C-96 and C-97).** C-96's
+best-effort-subset description no longer applies: `status` and `task-start`
+use the same ordered admission predicate. `status` is a lock-free snapshot;
+`task-start` remains authoritative under the Run lock and has caller inputs and
+trusted target observations that `status` cannot supply. C-97's shared
+post-observation budget description is superseded: one 30 s preflight bound
+precedes lease-bounded admission and observation, then host cleanup, Run
+persistence and bridge close each receive their own 5 s budget. These are
+source and fixture results, not live-host acceptance or a new grant.
+
 | ID | Type | Target | Change |
 |---|---|---|---|
 | C-102 | revise | REQ-95, REQ-96, REQ-97, REQ-98, REQ-99, REQ-100, REQ-101, REQ-102, REQ-103, REQ-104, REQ-105, REQ-106, REQ-107, REQ-108 | Owner direction on 2026-11-08: "code redy?", "if yes start rebview", and "and deploy install and complete work". Resume the remaining implementation. All feature code must be Code ready before the combined review begins. Then fix blocking findings, complete final checks, deploy and install on the already-authorized local target. Do not start individual feature reviews or ask again for the local installation approval. |
