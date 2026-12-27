@@ -97,7 +97,7 @@ After verified completion, ordinary nonempty read-only replies need no special
 summary prefix. Recorded repository edits still require a newer owner-bound scope;
 active work and the exact first non-delivery termination keep their strict checks.
 
-**Historical legacy-run evidence.** The [2026-10-26 Ode record](SPEC.md#corrections)
+**Historical legacy-run evidence.** The [2026-10-26 Ode record](SPEC.md#current-tasks)
 documents one Copilot app child delivery with independent review, followed by
 two small parallel interactive lanes with owner prompts and verified commits.
 Two earlier message-started lanes could not prompt the owner. That observed
@@ -734,16 +734,55 @@ the host. Architrave does not answer permission prompts or turn forwarded
 text into approval. Its scoped Run controls apply to managed operations only;
 they cannot police direct host tools or replace original owner-event provenance.
 
-| Host | Package and guidance | Host-specific behavior and qualification |
-| --- | --- | --- |
-| **Copilot CLI** | Primary package via [marketplace](.github/plugin/marketplace.json); CLI execution qualified only for the recorded trials. | [Copilot startup/read-loop hooks](hooks.json) are implemented for compatible events and advisory, never blocking. Native subagents are host tools, not app sidebar sessions. [macOS CLI trials](docs/domain-release-evidence.md#121-executed-host-experiments) used scoped host tool restrictions and observed interruption/resume, not owner-question/approval provenance or current hook loading. |
-| **Copilot app** | Primary desktop target; installed bytes do not prove loaded instructions. | Sidebar admission and results were observed in the [historical Ode run](SPEC.md#corrections). The separately installed [Run bridge](extensions/architrave-native/bridge.mjs) had a [Windows joined-host dispatch trial](docs/orchestration-audit.md#controlled-experiment-and-context-accounting); its admission controls do not cover sidebar or direct dispatch. The [canvas extension](docs/route-ribbon.md#qualification-boundaries) had session-scoped observations, not fresh published activation. Current fresh-load/wake/restart, prompt provenance, [bridge failure recovery](https://github.com/dragoshont/architrave/issues/63), [prerelease loading](https://github.com/dragoshont/architrave/issues/64) and [in-place refresh](https://github.com/dragoshont/architrave/issues/65) remain unqualified by those observations. |
-| **VS Code** | Repo-local roles are installable. | Architrave hook execution and delegation are unqualified; no Copilot app sidebar/bridge support claim. |
-| **Claude Code** | [Marketplace package](.claude-plugin/marketplace.json): installable only for this support statement. | Native agent tools may be used when available; Architrave dispatch is unqualified. No Copilot hook, joined bridge or approval-provenance integration. |
-| **Codex CLI** | [Skills package](.codex-plugin/plugin.json) with [historical public install readback](https://github.com/dragoshont/architrave/commit/fdf35cdb7fe71359dff755f10d9758f6cf7dfa66); optional [project roles](.codex/config.toml) via `--codex`. | Role/skill/MCP wiring has [fixture coverage](scripts/test-codex-runtime.py); the optional `--live` path is not implied by it. Native agent routing and authorization are not qualified by installation. No Copilot hook or joined bridge. |
-| **Codex desktop / ChatGPT** | Skills and guidance only; [desktop installation was observed without execution](docs/orchestration-audit.md#publication-and-accepted-desktop-fallback). ChatGPT loading is unqualified. | No supported Architrave desktop or ChatGPT session/admission/approval adapter; no CLI-to-desktop parity claim. |
-| **OpenCode** | No plugin; [opt-in worker adapter](harness/opencode_host.py) for a running local server. | [One historical live worktree edit](docs/orchestration-audit.md#pi-and-opencode-comparison) qualifies only that candidate-return path. Recovery and permission handling are implemented but not live-qualified by that edit. Prompts remain with OpenCode; no Architrave hook or approval adapter. |
-| **Pi** | No package or supported worker adapter. | Portable materials may be used manually; host integration is unsupported. |
+Status per capability: **Q** — Architrave behavior observed live on that host
+for the cited build only; **I** — implemented, with fixture or protocol tests
+only; **G** — installable guidance only, the host decides and enforces; **—** —
+unsupported. Installation, source presence or a passing fixture is never **Q**.
+
+| Capability | Copilot CLI | Copilot app | VS Code | Claude Code | Codex CLI | Codex desktop / ChatGPT | OpenCode |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Package and loaded guidance | Q¹ | G | G | G | I² | G³ | — |
+| [Hooks](hooks.json) (startup pointer, read-loop advisory) | I⁴ | I⁴ | I⁴ | — | — | — | — |
+| [Joined Run bridge](extensions/architrave-native/bridge.mjs) | I⁵ | I⁵ | — | — | — | — | — |
+| Managed Run admission (`workers.maxParallel`, exclusive ownership) | I⁵ | I⁵ | — | — | — | — | I⁶ |
+| Host session admission (sidebar, child sessions) | G | G⁷ | G | G | G | — | G |
+| Subagent / worker dispatch | G | G⁷ | G | G | G | — | Q⁶ |
+| Tool permission enforcement | G⁸ | G | G | G | G | G | G⁶ |
+| Owner question / approval provenance (`ask_user`) | G⁹ | G⁹ | G | G | G | G | — |
+
+1. [macOS Copilot CLI 1.0.108 trials](docs/domain-release-evidence.md#121-executed-host-experiments)
+   (28 cells, 1.2.1 candidate) ran with explicit plugin-only discovery.
+   Copilot app loading, prerelease loading ([#64](https://github.com/dragoshont/architrave/issues/64))
+   and in-place refresh ([#65](https://github.com/dragoshont/architrave/issues/65)) are unqualified.
+2. [Skills package](.codex-plugin/plugin.json), [historical public install
+   readback](https://github.com/dragoshont/architrave/commit/fdf35cdb7fe71359dff755f10d9758f6cf7dfa66)
+   and optional [project roles](.codex/config.toml) via `--codex`; role, skill
+   and MCP wiring has [disposable-home tests](scripts/test-codex-runtime.py).
+   The provider-backed `--live` path is not implied.
+3. Desktop [installation was observed without execution](docs/orchestration-audit.md#publication-and-accepted-desktop-fallback);
+   ChatGPT loading is unobserved.
+4. Copilot command-hook format, advisory and never blocking; subprocess tests
+   prove the [adapter protocol](docs/quality-check-cadence.md#host-compatibility),
+   not live loading. The Claude manifest registers no hooks.
+5. One [Windows joined-host dispatch trial](docs/orchestration-audit.md#controlled-experiment-and-context-accounting)
+   on v0.13.0; the current bridge is not re-qualified, and
+   [hang/recovery evidence](https://github.com/dragoshont/architrave/issues/63)
+   is fixture-only. Installed separately with `native-host-install`; it does
+   not govern sidebar sessions or direct host tools.
+6. [Opt-in adapter](harness/opencode_host.py) for a running local `opencode
+   serve`; [one live worktree edit on one local release](docs/orchestration-audit.md#pi-and-opencode-comparison)
+   qualifies only that candidate-return path. Pending OpenCode permissions are
+   reported, never answered; recovery is fixture-only.
+7. Coordinated sidebar children, owner prompts and verified commits were
+   observed once in the [2026-10-26 Ode run (REQ-30)](SPEC.md#current-tasks),
+   on an older build; message-started lanes could not prompt the owner.
+   Current routing, restart recovery and sustained parallelism are unqualified.
+8. The same trials observed the host enforcing target-scoped write permissions
+   with delegation tools denied; that is host behavior, not Architrave enforcement.
+9. The same trials observed zero `ask_user` calls. Architrave records owner
+   labels and grant references but does not authenticate them.
+
+Pi has no package or adapter; its integration is unsupported.
 
 No row qualifies every OS, release or permission scenario. The earlier
 [Windows checks](https://github.com/dragoshont/architrave/issues/58) and
