@@ -547,6 +547,7 @@ const tools = [
       owner_handle: { type: "string", description: "Optional retained idle owner already bound to this same canonical task/objective; never repurpose another task's context" },
       model: { type: "string", description: "Optional explicit USER-requested host model pin; omit to inherit host settings" },
       retry_hypothesis: { type: "string", description: "New bounded hypothesis required for an intentional retry without new observed evidence" },
+      routed_blocker: { type: "string", pattern: "^[0-9a-f]{64}$", description: "Exact pending blocker fingerprint from architrave_native_routes or a candidate's ownership report; routes that correction to this responsible task once. A completed dispatch also admits one actionable route itself (routedFollowUp)" },
     }, required: ["repo", "run_id", "task_id"], additionalProperties: false },
     handler: async (args, invocation) => {
       if (invocation.signal?.aborted) return result({ status: "failed",
@@ -593,7 +594,7 @@ const tools = [
         throw new Error("Existing owner must be an idle native agent in the current joined host session");
       }
       const connection = pipe({ ...input, reqs: args.reqs, retryHypothesis: args.retry_hypothesis,
-        ownerHandle: args.owner_handle });
+        ownerHandle: args.owner_handle, routedBlocker: args.routed_blocker });
       // REQ-97: the entry (recovery identity) is registered before preflight and kept until reconciled
       // whenever admission was attempted, so a late or lost host result is adopted rather than redispatched.
       const entry = { key, dispatch: true, connection, repo: input.repo, ownerHandle: args.owner_handle,
@@ -783,7 +784,7 @@ const tools = [
   },
   {
     name: "architrave_native_cancel",
-    description: "Cancel an active native WorkPacket through its actual joined host owner; no fabricated result.",
+    description: "Cancel an active native WorkPacket through its actual joined host owner; no fabricated result. Afterwards admits at most one actionable routed correction through normal dispatch (routedFollowUp).",
     parameters: { type: "object", properties: identitySchema,
       required: ["repo", "run_id", "task_id"], additionalProperties: false },
     handler: async (args, invocation) => {
@@ -817,11 +818,12 @@ const tools = [
         hostRemovalConfirmed: Boolean(entry.hostRemoved), hostTaskId: entry.hostTaskId });
     },
   },
-  ...["status", "gate", "recover"].map(action => ({
+  ...["status", "gate", "recover", "routes"].map(action => ({
     name: `architrave_native_${action}`,
     description: action === "recover" ?
-      "Recover expired/orphaned records or an explicitly named failed side-effect-free task. Optionally withdraw only obsolete native-adapter-required integration wait, never human sign-in/policy/target checkpoints. Never executes tasks or replays side effects." :
-      action === "gate" ? "Independently execute a configured test/build or installed quick gate through trusted Python, binding real source/evidence to this Run and task. Accepts no claimed result." :
+      "Recover expired/orphaned records or an explicitly named failed side-effect-free task. Optionally withdraw only obsolete native-adapter-required integration wait, never human sign-in/policy/target checkpoints. Never executes the recovered task or replays side effects. Afterwards admits at most one actionable routed correction through normal dispatch (routedFollowUp)." :
+      action === "routes" ? "Read-only misowned blocker routes derived from this Run's retained native candidates: responsible task, deduplicated reports, the admitted routed attempt, its acknowledgement, handback and gated integration. Never dispatches; direct host sessions/tools are not observed." :
+      action === "gate" ? "Independently execute a configured test/build or installed quick gate through trusted Python, binding real source/evidence to this Run and task. Accepts no claimed result. Afterwards admits at most one actionable routed correction through normal dispatch (routedFollowUp)." :
       "Render current canonical status with revision, source, active/historical workers and authenticated evidence identities.",
     parameters: { type: "object", properties: { ...identitySchema,
       ...(action === "gate" ? { recipe: { type: "string", enum: ["quick", "build", "test", "ci", "task"] },
@@ -1046,5 +1048,57 @@ tools.push({
       resultType: results.some(item => item.resultType === "failure") ? "failure" : "success" };
   },
 });
+
+// #94: when a coordinator-facing transition (a dispatch's terminal result, cancel/reconcile, recovery or a gate)
+// leaves a misowned-blocker route actionable (its READY owner is admissible and no routed attempt was tried),
+// admit that correction once through the same dispatch path, capacity checks, grants and Run start transaction.
+// Event-driven by that tool call only: no timer, no running-owner interruption, at most one follow-up per call,
+// and a follow-up never triggers another. Read-only status/routes never dispatch.
+const dispatchOnce = tools[0].handler;
+async function canonicalActionableRoutes(args, invocation) {
+  const connection = pipe(request({ repo: args.repo, run_id: args.run_id }, "routes", invocation));
+  try {
+    const reply = await bounded(connection.next(), "preflight", Date.now() + RECOVERY_MS, { signal: invocation.signal });
+    return Array.isArray(reply?.result?.actionableRoutes) ? reply.result.actionableRoutes : [];
+  } finally {
+    try { await bounded(connection.close(), "cleanup", Date.now() + RECOVERY_MS); } catch { connection.child.kill(); }
+  }
+}
+async function followActionableRoute(trigger, args, invocation, reply) {
+  let value;
+  try { value = JSON.parse(reply.textResultForLlm); } catch { return reply; }
+  if (invocation.signal?.aborted || !args.run_id) return reply;
+  const ownership = value?.result?.ownership ?? value?.candidate?.result?.ownership;
+  let routes;
+  try {
+    routes = Array.isArray(ownership?.actionableRoutes) ? ownership.actionableRoutes :
+      trigger === "dispatch" ? [] : await canonicalActionableRoutes(args, invocation);
+  } catch (error) {
+    return { ...reply, textResultForLlm: JSON.stringify({ ...value, routedFollowUp: { trigger, outcome: {
+      status: "failed", error: { code: "ROUTE_UNAVAILABLE", stage: "preflight", message: String(error.message ?? error) } } } }) };
+  }
+  const next = routes.find(route => route.fingerprint !== args.routed_blocker);
+  if (!next) return reply;
+  let outcome;
+  try {
+    outcome = JSON.parse((await dispatchOnce({ repo: args.repo, run_id: args.run_id, task_id: next.responsibleTaskId,
+      routed_blocker: next.fingerprint, ...(next.reqs?.length ? { reqs: next.reqs } : {}) }, invocation)).textResultForLlm);
+  } catch (error) {
+    outcome = { status: "failed", error: { code: "NATIVE_HOST_FAILED", stage: error.stage || "preflight",
+      message: String(error.message ?? error) } };
+  }
+  return { ...reply, textResultForLlm: JSON.stringify({ ...value, routedFollowUp: {
+    fingerprint: next.fingerprint, responsibleTaskId: next.responsibleTaskId, trigger,
+    triggerTaskId: args.task_id ?? null, detectedAt: next.detectedAt, outcome } }) };
+}
+tools[0].handler = async (args, invocation) => followActionableRoute("dispatch", args, invocation,
+  await dispatchOnce(args, invocation));
+for (const [name, trigger] of [["architrave_native_cancel", "cancel"], ["architrave_native_recover", "recover"],
+  ["architrave_native_gate", "gate"]]) {
+  const tool = tools.find(item => item.name === name);
+  const original = tool.handler;
+  tool.handler = async (args, invocation) => followActionableRoute(trigger, args, invocation,
+    await original(args, invocation));
+}
 
 session = await joinSession({ tools });

@@ -25,7 +25,9 @@ RunStore.add_task = lambda self, run_id, task, actor="coordinator": _fixture_add
     self, run_id, {"pushback": "KEEP:test fixture", **task}, actor)
 from worker_adapters import command_for, execute_work_packet
 from workspaces import WorkspaceManager
-from native_host import routing_observation, requirements_kickoff, refuse_unreconciled_native_workers
+from architrave_runtime import find_task
+from native_host import (_owner_hold, actionable_routes, blocker_routes, ownership_report, routing_observation, requirements_kickoff,
+                         refuse_unreconciled_native_workers)
 
 
 class NativeHostTests(unittest.TestCase):
@@ -1003,6 +1005,273 @@ class NativeHostTests(unittest.TestCase):
         self.assertEqual("native", self.store.load(run_id)["tasks"][0]["workerProfile"])
         self.assertEqual(config, json.loads(path.read_text(encoding="utf-8")))
 
+    def ownership_run(self, run_id="ownership"):
+        state = self.store.create(
+            run_id=run_id, goal="Two-component startup", outcome="Integrated startup",
+            autonomy_scope="approved-program", policy_allow=[{"scope": "repository", "operations": ["edit"]}],
+            criteria=[{"id": "FIX", "description": "Startup passes", "scope": "fixture",
+                       "risk": "R0", "verificationType": "deterministic",
+                       "status": "UNTESTED", "evidenceRefs": [], "blocking": True}],
+        )
+        for task_id, path in (("integrate-b", "b"), ("component-a", "a"), ("observer-c", "c"), ("spare-d", "d")):
+            self.store.add_task(state["runId"], {
+                "id": task_id, "objective": f"Own {path}/ only.", "workerProfile": "native",
+                "acceptanceCriteria": ["FIX"], "risk": "R0", "mutablePaths": [f"{path}/**"], "maxAttempts": 2,
+                "workPacket": {"execution": None},
+            })
+        return state["runId"]
+
+    def native_dispatch(self, run_id, task_id, text, **extra):
+        host = f"host-{task_id}-{time.monotonic_ns()}"
+        messages = [
+            {"repo": str(self.repo), "action": "dispatch", "runId": run_id, "taskId": task_id,
+             "owner": "host", **extra},
+            {"status": "admitted", "hostTaskId": host},
+            {"hostTaskId": host, "hostStatus": "completed", "text": text,
+             "cancellationConfirmed": True, "removalConfirmed": True},
+        ]
+        result = subprocess.run([sys.executable, str(ROOT / "harness/native_host.py")],
+            input="".join(json.dumps(message) + "\n" for message in messages),
+            capture_output=True, text=True, timeout=60)
+        return result.returncode, [json.loads(line) for line in result.stdout.splitlines()]
+
+    def native_routes(self, run_id):
+        result = subprocess.run([sys.executable, str(ROOT / "harness/native_host.py")],
+            input=json.dumps({"repo": str(self.repo), "action": "routes", "runId": run_id}) + "\n",
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        return json.loads(result.stdout)["result"]["routes"]
+
+    def test_misowned_blocker_routes_once_to_owner_and_hands_back(self):
+        run_id = self.ownership_run()
+        blocker = {"path": "a/start.py", "requirement": "startup imports config before plugins",
+                   "evidence": "ImportError: plugins loaded before config", "remedy": "import config first"}
+        code, frames = self.native_dispatch(run_id, "integrate-b", "B blocked\nARCHITRAVE-BLOCKER " + json.dumps(blocker))
+        self.assertEqual(0, code, frames)
+        self.assertIn("ARCHITRAVE-BLOCKER", frames[0]["prompt"])
+        ownership = frames[-1]["result"]["ownership"]
+        self.assertEqual(1, len(ownership["blockers"]))
+        route = ownership["blockers"][0]
+        self.assertEqual(("dispatch-owner", "component-a", "pending", False),
+                         (route["route"], route["responsibleTaskId"], route["status"], route["duplicate"]))
+        self.assertIn("unobserved", ownership["limit"])
+        fingerprint = route["fingerprint"]
+
+        # A second reporter with different wording is deduplicated onto the same owner route.
+        code, frames = self.native_dispatch(run_id, "observer-c", "ARCHITRAVE-BLOCKER " + json.dumps(
+            {**blocker, "evidence": "same startup ImportError seen from C"}))
+        self.assertEqual(0, code, frames)
+        duplicate = frames[-1]["result"]["ownership"]["blockers"][0]
+        self.assertEqual((fingerprint, True, "integrate-b"),
+                         (duplicate["fingerprint"], duplicate["duplicate"], duplicate["origin"]["taskId"]))
+        self.assertEqual(2, len(duplicate["reports"]))
+
+        # The owner receives the structured correction once and its candidate is the handback.
+        code, frames = self.native_dispatch(run_id, "component-a", f"fixed\nARCHITRAVE-ROUTED {fingerprint} resolved",
+                                            routedBlocker=fingerprint)
+        self.assertEqual(0, code, frames)
+        self.assertIn(f"Routed correction {fingerprint} from task integrate-b", frames[0]["prompt"])
+        self.assertIn("Requested minimal remedy: import config first", frames[0]["prompt"])
+        routed = frames[-1]["result"]["ownership"]["routed"]
+        self.assertEqual(("handed-back", True), (routed["status"], routed["acknowledged"]))
+        self.assertIn("redispatch origin task integrate-b", routed["next"])
+        self.assertIn("not acceptance", routed["next"])
+        self.assertEqual("UNTESTED", self.store.load(run_id)["acceptanceCriteria"][0]["status"])
+        [listed] = self.native_routes(run_id)
+        self.assertEqual("handed-back", listed["status"])
+        self.assertEqual("host-observed attempt; outcome worker-reported", listed["acknowledgement"]["provenance"])
+        self.assertEqual([routed["attemptId"]], [item["attemptId"] for item in listed["assignedAttempts"]])
+        [worker] = [item for item in self.store.load(run_id)["workers"] if item["id"] == routed["attemptId"]]
+        self.assertEqual((fingerprint, "resolved"), (worker["routedBlocker"], worker["routeAcknowledgement"]["outcome"]))
+        events = [event for event in self.store.events(run_id) if event.get("taskId") == "component-a"]
+        self.assertTrue(any(event["type"] == "task.started" and event["payload"].get("routedBlocker") == fingerprint
+                            for event in events))
+        schema = json.loads((ROOT / "harness/schemas/run-v2.schema.json").read_text())
+        self.assertFalse(set(worker) - set(schema["definitions"]["worker"]["properties"]))
+        self.assertFalse(set(worker["routeAcknowledgement"])
+                         - set(schema["definitions"]["worker"]["properties"]["routeAcknowledgement"]["properties"]))
+
+        # A settled route can never dispatch a duplicate correction.
+        workers = len(self.store.load(run_id)["workers"])
+        code, frames = self.native_dispatch(run_id, "component-a", "again", routedBlocker=fingerprint)
+        self.assertEqual((1, "ROUTE_SETTLED"), (code, frames[-1]["error"]["code"]))
+        self.assertEqual(workers, len(self.store.load(run_id)["workers"]))
+        # A concurrent host bypassing the route lookup is refused by the admission transaction itself.
+        with self.assertRaises(RuntimeFailure) as error:
+            self.store.begin_native_worker(run_id, "spare-d", host_owner="host", routed_blocker=fingerprint)
+        self.assertEqual("ROUTE_SETTLED", error.exception.code)
+
+        # Integrated acceptance is distinct from handback: it needs an independent PASS gate and completion.
+        (self.repo / "architrave.config.json").write_text(json.dumps({
+            "kind": "knowledge", "build": "echo fixture", "test": "echo fixture"}), encoding="utf-8")
+        gate = self.store.execute_gate(run_id, "component-a")
+        self.assertEqual("PASS", gate["status"])
+        self.store.resume(run_id)
+        self.store.set_criterion(run_id, "FIX", "PASS", [gate["gateRef"]])
+        self.store.complete_task(run_id, "component-a", evidence_refs=[gate["gateRef"]])
+        [integrated] = self.native_routes(run_id)
+        self.assertEqual(("integrated", [gate["gateRef"]]), (integrated["status"], integrated["acceptance"]["gateRefs"]))
+        timeline = integrated["timeline"]
+        self.assertEqual(["acknowledgedAt", "admittedAt", "detectedAt", "integratedAt"], sorted(timeline))
+        # Existing worker/artifact timestamps are second-precision; lease timestamps keep fractions.
+        ordered = [parse_iso(timeline[key]).replace(microsecond=0)
+                   for key in ("detectedAt", "admittedAt", "acknowledgedAt", "integratedAt")]
+        self.assertEqual(sorted(ordered), ordered)
+        self.assertIn("redispatch origin task integrate-b", integrated["next"])
+
+    def test_routed_acknowledgement_requires_host_assigned_attempt_and_never_redispatches(self):
+        blocker = {"path": "a/start.py", "requirement": "r", "evidence": "e", "remedy": "m"}
+        # An owner attempt not admitted for the route cannot settle it by printing the acknowledgement line.
+        spoof = self.ownership_run("ownership-spoof")
+        self.native_dispatch(spoof, "integrate-b", "ARCHITRAVE-BLOCKER " + json.dumps(blocker))
+        [route] = self.native_routes(spoof)
+        code, frames = self.native_dispatch(spoof, "component-a", f"ARCHITRAVE-ROUTED {route['fingerprint']} resolved")
+        self.assertEqual(0, code, frames)
+        self.assertEqual([route["fingerprint"]], frames[-1]["result"]["ownership"]["unassignedAcknowledgements"])
+        [after] = self.native_routes(spoof)
+        self.assertEqual(("pending", None), (after["status"], after.get("acknowledgement")))
+        self.assertNotEqual("dispatch-owner", after["route"])
+
+        # A routed attempt that finishes without acknowledging is held for the coordinator, not redispatched.
+        run_id = self.ownership_run()
+        self.native_dispatch(run_id, "integrate-b", "ARCHITRAVE-BLOCKER " + json.dumps(blocker))
+        [route] = self.native_routes(run_id)
+        code, frames = self.native_dispatch(run_id, "component-a", "worked on it", routedBlocker=route["fingerprint"])
+        self.assertEqual(0, code, frames)
+        routed = frames[-1]["result"]["ownership"]["routed"]
+        self.assertEqual(("unacknowledged", False), (routed["status"], routed["acknowledged"]))
+        [held] = self.native_routes(run_id)
+        self.assertEqual(("coordinator-unacknowledged", routed["attemptId"], "missing"),
+                         (held["route"], held["acknowledgement"]["attemptId"], held["acknowledgement"]["outcome"]))
+        workers = len(self.store.load(run_id)["workers"])
+        code, frames = self.native_dispatch(run_id, "component-a", "again", routedBlocker=route["fingerprint"])
+        self.assertEqual(("ROUTE_HELD", "coordinator-unacknowledged"),
+                         (frames[-1]["error"]["code"], frames[-1]["error"]["details"]["route"]))
+        self.assertEqual(workers, len(self.store.load(run_id)["workers"]))
+
+    def test_routed_attempt_lifecycle_holds_cancelled_conflicting_and_frees_owner(self):
+        run_id = self.ownership_run()
+        blocker = {"path": "a/start.py", "requirement": "r", "evidence": "e", "remedy": "m"}
+        self.native_dispatch(run_id, "integrate-b", "ARCHITRAVE-BLOCKER " + json.dumps(blocker))
+        [route] = self.native_routes(run_id)
+        fingerprint = route["fingerprint"]
+        # Restart/replay: the admitted routed attempt is durable before the host runs, so it is held, not resent.
+        ticket = self.store.begin_native_worker(run_id, "component-a", host_owner="host", routed_blocker=fingerprint)
+        restarted = RunStore(self.repo)
+        [held] = [item for item in blocker_routes(restarted, restarted.load(run_id))]
+        self.assertEqual(("assigned", "owner-busy", ticket.binding["workerId"]),
+                         (held["status"], held["route"], held["liveAttemptId"]))
+        code, frames = self.native_dispatch(run_id, "component-a", "x", routedBlocker=fingerprint)
+        self.assertEqual(("ROUTE_HELD", "owner-busy"),
+                         (frames[-1]["error"]["code"], frames[-1]["error"]["details"]["route"]))
+        # A cancelled attempt's late acknowledgement is not an answer; the route reopens for ordinary retry.
+        self.store.bind_native_owner(ticket, "host-cancel")
+        self.store.accept_native_candidate(ticket, host_task_id="host-cancel", host_status="cancelled",
+                                           text=f"ARCHITRAVE-ROUTED {fingerprint} resolved")
+        [reopened] = self.native_routes(run_id)
+        self.assertEqual(("pending", "dispatch-owner", None),
+                         (reopened["status"], reopened["route"], reopened.get("acknowledgement")))
+        # Its own failed routed attempt leaves the retry to the coordinator: never auto-admitted by a transition.
+        state = self.store.load(run_id)
+        self.assertEqual({"actionableRoutes": [], "heldRoutes": [
+            {"fingerprint": fingerprint, "route": "dispatch-owner", "holdReason": "routed-attempt-failed"}]},
+            actionable_routes(state, blocker_routes(self.store, state)))
+        # Conflicting acknowledgements from the admitted attempt are held for the coordinator.
+        code, frames = self.native_dispatch(run_id, "component-a", "\n".join([
+            f"ARCHITRAVE-ROUTED {fingerprint} resolved", f"ARCHITRAVE-ROUTED {fingerprint} declined: no"]),
+            routedBlocker=fingerprint)
+        self.assertEqual(0, code, frames)
+        [conflict] = self.native_routes(run_id)
+        self.assertEqual(("unacknowledged", "conflicting", 2),
+                         (conflict["status"], conflict["acknowledgement"]["outcome"], len(conflict["assignedAttempts"])))
+
+    def test_ready_owner_holds_are_precise_and_never_actionable(self):
+        # Missing repository edit grant: the route is held with the policy reason; the origin still finishes.
+        state = self.store.create(
+            run_id="no-grant", goal="g", outcome="o",
+            criteria=[{"id": "FIX", "description": "d", "scope": "fixture", "risk": "R0",
+                       "verificationType": "deterministic", "status": "UNTESTED", "evidenceRefs": [], "blocking": True}])
+        for task_id, paths in (("reader", []), ("owner", ["a/**"])):
+            self.store.add_task(state["runId"], {
+                "id": task_id, "objective": "o", "workerProfile": "native", "acceptanceCriteria": ["FIX"],
+                "risk": "R0", "mutablePaths": paths, "maxAttempts": 2, "workPacket": {"execution": None}})
+        code, frames = self.native_dispatch("no-grant", "reader", "ARCHITRAVE-BLOCKER " + json.dumps(
+            {"path": "a/x.py", "requirement": "r", "evidence": "e", "remedy": "m"}))
+        self.assertEqual(0, code, frames)
+        ownership = frames[-1]["result"]["ownership"]
+        self.assertEqual([], ownership["actionableRoutes"])
+        [held] = ownership["heldRoutes"]
+        self.assertEqual("owner-held", held["route"])
+        self.assertTrue(held["holdReason"].startswith("grant-missing"), held)
+        code, frames = self.native_dispatch("no-grant", "owner", "x", routedBlocker=ownership["blockers"][0]["fingerprint"])
+        self.assertEqual(("ROUTE_HELD", held["holdReason"]),
+                         (frames[-1]["error"]["code"], frames[-1]["error"]["details"]["holdReason"]))
+        self.assertEqual([], [w for w in self.store.load("no-grant")["workers"] if w["taskId"] == "owner"])
+        # Stopped, superseded and deferred owners are held by the same pure precondition check.
+        state = self.store.load(self.ownership_run())
+        owner = find_task(state, "component-a")
+        self.assertIsNone(_owner_hold(state, owner))
+        for change, reason in ((lambda t: t.update(loop={"stopped": True}), "repeated-failure-stop"),
+                               (lambda t: t.update(objectiveVersion=99), "objective-superseded"),
+                               (lambda t: t.update(lane="later"), "lane-deferred"),
+                               (lambda t: t.update(attempts=t["retryPolicy"]["maxAttempts"]), "attempts-exhausted")):
+            changed = json.loads(json.dumps(owner))
+            change(changed)
+            self.assertEqual(reason, _owner_hold(state, changed))
+
+    def test_owner_terminal_transition_surfaces_held_route_without_dispatching(self):
+        run_id = self.ownership_run()
+        busy = self.store.begin_native_worker(run_id, "component-a", host_owner="host")
+        self.store.bind_native_owner(busy, "host-busy")
+        self.native_dispatch(run_id, "integrate-b", "ARCHITRAVE-BLOCKER " + json.dumps(
+            {"path": "a/start.py", "requirement": "r", "evidence": "e", "remedy": "m"}))
+        [route] = self.native_routes(run_id)
+        self.assertEqual("owner-busy", route["route"])
+        workers = len(self.store.load(run_id)["workers"])
+        # The owner's unrelated attempt fails retryably; that observed transition frees it for the held route.
+        self.store.accept_native_candidate(busy, host_task_id="host-busy", host_status="failed", text="unrelated")
+        self.assertEqual(workers, len(self.store.load(run_id)["workers"]))
+        state = self.store.load(run_id)
+        report = ownership_report(self.store, run_id, "component-a", busy.binding["workerId"], "unrelated", None)
+        self.assertEqual([(route["fingerprint"], "component-a", [])],
+                         [(item["fingerprint"], item["responsibleTaskId"], item["reqs"])
+                          for item in report["actionableRoutes"]])
+        self.assertEqual("READY", find_task(state, "observer-c")["status"])
+
+    def test_blocker_routes_hold_busy_owner_and_classify_without_guessing(self):
+        run_id = self.ownership_run()
+        text = "\n".join([
+            "ARCHITRAVE-BLOCKER " + json.dumps({"path": "a/start.py", "requirement": "r", "evidence": "e", "remedy": "m"}),
+            "ARCHITRAVE-BLOCKER " + json.dumps({"path": "b/own.py", "requirement": "r", "evidence": "e", "remedy": "m"}),
+            "ARCHITRAVE-BLOCKER " + json.dumps({"path": "z/unowned.py", "requirement": "r", "evidence": "e", "remedy": "m"}),
+            "ARCHITRAVE-BLOCKER " + json.dumps({"kind": "external", "decision": "signing identity", "evidence": "no cert"}),
+            "ARCHITRAVE-BLOCKER " + json.dumps({"path": "../escape", "requirement": "r", "evidence": "e", "remedy": "m"}),
+            "ARCHITRAVE-BLOCKER not-json",
+            "ARCHITRAVE-ROUTED " + "f" * 64 + " resolved",
+        ])
+        code, frames = self.native_dispatch(run_id, "integrate-b", text)
+        self.assertEqual(0, code, frames)
+        ownership = frames[-1]["result"]["ownership"]
+        self.assertEqual(2, ownership["invalidBlockerLines"])
+        self.assertEqual(["f" * 64], ownership["unassignedAcknowledgements"])
+        routes = {item["blocker"].get("path", "external"): item for item in ownership["blockers"]}
+        self.assertEqual("not-misowned", routes["b/own.py"]["status"])
+        self.assertEqual("coordinator-allocate", routes["z/unowned.py"]["route"])
+        self.assertEqual(("owner-decision", "signing identity"),
+                         (routes["external"]["route"], routes["external"]["decision"]))
+        fingerprint = routes["a/start.py"]["fingerprint"]
+        code, frames = self.native_dispatch(run_id, "observer-c", "x", routedBlocker=fingerprint)
+        self.assertEqual("ROUTE_INVALID", frames[-1]["error"]["code"])
+        # While the owner has a live attempt, the route is held rather than duplicated.
+        ticket = self.store.begin_native_worker(run_id, "component-a", host_owner="host")
+        [busy] = [item for item in self.native_routes(run_id) if item["fingerprint"] == fingerprint]
+        self.assertEqual(("owner-busy", ticket.binding["workerId"]), (busy["route"], busy["liveAttemptId"]))
+        code, frames = self.native_dispatch(run_id, "component-a", "x", routedBlocker=fingerprint)
+        self.assertEqual(("ROUTE_HELD", "owner-busy"),
+                         (frames[-1]["error"]["code"], frames[-1]["error"]["details"]["route"]))
+        self.assertEqual("RUNNING", next(task for task in self.store.load(run_id)["tasks"]
+                                         if task["id"] == "component-a")["status"])
+
     def test_candidate_needs_real_gate_and_cannot_replay(self):
         run_id, task_id = self.task()
         (self.repo / "architrave.config.json").write_text(json.dumps({
@@ -1367,6 +1636,8 @@ const dispatch=options.tools.find(tool=>tool.name==="architrave_native_dispatch"
 const batch=options.tools.find(tool=>tool.name==="architrave_native_batch");
 assert.equal(dispatch.parameters.properties.reqs.type,"array");
 assert.equal(batch.parameters.properties.reqs.type,"object");
+assert.equal(dispatch.parameters.properties.routed_blocker.pattern,"^[0-9a-f]{64}$");
+assert.deepEqual(options.tools.find(tool=>tool.name==="architrave_native_routes").parameters.required,["repo","run_id"]);
 const realDispatch=dispatch.handler, packets=[];
 dispatch.handler=async args=>{packets.push(args);return {textResultForLlm:"{}",resultType:"success"};};
 await batch.handler({repo:"repo",run_id:"r",task_ids:["a","b"],reqs:{a:["REQ-1"],b:["REQ-2"]}},{sessionId:"root"});

@@ -73,6 +73,8 @@ EXTERNAL_TYPES = {
 }
 EVENT_TYPE_RE = re.compile(r"^[a-z][a-z0-9_.-]+$")
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+ROUTED_FINGERPRINT_RE = re.compile(r"[0-9a-f]{64}")
+ROUTED_ACK_RE = re.compile(r"^ARCHITRAVE-ROUTED ([0-9a-f]{64}) (resolved|declined)\b")
 SENSITIVE_KEY_RE = re.compile(
     r"(?:authorization|cookie|password|passwd|secret|token|api[_-]?key|private[_-]?key|session)",
     re.IGNORECASE,
@@ -3456,8 +3458,13 @@ class RunStore:
         retry_hypothesis: str | None = None,
         retry_evidence: Sequence[str] = (),
         _native_owner: str | None = None,
+        _routed_blocker: str | None = None,
     ) -> dict[str, Any]:
         require_id(worker_id, "worker id")
+        if _routed_blocker is not None and (
+                _native_owner is None or not isinstance(_routed_blocker, str)
+                or not ROUTED_FINGERPRINT_RE.fullmatch(_routed_blocker)):
+            raise RuntimeFailure("ROUTE_INVALID", "a routed correction needs a native owner and an exact fingerprint")
         preflight_revision: int | None = None
         preflight_observation: dict[str, Any] | None = None
         snapshot = self.load(run_id)
@@ -3598,6 +3605,13 @@ class RunStore:
                     ):
                         raise RuntimeFailure("TARGET_IDENTITY_STALE", "verified target artifact changed after attestation")
             self._assert_task_resources(state, task, confirmed=confirmed)
+            if _routed_blocker is not None:
+                # Admission and the route binding commit together, so concurrent hosts cannot both deliver it.
+                prior = [item for item in state["workers"] if item.get("routedBlocker") == _routed_blocker
+                         and item["status"] in {"RUNNING", "FINISHED"}]
+                if prior:
+                    raise RuntimeFailure("ROUTE_SETTLED", "routed correction was already admitted to an attempt",
+                                         details={"attemptId": prior[-1]["id"], "status": prior[-1]["status"]})
             if task["sideEffect"] is not None:
                 task["sideEffect"]["state"] = "PENDING"
             if task["checkpointPolicy"]["beforeSideEffect"]:
@@ -3637,6 +3651,11 @@ class RunStore:
                 worker["mutablePaths"] = task["mutablePaths"]
                 worker["taskId"] = task_id
             worker = next(item for item in state["workers"] if item["id"] == worker_id)
+            worker.pop("routeAcknowledgement", None)
+            if _routed_blocker is not None:
+                worker["routedBlocker"] = _routed_blocker
+            else:
+                worker.pop("routedBlocker", None)
             if _native_owner is not None:
                 if worker["adapter"] != "native" or not _native_owner or len(_native_owner) > 256:
                     raise RuntimeFailure("NATIVE_OWNER_REQUIRED", "native preparation requires a bounded joined-host owner")
@@ -3651,7 +3670,8 @@ class RunStore:
             else:
                 worker.pop("admittedBudget", None)
             state["status"] = "RUNNING"
-            return {"taskId": task_id, "workerId": worker_id, "attempt": task["attempts"]}
+            return {"taskId": task_id, "workerId": worker_id, "attempt": task["attempts"],
+                    **({"routedBlocker": _routed_blocker} if _routed_blocker else {})}
 
         with FileLock(self.repository / ".architrave" / "resources.lock"):
             return self._transaction(run_id, mutate, event_type="task.started", actor=actor, task_id=task_id)
@@ -3943,7 +3963,8 @@ class RunStore:
 
     def begin_native_worker(self, run_id: str, task_id: str, *, host_owner: str,
                             retry_hypothesis: str | None = None,
-                            owner_handle: str | None = None) -> NativeWorkerTicket:
+                            owner_handle: str | None = None,
+                            routed_blocker: str | None = None) -> NativeWorkerTicket:
         """Admit one bounded task before the bridge invokes the current host."""
         from worker_adapters import git_status, ignored_fingerprint, workspace_fingerprint
         from workspaces import WorkspaceManager
@@ -4001,7 +4022,7 @@ class RunStore:
             run_id, task_id, worker_id=worker_id,
             lease_seconds=task["workPacket"]["budget"]["timeoutSeconds"], actor="native-host",
             retry_hypothesis=retry_hypothesis,
-            _native_owner=host_owner,
+            _native_owner=host_owner, _routed_blocker=routed_blocker,
         )
         task = find_task(state, task_id)
         snapshot["task"] = copy.deepcopy(task)
@@ -4104,11 +4125,23 @@ class RunStore:
         limit = min(ticket.snapshot["budget"]["maxOutputBytes"], 8192)
         bounded = text.encode("utf-8")[:limit].decode("utf-8", "ignore")
         artifact_id = f"native-result-{uuid.uuid4().hex}"
+        admitted_worker = next(item for item in state["workers"] if item["id"] == ticket.binding["workerId"])
+        routed_blocker = admitted_worker.get("routedBlocker")
+        acknowledgement = None
+        if routed_blocker:
+            # Only this admitted attempt can answer its route; a failed or cancelled attempt answers nothing.
+            outcomes = {match.group(2) for match in map(ROUTED_ACK_RE.match, bounded.splitlines())
+                        if match and match.group(1) == routed_blocker}
+            outcome = ("unobserved" if errors else "missing" if not outcomes
+                       else outcomes.pop() if len(outcomes) == 1 else "conflicting")
+            acknowledgement = {"outcome": outcome, "artifactId": artifact_id, "hostStatus": host_status,
+                               "provenance": "host-observed attempt; outcome worker-reported"}
         path = self.run_dir(state["runId"]) / "workers" / f"{artifact_id}.json"
         result = {
             "schema": "architrave.native-candidate.v1", "binding": ticket.binding,
             "status": "failed" if errors else "candidate", "observedHostStatus": host_status,
             "summary": redact(bounded), "truncated": len(text.encode("utf-8")) > limit,
+            **({"routedBlocker": routed_blocker, "routeAcknowledgement": acknowledgement} if routed_blocker else {}),
             "changedPaths": changed, "errors": errors, "observedAt": observed_at.isoformat().replace("+00:00", "Z"),
             "hostObservation": redact(host_observation or {}),
             "source": {
@@ -4126,6 +4159,8 @@ class RunStore:
             worker["status"] = "FAILED" if errors else "FINISHED"
             worker["finishedAt"] = utc_now()
             worker["reason"] = "; ".join(errors) or "candidate only"
+            if acknowledgement is not None:
+                worker["routeAcknowledgement"] = {**acknowledgement, "artifactSha256": sha256_file(path)}
             current_task["lease"] = None
             if errors:
                 self._apply_task_retry_or_terminate(
@@ -4146,6 +4181,8 @@ class RunStore:
             current["artifacts"].append(artifact)
             current["status"] = derive_run_status(current)
             return {
+                **({"routedBlocker": routed_blocker, "routeOutcome": acknowledgement["outcome"]}
+                   if acknowledgement else {}),
                 "workerId": worker["id"], "hostTaskId": host_task_id, "candidateStatus": result["status"],
                 "releaseRequirements": host_status == "cancelled",
                 "reason": canonical_json(redact({

@@ -9,12 +9,320 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from architrave_runtime import (RunStore, RuntimeFailure, find_task, map_effort, primary_criterion_status, redact,
-                                requested_effort, state_summary)
-from worker_adapters import render_prompt
+from architrave_runtime import (ROUTED_ACK_RE, TERMINAL_TASK_STATUSES, RunStore, RuntimeFailure, find_task, map_effort,
+                                require_mutation_allowed,
+                                primary_criterion_status, redact, requested_effort, safe_relative_path,
+                                sha256_file, sha256_value, state_summary)
+from worker_adapters import path_allowed, render_prompt
+
+BLOCKER_MARK = "ARCHITRAVE-BLOCKER "
+ROUTED_LINE = ROUTED_ACK_RE
+ROUTE_LIMIT = "Routes only Run-v2 native dispatch candidates in this Run; direct host sessions and tools are unobserved."
+BLOCKER_CONTRACT = (
+    "If a concrete defect outside your mutable paths blocks this task, do not edit it. Continue independent "
+    "in-scope work, then end with one line per blocker: "
+    f'{BLOCKER_MARK}{{"path":"<repo-relative path>","requirement":"<violated requirement>",'
+    '"evidence":"<observed failure>","remedy":"<minimal fix>"}. For a missing owner decision, permission, '
+    'credential or resource use {"kind":"external","decision":"<exact missing item>","evidence":"..."}.\n'
+)
+
+
+def _bounded_text(value: object, limit: int, label: str) -> str:
+    if not isinstance(value, str) or not value.strip() or len(value) > limit:
+        raise ValueError(f"{label} must be nonempty text of at most {limit} characters")
+    return " ".join(value.split())
+
+
+def parse_blockers(text: str) -> tuple[list[dict], int]:
+    """Read worker-declared structured blockers; malformed declarations are counted, never guessed."""
+    blockers, invalid = [], 0
+    for line in text.splitlines():
+        if not line.startswith(BLOCKER_MARK):
+            continue
+        try:
+            value = json.loads(line[len(BLOCKER_MARK):])
+            if not isinstance(value, dict):
+                raise ValueError("blocker must be an object")
+            kind = value.get("kind", "misowned")
+            if kind == "external":
+                if set(value) - {"kind", "decision", "evidence"}:
+                    raise ValueError("unknown external blocker field")
+                blocker = {"kind": kind, "decision": _bounded_text(value.get("decision"), 400, "decision"),
+                           "evidence": _bounded_text(value.get("evidence"), 800, "evidence")}
+            elif kind == "misowned":
+                if set(value) - {"kind", "path", "requirement", "evidence", "remedy"}:
+                    raise ValueError("unknown blocker field")
+                blocker = {"kind": kind, "path": safe_relative_path(_bounded_text(value.get("path"), 400, "path")),
+                           "requirement": _bounded_text(value.get("requirement"), 400, "requirement"),
+                           "evidence": _bounded_text(value.get("evidence"), 800, "evidence"),
+                           "remedy": _bounded_text(value.get("remedy"), 800, "remedy")}
+            else:
+                raise ValueError("unknown blocker kind")
+        except (ValueError, RuntimeFailure):
+            invalid += 1
+            continue
+        if len(blockers) < 4:
+            blockers.append(blocker)
+        else:
+            invalid += 1
+    return blockers, invalid
+
+
+def blocker_fingerprint(run_id: str, blocker: dict) -> str:
+    # Evidence wording varies between reporters; the defect identity is its target and requested remedy.
+    key = ({"kind": "external", "decision": blocker["decision"].lower()} if blocker["kind"] == "external" else
+           {"kind": "misowned", "path": blocker["path"],
+            "requirement": blocker["requirement"].lower(), "remedy": blocker["remedy"].lower()})
+    return sha256_value({"runId": run_id, **key})
+
+
+def _retained_results(store: RunStore, state: dict) -> list[dict]:
+    """Integrity-checked worker candidates in canonical artifact order."""
+    results = []
+    for artifact in state["artifacts"]:
+        if artifact.get("kind") != "worker-result" or artifact.get("producer") != "worker":
+            continue
+        path = store.repository / artifact["path"]
+        if not path.is_file() or path.is_symlink() or sha256_file(path) != artifact["sha256"]:
+            raise RuntimeFailure("ROUTE_EVIDENCE_INVALID", "retained worker result is missing or changed",
+                                 details={"artifactId": artifact["id"]})
+        value = json.loads(path.read_text(encoding="utf-8"))
+        if value.get("schema") != "architrave.native-candidate.v1":
+            continue
+        results.append({"artifactRef": f"artifact:{artifact['id']}", "createdAt": artifact["createdAt"],
+                        "taskId": value["binding"]["taskId"],
+                        "attemptId": value["binding"]["workerId"], "status": value["status"],
+                        "summary": value.get("summary") or ""})
+    return results
+
+
+def _owner_hold(state: dict, owner: dict) -> str | None:
+    """Admission preconditions checked without starting anything; the start transaction re-checks them."""
+    if (owner.get("loop") or {}).get("stopped"):
+        return "repeated-failure-stop"
+    if owner.get("objectiveVersion", state["objective"]["version"]) != state["objective"]["version"]:
+        return "objective-superseded"
+    if owner.get("lane", "product") not in {item["id"] for item in state["lanes"]["active"]}:
+        return "lane-deferred"
+    if owner["attempts"] >= owner["retryPolicy"]["maxAttempts"]:
+        return "attempts-exhausted"
+    if owner["mutablePaths"]:
+        try:
+            require_mutation_allowed(state, "repository", "edit", confirmed=False)
+        except RuntimeFailure as error:
+            return f"grant-missing: {error.details.get('reason', error.code) if error.details else error.code}"
+    return None
+
+
+def _responsible(state: dict, origin_task: dict, blocker: dict) -> dict:
+    if blocker["kind"] == "external":
+        return {"route": "owner-decision", "action": "Surface only this missing decision/permission/resource; "
+                "keep independent tasks moving.", "decision": blocker["decision"]}
+    if path_allowed(blocker["path"], origin_task["mutablePaths"]):
+        return {"route": "self", "action": "Path is inside the reporting task's own scope; fix it there."}
+    owners = [task for task in state["tasks"]
+              if task["id"] != origin_task["id"] and path_allowed(blocker["path"], task["mutablePaths"])]
+    if not owners:
+        return {"route": "coordinator-allocate", "action": "No Run task owns this path; the coordinator allocates "
+                "one non-overlapping bounded task or records the existing owner."}
+    if len(owners) > 1:
+        return {"route": "coordinator-ambiguous", "candidates": [task["id"] for task in owners],
+                "action": "Multiple tasks claim this path; the coordinator resolves ownership before routing."}
+    owner = owners[0]
+    routed = {"responsibleTaskId": owner["id"], "responsibleStatus": owner["status"]}
+    hold = _owner_hold(state, owner) if owner["status"] == "READY" else None
+    if hold:
+        return {**routed, "route": "owner-held", "holdReason": hold,
+                "action": f"Responsible task is READY but cannot be admitted ({hold}); the coordinator settles it."}
+    if owner["status"] == "READY":
+        return {**routed, "route": "dispatch-owner",
+                "action": "Dispatch the responsible task once with routed_blocker; the origin continues independent work."}
+    if owner["status"] == "RUNNING":
+        return {**routed, "route": "owner-busy", "liveAttemptId": (owner.get("lease") or {}).get("owner"),
+                "action": "Wait for that live attempt's observed terminal result, then dispatch with routed_blocker; "
+                "never start a duplicate owner."}
+    if owner["status"] in TERMINAL_TASK_STATUSES:
+        return {**routed, "route": "coordinator-reopen",
+                "action": "Responsible task is terminal; the coordinator records a correction before any redispatch."}
+    return {**routed, "route": "coordinator",
+            "action": f"Responsible task is {owner['status']}; the coordinator settles it before routing."}
+
+
+def _apply_assignments(state: dict, routes: dict[str, dict]) -> None:
+    """Settle routes only from the canonical attempts the runtime admitted for them, in admission order."""
+    tasks = {task["id"]: task for task in state["tasks"]}
+    artifacts = {artifact["id"]: artifact for artifact in state["artifacts"]}
+    for worker in state["workers"]:
+        route = routes.get(worker.get("routedBlocker") or "")
+        if route is None:
+            continue
+        assignment = {"attemptId": worker["id"], "taskId": worker.get("taskId"), "workerStatus": worker["status"],
+                      "admittedAt": (worker.get("nativeBinding") or {}).get("acquiredAt")}
+        route.setdefault("assignedAttempts", []).append(assignment)
+        route["timeline"]["admittedAt"] = assignment["admittedAt"]
+        route["timeline"].pop("acknowledgedAt", None)
+        if worker["status"] == "RUNNING":
+            # Live or host-unconfirmed: recovery reconciles it; never deliver the correction twice.
+            route.update(status="assigned", route="owner-busy", liveAttemptId=worker["id"],
+                         action="The routed correction is admitted to this live attempt; wait for its observed "
+                         "terminal result or native recovery. Never start a duplicate.")
+            continue
+        ack = worker.get("routeAcknowledgement")
+        if worker["status"] != "FINISHED" or not ack or ack["outcome"] == "unobserved":
+            route["status"] = "pending"
+            continue
+        artifact = artifacts.get(ack["artifactId"])
+        if artifact is None or artifact["sha256"] != ack["artifactSha256"]:
+            raise RuntimeFailure("ROUTE_EVIDENCE_INVALID", "routed acknowledgement does not match its retained candidate",
+                                 details={"attemptId": worker["id"]})
+        reference = f"artifact:{artifact['id']}"
+        route["timeline"]["acknowledgedAt"] = worker.get("finishedAt")
+        route["acknowledgement"] = {"attemptId": worker["id"], "artifactRef": reference,
+                                    "outcome": ack["outcome"], "provenance": ack["provenance"]}
+        if ack["outcome"] in {"missing", "conflicting"}:
+            route.update(status="unacknowledged", route="coordinator-unacknowledged", action=(
+                f"Routed attempt {worker['id']} finished without exactly one acknowledgement; the coordinator "
+                "inspects that candidate. No automatic redispatch."))
+            continue
+        if ack["outcome"] == "declined":
+            route.update(status="declined", route="coordinator",
+                         next="Owner declined; the coordinator decides the remedy or surfaces the exact missing decision.")
+            continue
+        owner = tasks.get(worker.get("taskId"))
+        later = [item for item in state["workers"] if item.get("taskId") == worker.get("taskId")
+                 and state["workers"].index(item) > state["workers"].index(worker)]
+        passed = [gate for gate in state["gateResults"]
+                  if owner and gate["taskId"] == owner["id"] and gate["status"] == "PASS"
+                  and gate["objectiveVersion"] == state["objective"]["version"]]
+        gates = [f"gate:{gate['id']}" for gate in passed]
+        if owner and owner["status"] == "COMPLETED" and gates and not later:
+            route["timeline"]["integratedAt"] = max(gate["finishedAt"] for gate in passed)
+            route.update(status="integrated", route="redispatch-origin", acceptance={
+                "taskId": owner["id"], "taskStatus": owner["status"], "gateRefs": gates},
+                next=f"Owner fix accepted by an independent gate; redispatch origin task {route['origin']['taskId']}.")
+        else:
+            route.update(status="handed-back", route="coordinator-integrate", next=(
+                f"Integrate and gate {reference}, then redispatch origin task {route['origin']['taskId']}; "
+                "the handback is not acceptance."))
+
+
+def blocker_routes(store: RunStore, state: dict) -> list[dict]:
+    """Derive routing and deduplication from retained candidates, settlement from admitted attempts."""
+    routes: dict[str, dict] = {}
+    tasks = {task["id"]: task for task in state["tasks"]}
+    for result in _retained_results(store, state):
+        task = tasks.get(result["taskId"])
+        if task is None:
+            continue
+        for blocker in parse_blockers(result["summary"])[0]:
+            fingerprint = blocker_fingerprint(state["runId"], blocker)
+            origin = {"taskId": result["taskId"], "attemptId": result["attemptId"], "artifactRef": result["artifactRef"]}
+            if fingerprint in routes:
+                if origin not in routes[fingerprint]["reports"]:
+                    routes[fingerprint]["reports"].append(origin)
+                continue
+            route = {"fingerprint": fingerprint, "blocker": blocker, "origin": origin, "reports": [origin],
+                     "status": "pending", "timeline": {"detectedAt": result["createdAt"]},
+                     **_responsible(state, task, blocker)}
+            if route["route"] == "self":
+                route["status"] = "not-misowned"
+            routes[fingerprint] = route
+    _apply_assignments(state, routes)
+    for route in routes.values():
+        if route["status"] == "pending" and route.get("responsibleTaskId"):
+            # Recompute against current canonical state so a settled owner is not prompted twice.
+            current = _responsible(state, tasks[route["origin"]["taskId"]], route["blocker"])
+            route.update({key: value for key, value in current.items() if key != "candidates"})
+            if route["route"] != "owner-busy":
+                route.pop("liveAttemptId", None)
+    return list(routes.values())
+
+
+def routed_dispatch(store: RunStore, state: dict, task_id: str, fingerprint: object) -> dict:
+    if not isinstance(fingerprint, str) or not re.fullmatch(r"[0-9a-f]{64}", fingerprint):
+        raise RuntimeFailure("ROUTE_INVALID", "routed blocker must be an exact retained fingerprint")
+    route = next((item for item in blocker_routes(store, state) if item["fingerprint"] == fingerprint), None)
+    if route is None or route.get("responsibleTaskId") != task_id:
+        raise RuntimeFailure("ROUTE_INVALID", "no retained blocker routes to this task")
+    if route["status"] in {"unacknowledged", "assigned"}:
+        raise RuntimeFailure("ROUTE_HELD", route["action"],
+                             details={"route": route["route"], "acknowledgement": route.get("acknowledgement"),
+                                      "liveAttemptId": route.get("liveAttemptId")})
+    if route["status"] != "pending":
+        raise RuntimeFailure("ROUTE_SETTLED", "routed blocker was already acknowledged by its owner",
+                             details={"status": route["status"], "acknowledgement": route.get("acknowledgement")})
+    if route["route"] != "dispatch-owner":
+        raise RuntimeFailure("ROUTE_HELD", route["action"],
+                             details={"route": route["route"], "liveAttemptId": route.get("liveAttemptId"),
+                                      "holdReason": route.get("holdReason")})
+    return route
+
+
+def routed_prompt(route: dict) -> str:
+    blocker = route["blocker"]
+    return (
+        f"Routed correction {route['fingerprint']} from task {route['origin']['taskId']} attempt "
+        f"{route['origin']['attemptId']} ({route['origin']['artifactRef']}).\n"
+        f"Path: {blocker['path']}\nViolated requirement: {blocker['requirement']}\n"
+        f"Observed evidence: {blocker['evidence']}\nRequested minimal remedy: {blocker['remedy']}\n"
+        "Fix it only inside your mutable paths, run the focused regression, then end with exactly one line "
+        f"`ARCHITRAVE-ROUTED {route['fingerprint']} resolved` or "
+        f"`ARCHITRAVE-ROUTED {route['fingerprint']} declined: <reason>`.\n"
+    )
+
+
+def ownership_report(store: RunStore, run_id: str, task_id: str, attempt_id: str, text: str,
+                     routed: dict | None) -> dict:
+    """Routes for this attempt's blockers, plus its acknowledgement of an assigned routed correction."""
+    state = store.load(run_id)
+    routes = blocker_routes(store, state)
+    declared, invalid = parse_blockers(text)
+    fingerprints = {blocker_fingerprint(run_id, blocker) for blocker in declared}
+    report = {
+        "blockers": [{**route, "duplicate": route["origin"]["attemptId"] != attempt_id}
+                     for route in routes if route["fingerprint"] in fingerprints],
+        "invalidBlockerLines": invalid, "limit": ROUTE_LIMIT,
+    }
+    acks = [match.group(1) for match in map(ROUTED_LINE.match, text.splitlines()) if match]
+    if routed is not None:
+        current = next((item for item in routes if item["fingerprint"] == routed["fingerprint"]),
+                       {"fingerprint": routed["fingerprint"], "status": "unavailable"})
+        report["routed"] = {"fingerprint": current["fingerprint"], "status": current["status"],
+                            "acknowledged": current["status"] in {"handed-back", "declined", "integrated"},
+                            "attemptId": attempt_id,
+                            **({"next": current["next"]} if "next" in current else {})}
+    unexpected = sorted(set(acks) - ({routed["fingerprint"]} if routed else set()))
+    if unexpected:
+        report["unassignedAcknowledgements"] = unexpected
+    # Event-driven, not timed: this terminal transition may have freed an owner for a held route.
+    report.update(actionable_routes(state, routes))
+    return report
+
+
+def actionable_routes(state: dict, routes: list[dict]) -> dict:
+    """Routes a coordinator-facing transition may admit once, and routes that stay held with a reason.
+
+    A route whose own routed attempt already failed reopens for the coordinator's retry decision, never automatically.
+    """
+    tasks = {task["id"]: task for task in state["tasks"]}
+    actionable, held = [], []
+    for route in routes:
+        if route["status"] != "pending":
+            continue
+        if route["route"] == "dispatch-owner" and not route.get("assignedAttempts"):
+            actionable.append({"fingerprint": route["fingerprint"], "responsibleTaskId": route["responsibleTaskId"],
+                               "reqs": tasks[route["responsibleTaskId"]].get("reqs", []),
+                               "detectedAt": route["timeline"]["detectedAt"]})
+            continue
+        reason = route.get("holdReason") or (
+            "routed-attempt-failed" if route["route"] == "dispatch-owner" else None)
+        held.append({"fingerprint": route["fingerprint"], "route": route["route"],
+                     **({"holdReason": reason} if reason else {})})
+    return {"actionableRoutes": actionable, "heldRoutes": held}
 
 
 def receive():
@@ -257,6 +565,12 @@ def main():
             summary["runtime"]["nativeInstallation"] = request.get("nativeInstallation")
             emit({"status": "ok", "result": summary})
             return 0
+        if action == "routes":
+            state = store.load(run_id)
+            routes = blocker_routes(store, state)
+            emit({"status": "ok", "result": {"routes": routes, **actionable_routes(state, routes),
+                                             "limit": ROUTE_LIMIT}})
+            return 0
         if action == "capacity":
             tasks = host_task_inventory(request.get("hostTasks"))
             emit({"status": "ok", "result": {
@@ -324,12 +638,19 @@ def main():
         state = store.load(run_id)
         task = find_task(state, task_id)
         kickoff = requirements_kickoff(store, task, request.get("reqs"))
+        routed = None
+        retry_hypothesis = request.get("retryHypothesis")
+        if request.get("routedBlocker") is not None:
+            routed = routed_dispatch(store, state, task_id, request["routedBlocker"])
+            # The routed defect is the new evidence for this owner's next attempt.
+            retry_hypothesis = retry_hypothesis or f"Routed blocker {routed['fingerprint']}: {routed['blocker']['remedy']}"
         stall = primary_criterion_status(state, store.events(run_id), store.repository)
         effort = map_effort(requested_effort(state, task, bool(stall and stall["stalled"])),
                             request.get("hostEffort") or {})
         ticket = store.begin_native_worker(run_id, task_id, host_owner=request["owner"],
-                                          retry_hypothesis=request.get("retryHypothesis"),
-                                          owner_handle=request.get("ownerHandle"))
+                                          retry_hypothesis=retry_hypothesis,
+                                          owner_handle=request.get("ownerHandle"),
+                                          routed_blocker=routed["fingerprint"] if routed else None)
         task = ticket.snapshot["task"]
         packet = {**task["workPacket"], "budget": ticket.snapshot["budget"]}
         emit({
@@ -339,7 +660,8 @@ def main():
             + "Explicit same-run reuse still requires current source and authority bindings.\n"
             + f"Use ONLY this isolated workspace, with absolute paths: {task['workspace']}\n"
             + "Do not launch another agent CLI, commit, mutate the source checkout, or change Run state.\n"
-            + "Do not call Architrave control-plane extension tools. Return a candidate, never claim gate PASS.",
+            + "Do not call Architrave control-plane extension tools. Return a candidate, never claim gate PASS.\n"
+            + (routed_prompt(routed) if routed else "") + BLOCKER_CONTRACT,
             "agentType": "general-purpose" if task["mutablePaths"] else "explore",
             "timeoutSeconds": packet["budget"]["timeoutSeconds"],
             "maxTurns": packet["budget"].get("maxTurns", 12),
@@ -388,6 +710,12 @@ def main():
         )
         result["routing"] = routing_observation(observed.get("requestedModel"), observed.get("effectiveModel"),
                                                 reused_owner)
+        try:
+            result["ownership"] = ownership_report(store, run_id, task_id, ticket.binding["workerId"],
+                                                   result["summary"], routed)
+        except (RuntimeFailure, OSError, ValueError, KeyError) as error:
+            # The candidate is already persisted; report the unavailable route instead of hiding it.
+            result["ownership"] = {"error": getattr(error, "code", type(error).__name__), "limit": ROUTE_LIMIT}
         emit({"status": "failed" if result["status"] == "failed" else "ok", "result": result})
         return 0 if result["status"] == "candidate" else 1
     except (RuntimeFailure, OSError, ValueError, KeyError) as exc:
