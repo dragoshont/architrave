@@ -222,6 +222,14 @@ function childCap(repo) {
 // REQ-97: every dispatch await is bounded. Preflight precedes the lease deadline, so it has a fixed bound.
 const PREFLIGHT_MS = 30000;
 const RECOVERY_MS = 5000;
+// #47: a thrown single dispatch and a batch packet report one shape: the "CODE: message" prefix, else the
+// generic host failure, and the stage the dispatch recorded (preflight before admission).
+function thrownFailure(error) {
+  const message = String(error?.message ?? error);
+  const code = /^([A-Z][A-Z_]+): /.exec(message)?.[1] ?? (error?.aborted ? "NATIVE_ABORTED" : "NATIVE_HOST_FAILED");
+  return { status: "failed", error: { code, stage: error?.stage || "preflight", message } };
+}
+
 function staged(stage, error) {
   return Object.assign(new Error(String(error?.message ?? error)),
     { stage: error?.stage || stage, timedOut: Boolean(error?.timedOut), aborted: Boolean(error?.aborted) });
@@ -727,11 +735,13 @@ const tools = [
         const persisted = connection.next();
         entry.persistencePromise = persisted;
         persisted.then(candidate => { entry.candidate = candidate; }, () => {}); // A late reply is still adopted.
-        const candidate = await bounded(persisted, "persistence", cleanupUntil);
+        // #47: host cleanup, Run persistence and bridge close each get their own recovery budget, so a slow
+        // removal cannot consume the time a contended Run lock needs (every phase stays individually bounded).
+        const candidate = await bounded(persisted, "persistence", Date.now() + RECOVERY_MS);
         entry.candidate = candidate;
         entry.stage = "cleanup";
         dispatchStage = entry.stage;
-        await bounded(connection.close(), "cleanup", cleanupUntil);
+        await bounded(connection.close(), "cleanup", Date.now() + RECOVERY_MS);
         entry.bridgeClosed = true;
         if (active.get(key) === entry) active.delete(key);
         return result({ ...candidate, hostTaskId, hostCancellationConfirmed: Boolean(entry.cancelled),
@@ -768,7 +778,7 @@ const tools = [
               reusedOwner: Boolean(entry.ownerHandle) });
             entry.observationSent = true;
             entry.persistencePromise = connection.next();
-            entry.candidate = await bounded(entry.persistencePromise, "persistence", cleanupUntil ?? Date.now() + RECOVERY_MS);
+            entry.candidate = await bounded(entry.persistencePromise, "persistence", Date.now() + RECOVERY_MS);
           } catch (reportError) { errors.push(`Run cancellation receipt: ${String(reportError.message ?? reportError)}`); }
         }
         if (entry.nativeBound && !entry.candidate &&
@@ -776,7 +786,7 @@ const tools = [
           errors.push("Run observation persistence is unresolved; retain this attempt for reconciliation");
         }
         if (!entry.admissionPending && !entry.lateCleanup && !entry.unknownOwner && !errors.length) {
-          try { await bounded(connection.close(), "cleanup", cleanupUntil); entry.bridgeClosed = true; }
+          try { await bounded(connection.close(), "cleanup", Date.now() + RECOVERY_MS); entry.bridgeClosed = true; }
           catch (closeError) {
             connection.child.kill();
             errors.push(`bridge cleanup: ${String(closeError.message ?? closeError)}`);
@@ -1066,8 +1076,7 @@ tools.push({
   handler: async (args, invocation) => {
     const results = await Promise.all(args.task_ids.map(task_id =>
       Promise.resolve().then(() => tools[0].handler({ repo: args.repo, run_id: args.run_id, task_id, reqs: args.reqs?.[task_id] }, invocation))
-        .catch(error => result({ status: "failed", error: { code: "NATIVE_HOST_FAILED",
-          stage: error.stage || "preflight", message: String(error.message ?? error) } }))));
+        .catch(error => result(thrownFailure(error)))));
     return { textResultForLlm: JSON.stringify(results.map(item => JSON.parse(item.textResultForLlm))),
       resultType: results.some(item => item.resultType === "failure") ? "failure" : "success" };
   },
@@ -1108,8 +1117,7 @@ async function followActionableRoute(trigger, args, invocation, reply) {
     outcome = JSON.parse((await dispatchOnce({ repo: args.repo, run_id: args.run_id, task_id: next.responsibleTaskId,
       routed_blocker: next.fingerprint, ...(next.reqs?.length ? { reqs: next.reqs } : {}) }, invocation)).textResultForLlm);
   } catch (error) {
-    outcome = { status: "failed", error: { code: "NATIVE_HOST_FAILED", stage: error.stage || "preflight",
-      message: String(error.message ?? error) } };
+    outcome = thrownFailure(error);
   }
   return { ...reply, textResultForLlm: JSON.stringify({ ...value, routedFollowUp: {
     fingerprint: next.fingerprint, responsibleTaskId: next.responsibleTaskId, trigger,

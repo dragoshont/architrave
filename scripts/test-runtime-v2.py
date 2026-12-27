@@ -2795,10 +2795,11 @@ class RuntimeV2Tests(unittest.TestCase):
     def test_status_dispatch_mirror_matches_task_start_codes(self) -> None:
         # Every READY-task refusal the status mirror reports (notDispatchable or hold) must be the code real
         # task-start returns, and every task status names dispatch-ready must be accepted by real task-start.
-        # Not reachable for a READY task through the public CLI, so not exercised here: PUSHBACK_NOT_KEPT
-        # (DEFER/CUT verdicts never leave a task READY), LANE_DEFERRED (task-add always targets an active lane),
-        # RETRY_EXHAUSTED (an exhausted task becomes FAILED) and RETRY_BACKOFF (no CLI backoff flag).
-        # The remaining-budget FEASIBILITY_STOP inside effective_work_budget is mirrored but not driven here.
+        # Both call RunStore._admission_checks (#49); this drives each code through the real CLI (#50).
+        # Not reachable for a READY task through the public CLI: PUSHBACK_NOT_KEPT (DEFER/CUT verdicts leave the
+        # task DEFERRED/SKIPPED) and LANE_DEFERRED (task-add defers a task whose lane cannot be activated, and an
+        # objective replacement supersedes the old tasks first). Retry refusals also carry the refusal a new
+        # hypothesis would meet and any backoff deadline (#51), checked against a real hypothesis retry.
         edit = [{"scope": "repository", "operations": ["edit"]}]
         config = self.repo / "architrave.config.json"
 
@@ -2829,6 +2830,30 @@ class RuntimeV2Tests(unittest.TestCase):
             self.runtime_cli("worker-finish", run_id, "retry", "--worker-id", f"w-{run_id[-6:]}-retry",
                              "--status", "FAILED")
             return run_id, "retry"
+
+        def retry_exhausted() -> tuple[str, str]:
+            run_id = str(self.create()["runId"])
+            add(run_id, "spent", "--max-attempts", "1")
+            start(run_id, "spent")
+            self.runtime_cli("resume", run_id)  # an interrupted attempt returns READY with its attempt counted
+            return run_id, "spent"
+
+        def retry_backoff() -> tuple[str, str]:
+            run_id = str(self.create()["runId"])
+            add(run_id, "later", "--max-attempts", "2", "--backoff-seconds", "600")
+            start(run_id, "later")
+            self.runtime_cli("worker-finish", run_id, "later", "--worker-id", f"w-{run_id[-6:]}-later",
+                             "--status", "FAILED")
+            return run_id, "later"
+
+        def remaining_budget() -> tuple[str, str]:
+            # The reset leaves budget below BUDGET_100 but no turn for the lane: effective_work_budget's stop.
+            run_id = str(self.create()["runId"])
+            add(run_id, "owner")
+            reset_lane(run_id, "owner")
+            turns = self.store.load(run_id)["eventCursor"]["sequence"]
+            config.write_text(json.dumps({"evaluation": {"budget": {"maxTurns": turns + 1}}}), encoding="utf-8")
+            return run_id, "owner"
 
         def parallelism() -> tuple[str, str]:
             config.write_text(json.dumps({"workers": {"maxParallel": 1}}), encoding="utf-8")
@@ -2924,6 +2949,8 @@ class RuntimeV2Tests(unittest.TestCase):
         cases = [
             ("PUSHBACK_MISSING", pushback_missing),
             ("RETRY_REASON_REQUIRED", retry_reason),
+            ("RETRY_REASON_REQUIRED", retry_exhausted),
+            ("RETRY_REASON_REQUIRED", retry_backoff),
             ("PARALLELISM_EXCEEDED", parallelism),
             ("WORKSPACE_ISOLATION_REQUIRED", isolation),
             ("RESOURCE_CONFLICT", in_run_conflict),
@@ -2934,8 +2961,10 @@ class RuntimeV2Tests(unittest.TestCase):
             ("FEASIBILITY_LANE_BUSY", lane_busy),
             ("FEASIBILITY_BUDGET_UNKNOWN", lane_turns_unknown),
             ("FEASIBILITY_STOP", stopped_lane_and_budget),
+            ("FEASIBILITY_STOP", remaining_budget),
             ("RESOURCE_STATE_UNREADABLE", unreadable_other_run),  # last: it leaves an unreadable Run behind
         ]
+        then_codes = {retry_reason: None, retry_exhausted: "RETRY_EXHAUSTED", retry_backoff: "RETRY_BACKOFF"}
         for code, build in cases:
             with self.subTest(case=build.__name__):
                 try:
@@ -2949,6 +2978,20 @@ class RuntimeV2Tests(unittest.TestCase):
                     self.assertFalse(action["kind"] == "dispatch-ready" and task_id in action["taskIds"])
                     for ready in action["taskIds"] if action["kind"] == "dispatch-ready" else []:
                         start(run_id, ready)
+                    if build is remaining_budget:
+                        self.assertIn("remaining parent/task/global budget exhausted", start(run_id, task_id, expected=1)["error"]["message"])
+                    if build in then_codes:
+                        entry = next(item for item in status["execution"]["notDispatchable"]
+                                     if item["taskId"] == task_id)
+                        then = then_codes[build]
+                        self.assertEqual((then, 1), (entry["thenRefusal"], entry["attempts"]))
+                        self.assertEqual(build is retry_backoff, entry["retryNotBefore"] is not None)
+                        retried = start(run_id, task_id, "--retry-hypothesis", "a new idea",
+                                        expected=0 if then is None else 1)
+                        if then is not None:
+                            self.assertEqual(then, retried["error"]["code"])
+                        if then == "RETRY_BACKOFF":
+                            self.assertEqual(entry["retryNotBefore"], retried["error"]["details"]["retryNotBefore"])
                 finally:
                     config.unlink(missing_ok=True)
 
