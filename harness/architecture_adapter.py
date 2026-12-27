@@ -19,8 +19,7 @@ from typing import Any, Sequence
 
 PARSER_VERSION = "5.0.2"
 CHECKER_VERSION = "2.18"
-PARSER_DIGEST = "7f1cf71a56b00c9574a6267e36af51d33d3e22500f6b1ea0c4b87fd600e2fda1"
-CORE_DIGEST = "48c974cfd72365169417cb2437a1c6964dbcfc437c705fdbe7f81e6cdadd7fd0"
+LIBRARIES_DIGEST = "9968e8c97bd73c0d51f7eb1929c5f7b14f2948753ea54b64515fb2fc10ffff3a"
 LIMIT = 2 * 1024 * 1024
 STATUSES = {"pass", "violation", "not verified", "not applicable"}
 
@@ -140,10 +139,13 @@ def command_failure(command: list[str], error: OSError | subprocess.TimeoutExpir
 
 def parse_model(repo: Path, source: str, java: str | None,
                 libraries: Path | None) -> tuple[dict[str, Any], dict[str, Any]]:
-    parser = {"name": "Structurizr DSL", "version": PARSER_VERSION,
-              "distribution": "structurizr-cli v2025.11.09",
-              "mode": "local model API; restricted, include/http/https disabled",
-              "helper": file_digest(Path(__file__).with_name("StructurizrIndex.java"))}
+    parser: dict[str, Any] = {
+        "name": "Structurizr DSL", "version": PARSER_VERSION,
+        "distribution": "structurizr-cli v2025.11.09",
+        "mode": "local model API; restricted, include/http/https disabled",
+        "helper": file_digest(Path(__file__).with_name("StructurizrIndex.java")),
+        "qualifiedLibrariesDigest": LIBRARIES_DIGEST,
+    }
     text = read_text(local_path(repo, source))
     if "${" in text:
         return claim("not verified", "placeholder substitution is unsupported in restricted mode",
@@ -151,14 +153,12 @@ def parse_model(repo: Path, source: str, java: str | None,
     if not java or libraries is None:
         return claim("not verified", "configure a local Java 21+ executable and pinned Structurizr libraries",
                      checker=parser), {}
-    required = libraries / f"structurizr-dsl-{PARSER_VERSION}.jar"
-    core = libraries / f"structurizr-core-{PARSER_VERSION}.jar"
-    if (not required.is_file() or not core.is_file() or file_digest(required) != PARSER_DIGEST
-            or file_digest(core) != CORE_DIGEST):
-        return claim("not verified", "missing or mismatched pinned parser/core bytes", checker=parser), {}
     jars = sorted(libraries.glob("*.jar"))
     parser["libraries"] = {path.name: file_digest(path) for path in jars}
+    parser["librariesDigest"] = digest(parser["libraries"])
     parser["java"] = java
+    if parser["librariesDigest"] != LIBRARIES_DIGEST:
+        return claim("not verified", "missing, extra or changed pinned classpath libraries", checker=parser), {}
     command = [java, "-version"]
     try:
         version = run(command, repo)

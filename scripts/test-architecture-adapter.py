@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -421,6 +422,39 @@ print(json.dumps({"iterations": iterations, "seconds": time.monotonic() - start,
         self.assertEqual("not verified", packet["identity"]["baseObservation"]["status"])
         self.assertTrue(packet["identity"]["candidate"])
         self.assertEqual("pass", packet["claims"]["integratedBehavior"]["status"])
+
+    def test_complete_parser_classpath_rejects_extras_changes_and_absence(self):
+        libraries = Path(self.temporary) / "structurizr-lib"
+        shutil.copytree(TOOLS["libraries"], libraries)
+        control = self.check(libraries=libraries, action="index")
+        self.assertEqual("pass", control["status"])
+        extra = libraries / "000-shadow.jar"
+        shutil.copyfile(libraries / "structurizr-core-5.0.2.jar", extra)
+        changed = libraries / "jackson-annotations-2.20.jar"
+        changed_bytes = changed.read_bytes()
+        missing = libraries / "groovy-jsr223-3.0.25.jar"
+        missing_bytes = missing.read_bytes()
+        for modification in ("extra", "modified", "missing"):
+            with self.subTest(modification=modification):
+                if modification == "modified":
+                    extra.unlink()
+                    with zipfile.ZipFile(changed, "a") as archive:
+                        archive.comment = b"unqualified distribution identity"
+                elif modification == "missing":
+                    changed.write_bytes(changed_bytes)
+                    missing.unlink()
+                result = self.check(libraries=libraries, action="index")
+                validity = result["claims"]["modelValidity"]
+                self.assertEqual("not verified", validity["status"])
+                self.assertIn("classpath", validity["reason"])
+                self.assertNotEqual(
+                    validity["checker"]["qualifiedLibrariesDigest"], validity["checker"]["librariesDigest"])
+                self.assertEqual({}, result["index"])
+        missing.write_bytes(missing_bytes)
+        restored = self.check(libraries=libraries, action="index")
+        self.assertEqual("pass", restored["status"])
+        self.assertEqual(control["index"], restored["index"])
+        self.assertEqual(control["toolIdentity"], restored["toolIdentity"])
 
     def test_malformed_artifact_fails_explicitly_before_tools(self):
         artifact = self.artifact()

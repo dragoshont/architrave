@@ -42,8 +42,14 @@ Pinned parser/model API: **Structurizr DSL/core 5.0.2**, obtained from the offic
 `https://github.com/structurizr/cli/releases/download/v2025.11.09/structurizr-cli.zip`.
 The archive SHA-256 is
 `f5365a463fc44d539ed19bec00c48ba1e1ecda0ccfd1ba40d2e7472d264eb79a`.
-Parser/core bytes are checked against the pinned SHA-256 values in the adapter;
-the exact classpath jar digests, Java runtime and helper digest are recorded.
+The complete qualified classpath is pinned, not just DSL/core: all **54** jar
+filenames and their SHA-256 values must match the distribution's manifest.
+Its SHA-256 is
+`9968e8c97bd73c0d51f7eb1929c5f7b14f2948753ea54b64515fb2fc10ffff3a`
+(UTF-8 JSON filename-to-digest object, sorted keys, compact `,`/`:` separators).
+Missing, additional/renamed or changed jars are refused before Java execution.
+Both expected and observed manifest digests, individual jar digests, the Java
+runtime and helper digest are recorded.
 This is a qualified version pin, not a claim to use the latest release.
 
 Supply a trusted **local Java 21+** executable and extracted `lib` directory.
