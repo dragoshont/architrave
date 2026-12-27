@@ -20,8 +20,7 @@ import uuid
 from architrave_runtime import FileLock, RunStore, RuntimeFailure, sha256_value, utc_now
 
 SCHEMA = "architrave.lifecycle.v1"
-MAX_BYTES = 4 * 1024 * 1024
-MAX_RECEIPTS = 4096
+MAX_COMMAND_BYTES = 4 * 1024 * 1024
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z")
 COLLECTIONS = ("sources", "goals", "tasks", "constraints", "criteria", "decisions",
                "attempts", "evidence", "operations")
@@ -46,9 +45,12 @@ OPTIONAL_FIELDS = {
     "tasks": {"ready_inputs", "ready_attempt", "consumes", "selected_output", "path_policy"},
     "decisions": {"superseded_by"},
     "attempts": {"scope", "consumed", "integration_checks", "qualification_checks"},
-    "evidence": {"identity", "attempt_id", "check", "supersedes"},
+    "evidence": {"identity", "attempt_id", "check", "supersedes", "finalization", "carried_from"},
     "operations": {"identity"},
 }
+# Reported identity a finalized check must retain exactly before it is carried to another candidate.
+CHECK_REUSE = {"selector", "scope", "relevant_source", "config", "oracle"}
+CHECK_SCOPES = {"focused", "integrated"}
 TERMINAL = {"completed", "failed", "cancelled"}
 DISPOSITIONS = {"active", "proposed", "deferred", "cancelled", "retired"}
 
@@ -94,8 +96,24 @@ def current_decisions(state: dict) -> list:
     return [d for d in state["decisions"].values() if not d.get("superseded_by")]
 
 
+def _validate_document(item: object, level: int = 0) -> None:
+    require(level <= 40, "DEPTH", "maximum nesting is 40")
+    if isinstance(item, dict):
+        for child in item.values():
+            _validate_document(child, level + 1)
+    elif isinstance(item, list):
+        for child in item:
+            _validate_document(child, level + 1)
+    elif isinstance(item, float):
+        require(math.isfinite(item), "SCALAR", f"nonfinite scalar {item}")
+
+
 def parse(raw: bytes) -> dict:
-    require(len(raw) <= MAX_BYTES, "SIZE", "state/command exceeds 4 MiB")
+    require(len(raw) <= MAX_COMMAND_BYTES, "SIZE", "command exceeds 4 MiB")
+    return _parse_document(raw)
+
+
+def _parse_document(raw: bytes) -> dict:
     def pairs(items):
         result = {}
         for key, value in items:
@@ -104,23 +122,11 @@ def parse(raw: bytes) -> dict:
         return result
     def invalid(value):
         raise StateError("SCALAR", f"nonfinite scalar {value}")
-    def finite_float(value):
-        number = float(value)
-        require(math.isfinite(number), "SCALAR", f"nonfinite scalar {value}")
-        return number
     try:
-        value = json.loads(raw.decode("utf-8"), object_pairs_hook=pairs, parse_constant=invalid, parse_float=finite_float)
+        value = json.loads(raw.decode("utf-8"), object_pairs_hook=pairs, parse_constant=invalid)
     except (UnicodeError, json.JSONDecodeError, RecursionError) as exc:
         raise StateError("YAML_PROFILE", "expected JSON-compatible YAML 1.2 (quoted keys/strings, no aliases/tags)") from exc
-    def depth(item, level=0):
-        require(level <= 40, "DEPTH", "maximum nesting is 40")
-        if isinstance(item, dict):
-            for child in item.values():
-                depth(child, level + 1)
-        elif isinstance(item, list):
-            for child in item:
-                depth(child, level + 1)
-    depth(value)
+    _validate_document(value)
     require(isinstance(value, dict), "SHAPE", "document must be a mapping")
     return value
 
@@ -313,9 +319,26 @@ def validate(state: dict) -> None:
                     and state["attempts"][row["attempt_id"]]["task_id"] == state["criteria"][row["criterion_id"]]["task_id"],
                     "EVIDENCE", "checked attempt must belong to the criterion task")
         if "check" in row:
-            keys(row["check"], {"name", "environment"})
-            require(all(text(v) for v in row["check"].values()) and "attempt_id" in row and "identity" in row,
+            keys(row["check"], {"name", "environment"}, CHECK_REUSE)
+            require(all(text(v) for v in row["check"].values()) and "attempt_id" in row and "identity" in row
+                    and row["check"].get("scope", "focused") in CHECK_SCOPES,
                     "CHECK", "comparable checks need name/environment and an exact checked attempt/identity")
+        if "finalization" in row:
+            final = row["finalization"]
+            keys(final, {"outcome", "reference", "observed_at"})
+            require(final["outcome"] in {"completed", "failed"} and text(final["reference"])
+                    and final["reference"] != row["artifact"] and timestamp(final["observed_at"])
+                    and "check" in row and "carried_from" not in row,
+                    "FINALIZATION", "teardown acknowledgement needs its own reference, outcome and time on an actual check")
+        if "carried_from" in row:
+            origin = state["evidence"].get(row["carried_from"])
+            require(origin is not None and origin["id"] != row["id"] and "carried_from" not in origin
+                    and "check" in row and set(CHECK_REUSE) <= set(row["check"])
+                    and origin.get("check") == row["check"]
+                    and origin.get("finalization", {}).get("outcome") == "completed"
+                    and origin.get("attempt_id") != row["attempt_id"]
+                    and all(origin[k] == row[k] for k in ("criterion_id", "inputs", "artifact", "result")),
+                    "CARRY", "carry only an actual finalized check with the exact criterion, result and reuse identity")
         if "supersedes" in row:
             refs(state, row["supersedes"], "evidence")
             require("check" in row and all(eid != row["id"] and "check" in state["evidence"][eid]
@@ -345,8 +368,7 @@ def validate(state: dict) -> None:
                     "OBSERVATION", "operation observation needs identity and time")
             if "identity" in row["observation"]:
                 validate_identity(row["observation"]["identity"])
-    require(isinstance(state["receipts"], dict) and len(state["receipts"]) <= MAX_RECEIPTS,
-            "HISTORY_FULL", "receipt bound reached; archive whole project at a reconciled boundary")
+    require(isinstance(state["receipts"], dict), "HISTORY", "receipts must be a mapping")
     require(isinstance(state["corrections"], list) and isinstance(state["imports"], list)
             and isinstance(state["conflicts"], list), "HISTORY", "invalid history")
     require(state["integrity"] == sha256_value({k: v for k, v in state.items() if k != "integrity"}),
@@ -544,11 +566,42 @@ def require_current_checks(state: dict, attempt: dict, checks: list) -> None:
                 for eid in checks), "CHECKS", "check references must bind this exact current attempt/candidate")
 
 
+def superseded_evidence(state: dict) -> set:
+    return {eid for e in state["evidence"].values() for eid in e.get("supersedes", [])}
+
+
+def actual_status(proof: dict) -> str:
+    """Derived run status; a body result qualifies only with full check identity and its own teardown acknowledgement."""
+    if proof["result"] == "fail" or "check" not in proof:
+        return proof["result"]
+    final = proof.get("finalization")
+    if final is not None and final["outcome"] == "failed":
+        return "fail"
+    if proof["result"] != "pass":
+        return proof["result"]
+    if not CHECK_REUSE <= set(proof["check"]):
+        return "held"  # partial identity is never qualified
+    return "unfinalized" if final is None else "pass"
+
+
+def proof_status(state: dict, proof: dict, superseded: set) -> str:
+    if "carried_from" not in proof:
+        return actual_status(proof)
+    origin = state["evidence"][proof["carried_from"]]
+    if origin["id"] in superseded or evidence_applicability(state, origin) != "current":
+        return "held"
+    # Disputed origins hold the carried copy; later origin-subject runs are never reclassified.
+    key = check_key(origin)
+    peers = [p for p in state["evidence"].values() if "carried_from" not in p and p["id"] not in superseded
+             and p.get("attempt_id") == origin["attempt_id"] and check_key(p) == key]
+    return proof["result"] if {actual_status(p) for p in peers} == {proof["result"]} else "held"
+
+
 def qualification(state: dict, cid: str, aid: str | None, *, selected_checks: list | None = None) -> dict:
     groups = {}
     environments = None if selected_checks is None else {
         state["evidence"][eid].get("check", {}).get("environment") for eid in selected_checks}
-    superseded = {eid for e in state["evidence"].values() for eid in e.get("supersedes", [])}
+    superseded = superseded_evidence(state)
     for proof in state["evidence"].values():
         if (proof["criterion_id"] == cid and proof.get("attempt_id") == aid and aid is not None
                 and evidence_applicability(state, proof) == "current" and proof["id"] not in superseded
@@ -557,12 +610,19 @@ def qualification(state: dict, cid: str, aid: str | None, *, selected_checks: li
             groups.setdefault(check_key(proof), []).append(proof)
     checks = []
     for key, proofs in sorted(groups.items()):
-        results = {p["result"] for p in proofs}
+        derived = {p["id"]: proof_status(state, p, superseded) for p in proofs}
+        results = set(derived.values())
         status = ("conflict" if {"pass", "fail"} <= results else "fail" if "fail" in results
-                  else "unavailable" if "check" not in proofs[0] else "unknown" if "unknown" in results else "pass")
-        checks.append(dict(key=key, check=proofs[0].get("check"), status=status, evidence_ids=sorted(p["id"] for p in proofs)))
+                  else "unavailable" if "check" not in proofs[0] else "held" if "held" in results
+                  else "unknown" if "unknown" in results else "unfinalized" if "unfinalized" in results else "pass")
+        checks.append(dict(key=key, check=proofs[0].get("check"), status=status,
+                           evidence_ids=sorted(p["id"] for p in proofs), proof_status=dict(sorted(derived.items()))))
     statuses = {c["status"] for c in checks}
-    status = next((v for v in ("conflict", "fail", "unavailable", "unknown", "pass") if v in statuses), "unavailable")
+    status = next((v for v in ("conflict", "fail", "unavailable", "held", "unknown", "unfinalized", "pass")
+                   if v in statuses), "unavailable")
+    if (status == "pass" and state["criteria"][cid]["kind"] == "integration"
+            and not any((c["check"] or {}).get("scope") == "integrated" for c in checks)):
+        status = "unavailable"  # Focused checks never stand in for the required integrated check.
     return dict(attempt_id=aid, status=status, checks=checks)
 
 
@@ -609,11 +669,18 @@ def snapshot(state: dict, *, now: str, task_ids: list[str] | None = None) -> dic
     require(timestamp(now), "CLOCK", "snapshot clock must be an offset-aware ISO timestamp")
     selected = list(state["tasks"]) if task_ids is None else task_ids
     require(all(tid in state["tasks"] for tid in selected), "REFERENCE", "unknown context task")
+    latest_implementation = {}
+    for attempt in state["attempts"].values():
+        if attempt.get("scope", {}).get("mode") != "read_only":
+            latest_implementation[attempt["task_id"]] = attempt
     tasks = []
     for tid in selected:
         task = copy.deepcopy(state["tasks"][tid])
         task["readiness"] = readiness(state, tid)
         task["holds"] = holds(state, tid)
+        latest = latest_implementation.get(tid)
+        if latest and latest["activity"] in TERMINAL and latest["stop"] != "none":
+            task["holds"].append(f"attempt {latest['id']} {latest['activity']} after stop; no automatic restart")
         task["owners"] = [copy.deepcopy(a) for a in state["attempts"].values()
                           if a["task_id"] == tid and a["activity"] not in TERMINAL]
         task["acceptance"] = []
@@ -717,7 +784,7 @@ class StateStore:
     def _read(self) -> dict:
         self._safe()
         with self.path.open("rb") as handle:
-            state = parse(handle.read(MAX_BYTES + 1))
+            state = _parse_document(handle.read())
         try:
             validate(state)
         except (KeyError, TypeError) as exc:
@@ -737,9 +804,9 @@ class StateStore:
             return copy.deepcopy(self._read())
 
     def _write(self, state: dict) -> None:
+        _validate_document(state)
         seal(state)
         validate(state)
-        require(len(encode(state)) <= MAX_BYTES, "HISTORY_FULL", "snapshot bound reached; archive, do not prune live history")
         # Reuse the existing flushed same-filesystem replace, not RunStore's multi-file journal.
         RunStore(self.root)._atomic_write(self.path, state)
 
@@ -809,7 +876,6 @@ class StateStore:
                 return copy.deepcopy(old)
             require(command["expected_revision"] == state["revision"], "STALE_REVISION",
                     f"expected {command['expected_revision']}, current {state['revision']}")
-            require(len(state["receipts"]) < MAX_RECEIPTS, "HISTORY_FULL", "archive whole reconciled project; receipts are never silently pruned")
             require(state["location"] == location(self.root) or command["operation"] == "reconcile_location",
                     "LOCATION_RECONCILIATION", "state moved; reconcile ownership before writing")
             try:
@@ -831,7 +897,7 @@ class StateStore:
     def _transition(self, s: dict, op: str, p: dict, worker: str | None) -> dict:
         require(isinstance(p, dict), "COMMAND", "payload must be a mapping")
         if worker is not None:
-            require(op in {"observe_attempt", "record_result", "record_evidence"}, "ROLE", "worker cannot revise intent or grant authority")
+            require(op in {"observe_attempt", "record_result", "record_evidence", "finalize_evidence"}, "ROLE", "worker cannot revise intent or grant authority")
         def source_refs(values):
             refs(s, values, "sources")
             require(bool(values), "SOURCE", "source references required")
@@ -1022,7 +1088,7 @@ class StateStore:
                 cid: qualification(s, cid, row["id"], selected_checks=p["checks"])
                 for cid in s["tasks"][row["task_id"]]["criteria"]}}
         elif op == "record_evidence":
-            keys(p, FIELDS["evidence"] | {"identity"}, {"attempt_id", "check", "supersedes"})
+            keys(p, FIELDS["evidence"] | {"identity"}, {"attempt_id", "check", "supersedes", "finalization", "carried_from"})
             require(p["criterion_id"] in s["criteria"] and p["id"] not in s["evidence"], "REFERENCE", "invalid criterion/evidence")
             validate_identity(p["identity"])
             if "attempt_id" in p:
@@ -1031,7 +1097,24 @@ class StateStore:
                 tid = s["criteria"][p["criterion_id"]]["task_id"]
                 require(any(a["worker"] == worker and a["task_id"] == tid for a in s["attempts"].values()),
                         "ROLE", "evidence not assigned to worker")
+            if "carried_from" in p:
+                origin = s["evidence"].get(p["carried_from"])
+                require(origin is not None, "CARRY", "unknown carried evidence")
+                superseded = superseded_evidence(s)
+                require(origin["result"] in {"pass", "fail"} and actual_status(origin) == origin["result"]
+                        and proof_status(s, dict(p, id="carry-admission"), superseded) == origin["result"],
+                        "CARRY", "affected, disputed, superseded, partial or unfinalized evidence is held, not carried")
             s["evidence"][p["id"]] = copy.deepcopy(p)
+        elif op == "finalize_evidence":
+            keys(p, {"evidence_id", "outcome", "reference", "observed_at"})
+            row = s["evidence"].get(p["evidence_id"])
+            require(row is not None, "REFERENCE", "unknown evidence")
+            if "attempt_id" in row:
+                attempt(row["attempt_id"])
+            final = {k: p[k] for k in ("outcome", "reference", "observed_at")}
+            require(row.get("finalization", final) == final, "FINALIZED",
+                    "teardown acknowledgement is immutable; record a new run instead")
+            row["finalization"] = final
         elif op == "record_operation":
             keys(p, {"id", "attempt_id", "target", "action", "grant_ref", "artifact"}, {"identity"})
             row = attempt(p["attempt_id"])
@@ -1137,7 +1220,11 @@ def cli(argv=None) -> int:
         if args.action == "init":
             result = store.initialize(args.project, import_tasks=args.import_tasks, legacy_runs=args.legacy_run)
         elif args.action == "apply":
-            raw = sys.stdin.buffer.read(MAX_BYTES + 1) if args.command == "-" else Path(args.command).read_bytes()
+            if args.command == "-":
+                raw = sys.stdin.buffer.read(MAX_COMMAND_BYTES + 1)
+            else:
+                with Path(args.command).open("rb") as handle:
+                    raw = handle.read(MAX_COMMAND_BYTES + 1)
             result = store.apply(parse(raw), worker=args.worker)
         elif args.action == "export-tasks":
             print(task_projection(store.read()), end="")

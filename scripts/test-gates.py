@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Cross-platform smoke fixtures for the canonical Python gates."""
 
+import contextlib
 import json
 import os
 from pathlib import Path
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "harness"))
@@ -18,6 +21,90 @@ from platform_launch import configured_recipe
 def python_recipe(code):
     argv = [sys.executable, '-c', code]
     return configured_recipe(argv)
+
+
+def receipts_for(repo, evidence, gate):
+    value = json.loads(evidence.read_text(encoding='utf-8'))
+    assert value['schema'] == 'architrave-gate-evidence/v1' and value['gate'] == gate, value
+    return {row['name']: row for row in value['checks']}
+
+
+def evidence_cases(repo, config, knowledge, gate):
+    """Teardown observation behind --evidence; the default path is unchanged."""
+    evidence = repo / 'receipts.json'
+    gate('checks', '--quick', '--evidence', str(evidence), code=2, contains=('--evidence requires',))
+    gate('checks', '--evidence', str(evidence), contains=('ARCHITRAVE-CHECKS: PASS',))
+    rows = receipts_for(repo, evidence, 'checks')
+    assert sorted(rows) == ['build', 'test'], rows
+    for row in rows.values():
+        assert row['result'] == 'pass' and row['exit'] == 0 and row['teardown'] == 'completed', row
+        assert row['finalization']['outcome'] == 'completed', row
+        assert row['finalization']['reference'] != row['artifact'], row
+        assert row['check']['scope'] == 'focused' and row['check']['oracle'] and row['check']['config'], row
+        assert row['check']['selector'] == knowledge[row['name']] and row['check']['name'] == 'gate:' + row['name'], row
+        assert 'relevant_source' not in row['check'], 'untracked config must leave source identity unknown'
+
+    git = ['git', '-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', '-C', str(repo)]
+    subprocess.run([*git, 'init', '-q'], check=True)
+    subprocess.run([*git, 'add', '-A'], check=True)
+    subprocess.run([*git, 'commit', '-qm', 'fixture'], check=True)
+    gate('checks', '--evidence', str(evidence), '--scope', 'integrated')
+    first = receipts_for(repo, evidence, 'checks')['test']['check']
+    assert first['scope'] == 'integrated' and first['relevant_source'].startswith('git-tree:'), first
+    (repo / '.architrave').mkdir(exist_ok=True)
+    (repo / '.architrave' / 'state.yaml').write_text('revision: 2\n', encoding='utf-8')
+    gate('checks', '--evidence', str(evidence), '--scope', 'integrated')
+    assert receipts_for(repo, evidence, 'checks')['test']['check'] == first, 'receipt/state churn must not alter identity'
+    (repo / 'notes.txt').write_text('changed', encoding='utf-8')
+    gate('checks', '--evidence', str(evidence))
+    changed = receipts_for(repo, evidence, 'checks')['test']['check']['relevant_source']
+    assert changed.startswith('git-worktree:') and changed != first['relevant_source'], changed
+
+    config(dict(knowledge, test=python_recipe('raise SystemExit(3)')))
+    gate('checks', '--evidence', str(evidence), code=1)
+    row = receipts_for(repo, evidence, 'checks')['test']
+    assert (row['result'], row['exit'], row['teardown']) == ('fail', 3, 'completed'), row
+
+    lingering = python_recipe(
+        "import subprocess, sys; from pathlib import Path; d = subprocess.DEVNULL; "
+        "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'], stdin=d, stdout=d, stderr=d); "
+        "Path('child.pid').write_text(str(p.pid))")
+    config(dict(knowledge, test=lingering))
+    try:
+        gate('checks', '--evidence', str(evidence), code=1, contains=('processes remain in its process group',))
+        row = receipts_for(repo, evidence, 'checks')['test']
+        assert (row['result'], row['exit'], row['teardown']) == ('pass', 0, 'failed'), row
+        assert row['finalization']['outcome'] == 'failed', row
+    finally:
+        os.kill(int((repo / 'child.pid').read_text()), signal.SIGKILL)
+    try:
+        gate('checks', contains=('ARCHITRAVE-CHECKS: PASS',))
+    finally:
+        os.kill(int((repo / 'child.pid').read_text()), signal.SIGKILL)
+
+    for name in ('ready', 'interrupted'):
+        (repo / name).unlink(missing_ok=True)
+    evidence.unlink()
+    config(dict(knowledge, test=python_recipe(
+        "from pathlib import Path\nimport time\nPath('ready').write_text('1')\n"
+        "try:\n    time.sleep(120)\nexcept KeyboardInterrupt:\n    Path('interrupted').write_text('1')")))
+    process = subprocess.Popen([sys.executable, str(repo / 'gates/gate_runner.py'), 'checks', '--evidence', str(evidence)],
+                               cwd=repo, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        deadline = time.monotonic() + 60
+        while not (repo / 'ready').exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        process.send_signal(signal.SIGINT)
+        assert process.wait(timeout=60) != 0, 'interrupted gate must not pass'
+        deadline = time.monotonic() + 10
+        while not (repo / 'interrupted').exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert (repo / 'interrupted').exists(), 'SIGINT must reach the recipe process group'
+        assert not evidence.exists(), 'cancelled run must not write a receipt'
+    finally:
+        with contextlib.suppress(OSError):
+            os.killpg(process.pid, signal.SIGKILL)
+    print('ok    evidence teardown receipts')
 
 
 def main():
@@ -57,6 +144,9 @@ def main():
         gate('checks')
         assert (repo / 'build.ran').is_file() and (repo / 'test.ran').is_file(), 'build/test did not execute'
         gate('reconcile', contains=('UI design reconciliation not applicable for knowledge profile',))
+        if os.name == 'posix':
+            evidence_cases(repo, config, knowledge, gate)
+            config(knowledge)
         config(dict(knowledge, learning={'promotionPolicy': 'approval-required', 'lessonsPath': 'lessons.md'}))
         gate('checks', '--quick', contains=('WARN  ignored deprecated config key(s): learning.promotionPolicy; remove them',))
         config(knowledge)
