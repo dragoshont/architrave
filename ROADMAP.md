@@ -1,5 +1,19 @@
 # Roadmap
 
+## Legacy follow-up reconciliation (#87)
+
+The fifteen unchecked entries listed in [#87](https://github.com/dragoshont/architrave/issues/87)
+at `9fd0c485` now link to existing issues or explicit deferral below. Pi and SQLite remain
+explicitly deferred; their old implementation checkboxes are removed with reasons.
+This reconciles the historical list, not the underlying features' acceptance.
+Historical versions, REQs and checkboxes are not current task authority; selected
+lifecycle state and the owner's scoped corrections remain authoritative.
+
+Unknown or unrun qualification is unfinished work, not an observed resource
+blocker. Existing #95/#96/#97 work proceeds independently. Local delivery does not
+authorize public release, installation on another target, new paid calls or
+Windows provisioning; those actions retain their actual scoped permission holds.
+
 ## Optional architecture integration (#88, unreleased)
 
 Implementation written: the optional `architrave_cli.py architecture verify`
@@ -355,6 +369,9 @@ Released at v0.21.8 (PR #28); local Copilot/Codex/native 0.21.8 disk installatio
 - [x] Cross-worktree requirement claims; prose SPEC.md not adopted; fail-closed missing source.
 - [x] Private rotated gate logs; improvement ledger owner gate and compare-and-swap.
 - [ ] Live Copilot smoke of REQ-bound native dispatch (SPEC REQ-08).
+  Tracked in [#63](https://github.com/dragoshont/architrave/issues/63) and
+  [#61](https://github.com/dragoshont/architrave/issues/61): actual supported-host
+  dispatch/recovery and real lane qualification remain separate from fixtures.
 
 ## v0.20.0 - Spec-driven core restored
 
@@ -383,8 +400,15 @@ Released at v0.21.8 (PR #28); local Copilot/Codex/native 0.21.8 disk installatio
 - [x] Optional `components` map and `components` gate: checkouts outside
   session scratch, push target is the component repo and never its upstream,
   service checks before UI checks; lead contract keeps one writer per component.
-- [ ] Pi only if a supported in-process host path appears; no CLI shell-out.
-- [ ] SQLite Run store stays deferred (see runtime-v2 storage decision).
+- Deferred: Pi only if a supported in-process host path appears; no CLI shell-out.
+  The implementation checkbox is removed because this remains a conditional
+  host option, not selected work. Preserve the host-specific boundary under
+  [#95](https://github.com/dragoshont/architrave/issues/95); no host unavailability
+  or new Pi implementation is inferred.
+- Deferred: SQLite Run store stays deferred (see the
+  [runtime-v2 storage decision](knowledge/runtime-v2.md)). The implementation
+  checkbox is removed because retaining that decision does not request a storage
+  backend change or a second source of lifecycle authority.
 
 ## v0.14.3 - Authoring skills and benchmark coverage
 
@@ -397,6 +421,10 @@ Released at v0.21.8 (PR #28); local Copilot/Codex/native 0.21.8 disk installatio
 - [ ] Clarify first-class partial/truncated and inferred-vs-observed status for
   product/runtime legibility evidence; current `legibility.py` receipts expose
   pass/fail/missing/skipped results.
+  Tracked in [#95](https://github.com/dragoshont/architrave/issues/95), integrated
+  review/host qualification, and [#84](https://github.com/dragoshont/architrave/issues/84):
+  preserve coverage, missingness and provenance rather than infer accepted behavior
+  from a rendered or passing subset.
 
 ## v0.14.2 - Host capability inheritance
 
@@ -413,6 +441,9 @@ Released at v0.21.8 (PR #28); local Copilot/Codex/native 0.21.8 disk installatio
   grounded draft without edits, grandchildren or publication.
 - [ ] Existing desktop chat skill-path refresh remains unconfirmed; fresh CLI
   success does not prove old sessions reloaded their instructions.
+  Tracked in [#65](https://github.com/dragoshont/architrave/issues/65): distinguish
+  observed in-place refresh from fresh-session/restart loading, without restarting
+  a session merely to clear an unknown.
 
 ## v0.14.1 publication scope - Session instrument
 
@@ -437,12 +468,22 @@ Released at v0.21.8 (PR #28); local Copilot/Codex/native 0.21.8 disk installatio
   by supported reload/no-reopen; global checkbox was not exercised.
 - [ ] Fresh-session lifecycle and same-host context-delta qualification;
   fixture success alone does not close native-host or footprint claims.
+  Tracked in [#65](https://github.com/dragoshont/architrave/issues/65) and
+  [#95](https://github.com/dragoshont/architrave/issues/95), actual Copilot
+  qualification: bind the real loaded identity and same-host observations.
 - [ ] Resolve the observed pristine-project extension-discovery/loading
   boundary; initial, settled and foreground contexts lacked both companion and
   native-extension tools. No further unchanged-evidence retries.
+  Tracked in [#64](https://github.com/dragoshont/architrave/issues/64) and
+  [#95](https://github.com/dragoshont/architrave/issues/95): inspect actual app
+  discovery/loading separately from CLI registration and other hosts' exposure.
 - [x] Preserve committed v0.14.1 corrections through `f8dcf02`; later release
   fixes must still be preserved before eventual landing.
-- [ ] Reviewed published-source adoption only, not candidate global installation.
+- [ ] Reviewed published-source adoption evidence (historical publication scope).
+  Tracked in [#54](https://github.com/dragoshont/architrave/issues/54) and
+  [#56](https://github.com/dragoshont/architrave/issues/56). The old publication-only
+  restriction is not a global prohibition on separately authorized local delivery;
+  local candidate loading is still not proof of published-source adoption.
 
 ## Milestone 10.1 - Optional Route Ribbon (v0.14.1 candidate)
 
@@ -461,6 +502,11 @@ Released at v0.21.8 (PR #28); local Copilot/Codex/native 0.21.8 disk installatio
   retirement, custom-hook preservation and explicit executable check cadence.
 - [ ] Approved publication after final requested reviews and CI; consumer
   installation/adoption remains separate owner authorization.
+  Tracked in [#57](https://github.com/dragoshont/architrave/issues/57) and
+  [#60](https://github.com/dragoshont/architrave/issues/60). Retain the required
+  review/verification criteria; historical no-CI wording is not current CI evidence
+  or release permission. The current local-delivery grant is not public-release
+  or consumer-installation authorization.
 
 ## Milestone 10 - Truthful adaptive supervision (v0.14.0)
 
@@ -477,6 +523,9 @@ Released at v0.21.8 (PR #28); local Copilot/Codex/native 0.21.8 disk installatio
   handoffs. No generic process manager, daemon or new dependency.
 - [ ] Final published-source installation and per-owner active adoption receipts
   (inactive/deferred and unavailable loaded-context proof must remain explicit).
+  Tracked in [#56](https://github.com/dragoshont/architrave/issues/56) and
+  [#65](https://github.com/dragoshont/architrave/issues/65): keep public source,
+  installed bytes, actual per-owner loading and scoped permission distinct.
 
 ## Milestone 1 — Foundation (this commit)
 - [x] Architecture + adoption model (`README.md`)
@@ -573,9 +622,19 @@ Released at v0.21.8 (PR #28); local Copilot/Codex/native 0.21.8 disk installatio
 
 - [ ] Provider-backed live Codex/Copilot/Claude LongBuild repeats and independent
 	human mergeability review.
+  Tracked in [#61](https://github.com/dragoshont/architrave/issues/61) and
+  [#95](https://github.com/dragoshont/architrave/issues/95), shared empirical
+  qualification. Each host and the independent human review need their original
+  evidence; new paid calls or additional model/host access need scoped authority.
 - [ ] Real iOS simulator/product repository legibility dogfood beyond the
 	deterministic fixture.
+  Tracked in [#95](https://github.com/dragoshont/architrave/issues/95), host/product
+  qualification. Preserve the real simulator/product criterion; target selection
+  and access remain to be reconciled, not invented or declared unavailable.
 - [ ] Safe-target live deployment dogfood beyond the sandbox fixture.
+  Tracked in [#95](https://github.com/dragoshont/architrave/issues/95), host recovery
+  and protected effects. Planning/read-only work does not grant deployment:
+  the exact target and operation require applicable authority and live evidence.
 
 ## Milestone 8 - Host-owned Execution Policy
 - [x] Canonical agents, Run state, WorkPackets, docs, and templates contain no model class, tier, provider, reasoning, or context recommendations.
@@ -589,9 +648,16 @@ Released at v0.21.8 (PR #28); local Copilot/Codex/native 0.21.8 disk installatio
 ## Prioritized v0.11.3 follow-ups
 - [ ] Add a public Run cancel/supersede transition and terminalize invalid
   unstarted task intake instead of returning retryable tasks to `READY`.
+  Tracked in [#52](https://github.com/dragoshont/architrave/issues/52) and
+  [#95](https://github.com/dragoshont/architrave/issues/95), host recovery/intent
+  continuity. Retain both the public transition and invalid-intake criterion;
+  changing a record cannot substitute for observing a live owner's cancellation.
 - [ ] Add a public trusted external-attestation registration path so factual
   cross-session resource-release receipts can resolve checkpoints without
   private executor hooks.
+  Tracked in [#95](https://github.com/dragoshont/architrave/issues/95), host recovery
+  and protected authority. Preserve trusted producer/source/target bindings;
+  repository-authored claims or private executor hooks are not public attestation.
 
 ## Milestone 9 - Thin mission supervisor (v0.13.0)
 
