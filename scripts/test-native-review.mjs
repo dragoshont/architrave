@@ -703,6 +703,51 @@ assert len(s['workers'])==2 and all(w['status']!='RUNNING' for w in s['workers']
             delete taskRpc.sendMessage;
         });
     }
+    await scenario("fixture: routed correction is admitted once through the real pipe", async () => {
+        const seed = spawnSync(python, ["-c", `
+import json,sys
+sys.path.insert(0,sys.argv[1]+'/harness')
+from architrave_runtime import RunStore
+from native_host import blocker_routes
+s=RunStore(sys.argv[2])
+s.create(run_id='routed',goal='Route',outcome='Routed once',autonomy_scope='approved-program',
+ policy_allow=[{'scope':'repository','operations':['edit']}],
+ criteria=[{'id':'FIX','description':'d','scope':'fixture','risk':'R0','verificationType':'deterministic','blocking':True}])
+for t,p in [('origin','b'),('owner','a')]:
+ s.add_task('routed',{'id':t,'objective':'Own '+p,'acceptanceCriteria':['FIX'],'workerProfile':'native','risk':'R0',
+  'pushback':'KEEP:fixture','mutablePaths':[p+'/**'],'maxAttempts':2,
+  'workPacket':{'budget':{'timeoutSeconds':20,'maxOutputBytes':800,'maxTurns':4}}})
+ticket=s.begin_native_worker('routed','origin',host_owner='owner-one')
+s.bind_native_owner(ticket,'origin-host')
+s.accept_native_candidate(ticket,host_task_id='origin-host',host_status='completed',
+ text='ARCHITRAVE-BLOCKER '+json.dumps({'path':'a/x.py','requirement':'r','evidence':'e','remedy':'m'}))
+print(blocker_routes(s,s.load('routed'))[0]['fingerprint'])
+`, ROOT, repo], { encoding: "utf8" });
+        assert.equal(seed.status, 0, seed.stderr);
+        const fingerprint = seed.stdout.trim();
+        let starts = 0;
+        taskRpc.startAgent = async args => {
+            starts++;
+            ok(args.prompt.includes(`Routed correction ${fingerprint}`));
+            const { agentId: id } = await running(args);
+            setTimeout(() => {
+                const task = tasks.get(id);
+                if (!task) return;
+                task.status = "idle"; task.latestResponse = `fixed\nARCHITRAVE-ROUTED ${fingerprint} resolved`;
+                emit({ type: "subagent.completed", id: `completion-${id}`, agentId: id, timestamp: new Date().toISOString(),
+                    data: { toolCallId: id, agentName: args.agentType, firstDispatchedModel: "gpt-fixture", modelSelectionSource: "fixture", cancelled: false } });
+                emit({ type: "session.background_tasks_changed" });
+            }, 30);
+            return { agentId: id };
+        };
+        const packet = { repo, run_id: "routed", task_id: "owner" };
+        const unknown = await call(dispatchTool, { ...packet, routed_blocker: "0".repeat(64) }, "routed-unknown");
+        ok(unknown.status === "failed" && unknown.error?.code === "ROUTE_INVALID" && starts === 0, JSON.stringify(unknown));
+        const routed = await call(dispatchTool, { ...packet, routed_blocker: fingerprint }, "routed-owner");
+        ok(starts === 1 && routed.result?.ownership?.routed?.status === "handed-back", JSON.stringify(routed));
+        const duplicate = await call(dispatchTool, { ...packet, routed_blocker: fingerprint }, "routed-duplicate");
+        ok(duplicate.status === "failed" && duplicate.error?.code === "ROUTE_SETTLED" && starts === 1, JSON.stringify(duplicate));
+    });
     if (failures.length) {
         console.error(`FAIL native dispatch fixtures (${failures.length}); fixture root: ${root}\n${failures.join("\n")}`);
         process.exit(1);

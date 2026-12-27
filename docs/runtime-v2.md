@@ -154,6 +154,36 @@ Preparation precedes lease acquisition, and lease timestamps retain fractional
 seconds. An on-time native arrival may finish durable persistence after expiry;
 this does not renew the attempt or admit a late arrival.
 
+### Misowned blockers
+
+A native worker reports a defect outside its own mutable paths, without editing it, as one line:
+`ARCHITRAVE-BLOCKER {"path","requirement","evidence","remedy"}`. A missing owner decision uses
+`{"kind":"external","decision","evidence"}`. The read-only `architrave_native_routes` tool and each
+candidate's `ownership` report derive routes from the Run's retained candidates. A route is
+deduplicated by path, requirement and remedy, and sent to the one task whose mutable paths cover it.
+Unowned, ambiguous, terminal and external blockers go to the coordinator or the owner.
+
+`architrave_native_dispatch ... routed_blocker=<fingerprint>` sends that correction to a READY owner.
+The fingerprint is persisted on the worker in the same `task.started` transaction that admits the
+attempt, before the host is invoked. That transaction refuses a second admission while an earlier
+routed attempt is running or has finished. The runtime records the outcome on that worker only:
+`ARCHITRAVE-ROUTED <fingerprint> resolved|declined` from a completed candidate, together with the
+candidate's artifact id and checksum.
+
+| State | Meaning | Next |
+|---|---|---|
+| `pending` | owner is held (busy, waiting or terminal) or ready | dispatch only when `dispatch-owner` |
+| `assigned` | a live or host-unconfirmed routed attempt exists | wait for its terminal result or native recovery |
+| `handed-back` / `declined` | the admitted attempt answered | coordinator integrates or decides |
+| `unacknowledged` | the attempt answered nothing, or contradicted itself | coordinator inspects; no redispatch |
+| `integrated` | owner task COMPLETED with a current PASS gate and no later attempt | redispatch the origin |
+
+Lines from other attempts, cancelled or failed attempts, and late lines do not count. A failed or
+cancelled routed attempt reopens the route under ordinary retry rules. When a terminal transition
+frees a held owner, its report lists the route under `actionableRoutes`. Nothing is dispatched
+automatically, and there is no timer: the host cannot interrupt a running sidebar or deliver a
+correction into it. Direct host sessions and tools are not observed.
+
 Then invoke `architrave_native_gate` (same repo/Run/task, `recipe` =
 `test`, `build`, `quick` or `ci`) or the public CLI:
 

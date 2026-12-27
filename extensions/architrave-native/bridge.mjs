@@ -822,7 +822,7 @@ const tools = [
     name: `architrave_native_${action}`,
     description: action === "recover" ?
       "Recover expired/orphaned records or an explicitly named failed side-effect-free task. Optionally withdraw only obsolete native-adapter-required integration wait, never human sign-in/policy/target checkpoints. Never executes tasks or replays side effects." :
-      action === "routes" ? "Read-only misowned blocker routes derived from this Run's retained native candidates: responsible task, deduplicated reports, owner acknowledgement and handback. Direct host sessions/tools are not observed." :
+      action === "routes" ? "Read-only misowned blocker routes derived from this Run's retained native candidates: responsible task, deduplicated reports, the admitted routed attempt, its acknowledgement, handback and gated integration. Never dispatches; direct host sessions/tools are not observed." :
       action === "gate" ? "Independently execute a configured test/build or installed quick gate through trusted Python, binding real source/evidence to this Run and task. Accepts no claimed result." :
       "Render current canonical status with revision, source, active/historical workers and authenticated evidence identities.",
     parameters: { type: "object", properties: { ...identitySchema,

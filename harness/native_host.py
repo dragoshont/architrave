@@ -13,13 +13,13 @@ import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from architrave_runtime import (TERMINAL_TASK_STATUSES, RunStore, RuntimeFailure, find_task, map_effort,
+from architrave_runtime import (ROUTED_ACK_RE, TERMINAL_TASK_STATUSES, RunStore, RuntimeFailure, find_task, map_effort,
                                 primary_criterion_status, redact, requested_effort, safe_relative_path,
                                 sha256_file, sha256_value, state_summary)
 from worker_adapters import path_allowed, render_prompt
 
 BLOCKER_MARK = "ARCHITRAVE-BLOCKER "
-ROUTED_LINE = re.compile(r"^ARCHITRAVE-ROUTED ([0-9a-f]{64}) (resolved|declined)\b")
+ROUTED_LINE = ROUTED_ACK_RE
 ROUTE_LIMIT = "Routes only Run-v2 native dispatch candidates in this Run; direct host sessions and tools are unobserved."
 BLOCKER_CONTRACT = (
     "If a concrete defect outside your mutable paths blocks this task, do not edit it. Continue independent "
@@ -92,12 +92,9 @@ def _retained_results(store: RunStore, state: dict) -> list[dict]:
         value = json.loads(path.read_text(encoding="utf-8"))
         if value.get("schema") != "architrave.native-candidate.v1":
             continue
-        # The host, not the worker, records which routed correction an attempt was admitted for.
-        assigned = (value.get("hostObservation") or {}).get("routedBlocker")
         results.append({"artifactRef": f"artifact:{artifact['id']}", "taskId": value["binding"]["taskId"],
                         "attemptId": value["binding"]["workerId"], "status": value["status"],
-                        "summary": value.get("summary") or "",
-                        "routedBlocker": assigned if isinstance(assigned, str) else None})
+                        "summary": value.get("summary") or ""})
     return results
 
 
@@ -131,34 +128,63 @@ def _responsible(state: dict, origin_task: dict, blocker: dict) -> dict:
             "action": f"Responsible task is {owner['status']}; the coordinator settles it before routing."}
 
 
+def _apply_assignments(state: dict, routes: dict[str, dict]) -> None:
+    """Settle routes only from the canonical attempts the runtime admitted for them, in admission order."""
+    tasks = {task["id"]: task for task in state["tasks"]}
+    artifacts = {artifact["id"]: artifact for artifact in state["artifacts"]}
+    for worker in state["workers"]:
+        route = routes.get(worker.get("routedBlocker") or "")
+        if route is None:
+            continue
+        assignment = {"attemptId": worker["id"], "taskId": worker.get("taskId"), "workerStatus": worker["status"]}
+        route.setdefault("assignedAttempts", []).append(assignment)
+        if worker["status"] == "RUNNING":
+            # Live or host-unconfirmed: recovery reconciles it; never deliver the correction twice.
+            route.update(status="assigned", route="owner-busy", liveAttemptId=worker["id"],
+                         action="The routed correction is admitted to this live attempt; wait for its observed "
+                         "terminal result or native recovery. Never start a duplicate.")
+            continue
+        ack = worker.get("routeAcknowledgement")
+        if worker["status"] != "FINISHED" or not ack or ack["outcome"] == "unobserved":
+            route["status"] = "pending"
+            continue
+        artifact = artifacts.get(ack["artifactId"])
+        if artifact is None or artifact["sha256"] != ack["artifactSha256"]:
+            raise RuntimeFailure("ROUTE_EVIDENCE_INVALID", "routed acknowledgement does not match its retained candidate",
+                                 details={"attemptId": worker["id"]})
+        reference = f"artifact:{artifact['id']}"
+        route["acknowledgement"] = {"attemptId": worker["id"], "artifactRef": reference,
+                                    "outcome": ack["outcome"], "provenance": ack["provenance"]}
+        if ack["outcome"] in {"missing", "conflicting"}:
+            route.update(status="unacknowledged", route="coordinator-unacknowledged", action=(
+                f"Routed attempt {worker['id']} finished without exactly one acknowledgement; the coordinator "
+                "inspects that candidate. No automatic redispatch."))
+            continue
+        if ack["outcome"] == "declined":
+            route.update(status="declined", route="coordinator",
+                         next="Owner declined; the coordinator decides the remedy or surfaces the exact missing decision.")
+            continue
+        owner = tasks.get(worker.get("taskId"))
+        later = [item for item in state["workers"] if item.get("taskId") == worker.get("taskId")
+                 and state["workers"].index(item) > state["workers"].index(worker)]
+        gates = [f"gate:{gate['id']}" for gate in state["gateResults"]
+                 if owner and gate["taskId"] == owner["id"] and gate["status"] == "PASS"
+                 and gate["objectiveVersion"] == state["objective"]["version"]]
+        if owner and owner["status"] == "COMPLETED" and gates and not later:
+            route.update(status="integrated", route="redispatch-origin", acceptance={
+                "taskId": owner["id"], "taskStatus": owner["status"], "gateRefs": gates},
+                next=f"Owner fix accepted by an independent gate; redispatch origin task {route['origin']['taskId']}.")
+        else:
+            route.update(status="handed-back", route="coordinator-integrate", next=(
+                f"Integrate and gate {reference}, then redispatch origin task {route['origin']['taskId']}; "
+                "the handback is not acceptance."))
+
+
 def blocker_routes(store: RunStore, state: dict) -> list[dict]:
-    """Derive routing, deduplication, acknowledgement and handback only from retained candidates."""
+    """Derive routing and deduplication from retained candidates, settlement from admitted attempts."""
     routes: dict[str, dict] = {}
     tasks = {task["id"]: task for task in state["tasks"]}
     for result in _retained_results(store, state):
-        route = routes.get(result["routedBlocker"] or "")
-        if route is not None and route["status"] in {"pending", "unacknowledged"}:
-            assignment = {"attemptId": result["attemptId"], "artifactRef": result["artifactRef"],
-                          "candidateStatus": result["status"]}
-            route.setdefault("assignedAttempts", []).append(assignment)
-            outcomes = {match.group(2) for match in map(ROUTED_LINE.match, result["summary"].splitlines())
-                        if match and match.group(1) == route["fingerprint"]}
-            if result["status"] != "candidate":
-                # A failed routed attempt leaves the route pending; ordinary retry rules govern redispatch.
-                route["status"] = "pending"
-            elif len(outcomes) != 1:
-                route["status"] = "unacknowledged"
-                route["acknowledgement"] = {**assignment, "outcome": "missing" if not outcomes else "conflicting"}
-            else:
-                outcome = outcomes.pop()
-                route["status"] = "handed-back" if outcome == "resolved" else "declined"
-                # Attempt/route binding is host-recorded; only the resolved/declined outcome is the worker's claim.
-                route["acknowledgement"] = {**assignment, "outcome": outcome,
-                                            "provenance": "host-assigned attempt; outcome worker-reported"}
-                route["next"] = (
-                    f"Integrate and gate {result['artifactRef']}, then redispatch origin task "
-                    f"{route['origin']['taskId']}; the handback is not acceptance." if outcome == "resolved" else
-                    "Owner declined; the coordinator decides the remedy or surfaces the exact missing decision.")
         task = tasks.get(result["taskId"])
         if task is None:
             continue
@@ -174,6 +200,7 @@ def blocker_routes(store: RunStore, state: dict) -> list[dict]:
             if route["route"] == "self":
                 route["status"] = "not-misowned"
             routes[fingerprint] = route
+    _apply_assignments(state, routes)
     for route in routes.values():
         if route["status"] == "pending" and route.get("responsibleTaskId"):
             # Recompute against current canonical state so a settled owner is not prompted twice.
@@ -181,10 +208,6 @@ def blocker_routes(store: RunStore, state: dict) -> list[dict]:
             route.update({key: value for key, value in current.items() if key != "candidates"})
             if route["route"] != "owner-busy":
                 route.pop("liveAttemptId", None)
-        elif route["status"] == "unacknowledged":
-            route.update(route="coordinator-unacknowledged", action=(
-                f"Routed attempt {route['acknowledgement']['attemptId']} finished without exactly one "
-                "acknowledgement; the coordinator inspects that candidate. No automatic redispatch."))
     return list(routes.values())
 
 
@@ -194,9 +217,10 @@ def routed_dispatch(store: RunStore, state: dict, task_id: str, fingerprint: obj
     route = next((item for item in blocker_routes(store, state) if item["fingerprint"] == fingerprint), None)
     if route is None or route.get("responsibleTaskId") != task_id:
         raise RuntimeFailure("ROUTE_INVALID", "no retained blocker routes to this task")
-    if route["status"] == "unacknowledged":
+    if route["status"] in {"unacknowledged", "assigned"}:
         raise RuntimeFailure("ROUTE_HELD", route["action"],
-                             details={"route": route["route"], "acknowledgement": route["acknowledgement"]})
+                             details={"route": route["route"], "acknowledgement": route.get("acknowledgement"),
+                                      "liveAttemptId": route.get("liveAttemptId")})
     if route["status"] != "pending":
         raise RuntimeFailure("ROUTE_SETTLED", "routed blocker was already acknowledged by its owner",
                              details={"status": route["status"], "acknowledgement": route.get("acknowledgement")})
@@ -236,12 +260,15 @@ def ownership_report(store: RunStore, run_id: str, task_id: str, attempt_id: str
         current = next((item for item in routes if item["fingerprint"] == routed["fingerprint"]),
                        {"fingerprint": routed["fingerprint"], "status": "unavailable"})
         report["routed"] = {"fingerprint": current["fingerprint"], "status": current["status"],
-                            "acknowledged": current["status"] in {"handed-back", "declined"},
+                            "acknowledged": current["status"] in {"handed-back", "declined", "integrated"},
                             "attemptId": attempt_id,
                             **({"next": current["next"]} if "next" in current else {})}
     unexpected = sorted(set(acks) - ({routed["fingerprint"]} if routed else set()))
     if unexpected:
         report["unassignedAcknowledgements"] = unexpected
+    # Event-driven, not timed: this terminal transition may have freed an owner for a held route.
+    report["actionableRoutes"] = [{"fingerprint": route["fingerprint"], "responsibleTaskId": route["responsibleTaskId"]}
+                                  for route in routes if route["status"] == "pending" and route["route"] == "dispatch-owner"]
     return report
 
 
@@ -567,7 +594,8 @@ def main():
                             request.get("hostEffort") or {})
         ticket = store.begin_native_worker(run_id, task_id, host_owner=request["owner"],
                                           retry_hypothesis=retry_hypothesis,
-                                          owner_handle=request.get("ownerHandle"))
+                                          owner_handle=request.get("ownerHandle"),
+                                          routed_blocker=routed["fingerprint"] if routed else None)
         task = ticket.snapshot["task"]
         packet = {**task["workPacket"], "budget": ticket.snapshot["budget"]}
         emit({
@@ -623,7 +651,7 @@ def main():
             host_status=observed["hostStatus"], text=observed.get("text", ""),
             host_observation={key: observed.get(key) for key in (
                 "requestedModel", "effectiveModel", "usageTotal", "totalToolCalls", "turnsObserved", "budgetStop",
-                "cancellationConfirmed", "removalConfirmed")} | {"routedBlocker": routed["fingerprint"] if routed else None},
+                "cancellationConfirmed", "removalConfirmed")},
         )
         result["routing"] = routing_observation(observed.get("requestedModel"), observed.get("effectiveModel"),
                                                 reused_owner)
