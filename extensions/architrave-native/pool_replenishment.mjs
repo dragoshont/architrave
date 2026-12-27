@@ -1,7 +1,23 @@
 const LOCAL_REFUSALS = new Set([
   "NATIVE_RECOVERY_PENDING", "NATIVE_DISPATCH_ACTIVE", "RESOURCE_CONFLICT",
-  "MUTATION_DENIED", "TASK_NOT_READY",
+  "MUTATION_DENIED", "TASK_NOT_READY", "CHILD_LIMIT",
 ]);
+
+export function isLocalDispatchRefusal(error) {
+  return LOCAL_REFUSALS.has(error?.code);
+}
+
+export function normalizeDispatchOutcome(outcome) {
+  if (!outcome || typeof outcome !== "object" || Array.isArray(outcome))
+    return { status: "failed", error: { code: "NATIVE_HOST_FAILED",
+      message: "Native dispatch returned no structured outcome; retain scoped holds",
+      details: outcome ?? null } };
+  if (outcome.error || (["ok", "candidate"].includes(outcome.status) &&
+      !["failed", "FAIL", "BLOCKED"].includes(outcome.result?.status))) return outcome;
+  return { ...outcome, error: { code: "NATIVE_HOST_FAILED",
+    message: "Native dispatch returned an unclassified failed or unknown outcome; retain scoped holds",
+    details: outcome.result ?? outcome } };
+}
 
 function failure(error) {
   const message = String(error?.message ?? error);
@@ -37,11 +53,9 @@ export function createPoolReplenishment({ binding, taskIds, inspect, dispatch })
   }
 
   function settled(packet, outcome) {
-    if (!outcome || typeof outcome !== "object")
-      outcome = { status: "failed", error: { code: "NATIVE_HOST_FAILED",
-        message: "Native dispatch returned no structured outcome; retain scoped holds" } };
+    outcome = normalizeDispatchOutcome(outcome);
     // Latch at promise settlement, not after the next awaited readiness read.
-    if (outcome.error && !LOCAL_REFUSALS.has(outcome.error.code)) stopped ||= outcome.error;
+    if (outcome.error && !isLocalDispatchRefusal(outcome.error)) stopped ||= outcome.error;
     active.delete(packet.taskId);
     outcomes.push({ taskId: packet.taskId, discoveredAt: packet.discoveredAt ?? null,
       readinessObservedAt: packet.readinessObservedAt ?? null, outcome });

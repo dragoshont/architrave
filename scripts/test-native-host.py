@@ -1246,19 +1246,37 @@ class NativeHostTests(unittest.TestCase):
         self.assertEqual("coordinator-ambiguous", route["route"])
         self.assertEqual({"component-a", "component-a-correction"}, set(route["candidates"]))
 
-    def native_dispatch(self, run_id, task_id, text, **extra):
+    def native_dispatch(self, run_id, task_id, text, *, host_status="completed", **extra):
         host = f"host-{task_id}-{time.monotonic_ns()}"
         messages = [
             {"repo": str(self.repo), "action": "dispatch", "runId": run_id, "taskId": task_id,
              "owner": "host", **extra},
             {"status": "admitted", "hostTaskId": host},
-            {"hostTaskId": host, "hostStatus": "completed", "text": text,
+            {"hostTaskId": host, "hostStatus": host_status, "text": text,
              "cancellationConfirmed": True, "removalConfirmed": True},
         ]
         result = subprocess.run([sys.executable, str(ROOT / "harness/native_host.py")],
             input="".join(json.dumps(message) + "\n" for message in messages),
             capture_output=True, text=True, timeout=60)
         return result.returncode, [json.loads(line) for line in result.stdout.splitlines()]
+
+    def test_failed_native_candidate_frame_retains_failure_under_nonterminal_retry(self):
+        run_id, task_id = self.task(max_attempts=2)
+        self.store.add_task(run_id, {"id": "independent", "objective": "Independent read",
+            "workerProfile": "native", "risk": "R0", "acceptanceCriteria": ["FIX"]})
+        code, frames = self.native_dispatch(run_id, task_id, "Observed host failure", host_status="failed")
+        self.assertEqual(1, code, frames)
+        frame = frames[-1]
+        self.assertEqual("failed", frame["status"])
+        self.assertEqual("failed", frame["result"]["status"])
+        self.assertEqual("failed", frame["result"]["observedHostStatus"])
+        self.assertEqual(["host worker failed"], frame["result"]["errors"])
+        self.assertEqual("NATIVE_HOST_FAILED", frame["error"]["code"])
+        self.assertEqual(frame["result"]["errors"], frame["error"]["details"])
+        state = self.store.load(run_id)
+        self.assertEqual("RUNNING", state["status"])
+        self.assertEqual(1, find_task(state, task_id)["attempts"])
+        self.assertEqual("READY", find_task(state, "independent")["status"])
 
     def native_routes(self, run_id):
         result = subprocess.run([sys.executable, str(ROOT / "harness/native_host.py")],

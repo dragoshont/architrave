@@ -6,7 +6,9 @@ import { execFileSync } from "node:child_process";
 import vm from "node:vm";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createPoolReplenishment } from "../extensions/architrave-native/pool_replenishment.mjs";
+import * as poolHelpers from "../extensions/architrave-native/pool_replenishment.mjs";
+
+const { createPoolReplenishment } = poolHelpers;
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const fixture = JSON.parse(await readFile(new URL("../benchmarks/fixtures/incremental-dispatch/event-refill.json", import.meta.url)));
@@ -204,7 +206,7 @@ async function frozenFailureControl(current = false) {
       { cwd: ROOT, encoding: "utf8" });
   const begin = source.indexOf("export async function incrementalDispatch(");
   const core = source.slice(begin, source.indexOf("// workers.maxParallel", begin)).replace("export ", "");
-  const frozen = vm.runInNewContext(core + "; incrementalDispatch");
+  const frozen = vm.runInNewContext(core + "; incrementalDispatch", { ...poolHelpers });
   const a = defer(), b = defer(), read = defer(), entered = defer();
   const requests = [];
   let inspections = 0;
@@ -276,6 +278,72 @@ async function eventControls() {
   return { duplicateEvents: 10, requests, coalescedInspections: inspections,
     unknownOwnerRedispatches: 0, disarm: "no new request; admitted outcome retained",
     selectedLifecycle: "explicit hold, no Run dispatch", unavailableResourceStarts: 0 };
+}
+
+async function reviewCorrectionControls() {
+  const selected = process.argv.includes("--case") ? process.argv[process.argv.indexOf("--case") + 1] : "all";
+  assert.ok(["all", "capacity", "failure"].includes(selected));
+  const controls = [];
+  if (selected !== "failure") for (const code of [
+    "CHILD_LIMIT", "MUTATION_DENIED", "TASK_NOT_READY",
+    "NATIVE_HOST_FAILED", "NATIVE_TRANSPORT_INVALID", "RECONCILIATION_REQUIRED",
+  ]) {
+    const requests = [];
+    let returned = false, reads = 0;
+    const pool = createPoolReplenishment({ binding, taskIds: ["A", "B"],
+      inspect: async () => {
+        reads++;
+        if (reads === 1) return { slots: 1, ready: [{ taskId: "A" }], held: [] };
+        return returned ? { slots: 1, ready: [{ taskId: "B" }], held: [] } :
+          { slots: 0, ready: [], held: [{ taskId: "B", code: "CHILD_LIMIT" }] };
+      },
+      dispatch: packet => {
+        requests.push(packet.taskId);
+        return Promise.resolve(packet.taskId === "A" ?
+          { status: "failed", error: { code, message: code } } : { status: "ok" });
+      },
+    });
+    await pool.wake("register"); await ticks();
+    assert.deepEqual(requests, ["A"]);
+    returned = true;
+    await pool.wake("session.background_tasks_changed"); await ticks();
+    await pool.wake("duplicate-capacity-return"); await ticks();
+    const local = ["CHILD_LIMIT", "MUTATION_DENIED", "TASK_NOT_READY"].includes(code);
+    assert.deepEqual(requests, local ? ["A", "B"] : ["A"], `${code}: capacity return`);
+    const state = pool.snapshot();
+    assert.equal(state.outcomes[0].outcome.error.code, code);
+    assert.equal(state.error?.code, local ? undefined : code);
+    assert.deepEqual(state.remainingTaskIds, local ? [] : ["B"]);
+    controls.push({ code, reads, requests, status: state.status, refusedARetries: 0 });
+  }
+  if (selected !== "capacity") for (const frame of [
+    { status: "failed", result: { status: "failed", observedHostStatus: "failed",
+      errors: ["host worker failed"] } },
+    { status: "ok", result: { status: "failed", errors: ["host worker failed"] } },
+    { status: "unknown" },
+    null,
+  ]) {
+    const requests = [];
+    const pool = createPoolReplenishment({ binding, taskIds: ["A", "B"],
+      inspect: async ids => ({ slots: 1, ready: ids.map(taskId => ({ taskId })), held: [] }),
+      dispatch: packet => {
+        requests.push(packet.taskId);
+        return Promise.resolve(packet.taskId === "A" ? frame : { status: "ok" });
+      },
+    });
+    await pool.wake("register"); await ticks();
+    await pool.wake("capacity-return"); await ticks();
+    const state = pool.snapshot();
+    assert.deepEqual(requests, ["A"], "failed or unknown frame must latch before B");
+    assert.equal(state.error.code, "NATIVE_HOST_FAILED");
+    assert.deepEqual(state.remainingTaskIds, ["B"]);
+    assert.equal(state.outcomes.length, 1);
+    if (frame?.result) assert.deepEqual(state.outcomes[0].outcome.result, frame.result);
+    controls.push({ frame, requests, status: state.status, failure: state.error.code });
+  }
+  if (selected === "all") controls.push(await failureDuringReadiness("NATIVE_HOST_FAILED"),
+    await failureDuringReadiness("TASK_NOT_READY"));
+  return { evidence: "exact dispatcher contract controls; no model/SDK/host effects", controls };
 }
 
 async function replay(arm, pattern) {
@@ -389,7 +457,9 @@ async function replay(arm, pattern) {
     needsInputActive: 0, traces, cost: null };
 }
 
-if (process.argv.includes("--sdk")) {
+if (process.argv.includes("--review-corrections")) {
+  console.log(JSON.stringify(await reviewCorrectionControls(), null, 2));
+} else if (process.argv.includes("--sdk")) {
   console.log(JSON.stringify(await joinedRpcCase(), null, 2));
 } else {
 const baseline = execFileSync("git", ["show", `${fixture.baseline}:extensions/architrave-native/bridge.mjs`], { cwd: ROOT });

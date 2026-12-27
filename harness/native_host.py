@@ -881,7 +881,9 @@ def main():
         except (RuntimeFailure, OSError, ValueError, KeyError) as error:
             # The candidate is already persisted; report the unavailable route instead of hiding it.
             result["ownership"] = {"error": getattr(error, "code", type(error).__name__), "limit": ROUTE_LIMIT}
-        emit({"status": "failed" if result["status"] == "failed" else "ok", "result": result})
+        emit({"status": "failed" if result["status"] == "failed" else "ok", "result": result,
+              **({"error": {"code": "NATIVE_HOST_FAILED", "message": "Native worker did not produce a valid candidate",
+                            "details": result["errors"]}} if result["status"] == "failed" else {})})
         return 0 if result["status"] == "candidate" else 1
     except (RuntimeFailure, OSError, ValueError, KeyError) as exc:
         cleanup_error = None

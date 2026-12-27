@@ -6,11 +6,82 @@ import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import vm from "node:vm";
+import * as poolHelpers from "../extensions/architrave-native/pool_replenishment.mjs";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
+if (process.argv.includes("--review-corrections")) {
+    await reviewCorrectionControls();
+    process.exit(0);
+}
 if (process.argv.includes("--incremental-replay")) {
     await replayIncremental();
     process.exit(0);
+}
+
+async function reviewCorrectionControls() {
+    const source = await readFile(join(ROOT, "extensions/architrave-native/bridge.mjs"), "utf8");
+    const begin = source.indexOf("export async function incrementalDispatch(");
+    const core = source.slice(begin, source.indexOf("// workers.maxParallel", begin)).replace("export ", "");
+    const failure = error => ({ status: "failed", error: {
+        code: /^([A-Z][A-Z_]+):/.exec(String(error.message ?? error))?.[1] || "NATIVE_HOST_FAILED",
+        message: String(error.message ?? error),
+    } });
+    const incremental = vm.runInNewContext(core + "; incrementalDispatch",
+        { ...poolHelpers, thrownFailure: failure });
+    const selected = process.argv.includes("--case") ? process.argv[process.argv.indexOf("--case") + 1] : "all";
+    assert.ok(["all", "capacity", "failure"].includes(selected));
+    const controls = [];
+    if (selected !== "failure") for (const code of [
+        "CHILD_LIMIT", "MUTATION_DENIED", "TASK_NOT_READY",
+        "NATIVE_HOST_FAILED", "NATIVE_TRANSPORT_INVALID", "RECONCILIATION_REQUIRED",
+    ]) for (const rejected of [false, true]) {
+        const requests = [];
+        let reads = 0;
+        const returned = {};
+        returned.promise = new Promise(resolve => { returned.resolve = resolve; });
+        const running = incremental(["A", "B"], async () => {
+            if (!reads++) return { slots: 1, ready: [{ taskId: "A" }], held: [] };
+            await returned.promise;
+            return { slots: 1, ready: [{ taskId: "B" }], held: [] };
+        }, packet => {
+            requests.push(packet.taskId);
+            if (packet.taskId === "B") return Promise.resolve({ status: "ok" });
+            return rejected ? Promise.reject(new Error(`${code}: guarded admission refused`)) :
+                Promise.resolve({ status: "failed", error: { code, message: code } });
+        });
+        for (let i = 0; i < 8; i++) await Promise.resolve();
+        assert.deepEqual(requests, ["A"]);
+        returned.resolve();
+        const state = await running;
+        const local = ["CHILD_LIMIT", "MUTATION_DENIED", "TASK_NOT_READY"].includes(code);
+        assert.deepEqual(requests, local ? ["A", "B"] : ["A"], `${code}: capacity return`);
+        assert.equal(state.error?.code, local ? undefined : code);
+        assert.equal(state.outcomes[0].outcome.error.code, code);
+        assert.deepEqual(Array.from(state.remainingTaskIds), local ? [] : ["B"]);
+        controls.push({ code, rejected, reads, requests, refusedARetries: 0 });
+    }
+    if (selected !== "capacity") for (const frame of [
+        { status: "failed", result: { status: "failed", observedHostStatus: "failed",
+            errors: ["host worker failed"] } },
+        { status: "ok", result: { status: "failed", errors: ["host worker failed"] } },
+        { status: "unknown" },
+        null,
+    ]) {
+        const requests = [];
+        const state = await incremental(["A", "B"], async ids => ({
+            slots: 1, ready: ids.map(taskId => ({ taskId })), held: [],
+        }), packet => {
+            requests.push(packet.taskId);
+            return Promise.resolve(packet.taskId === "A" ? frame : { status: "ok" });
+        });
+        assert.deepEqual(requests, ["A"], "failed or unknown frame must latch before B");
+        assert.equal(state.error.code, "NATIVE_HOST_FAILED");
+        assert.deepEqual(Array.from(state.remainingTaskIds), ["B"]);
+        assert.equal(state.outcomes.length, 1);
+        if (frame?.result) assert.deepEqual(state.outcomes[0].outcome.result, frame.result);
+        controls.push({ frame, requests, failure: state.error.code });
+    }
+    console.log(JSON.stringify({ evidence: "actual finite core; contract inputs, not live host behavior", controls }, null, 2));
 }
 
 async function replayIncremental() {
@@ -22,7 +93,7 @@ async function replayIncremental() {
     assert.ok(begin >= 0, "candidate has no genuine incremental dispatcher");
     const core = source.slice(begin, source.indexOf("// workers.maxParallel", begin)).replace("export ", "");
     const failure = error => ({ status: "failed", error: { code: "NATIVE_HOST_FAILED", message: String(error) } });
-    const incremental = vm.runInNewContext(core + "; incrementalDispatch", { thrownFailure: failure });
+    const incremental = vm.runInNewContext(core + "; incrementalDispatch", { ...poolHelpers, thrownFailure: failure });
     const batchStart = baselineSource.indexOf('name: "architrave_native_batch"');
     const handlerStart = baselineSource.indexOf("handler: async", batchStart) + "handler: ".length;
     const handlerEnd = baselineSource.indexOf("\n});", handlerStart);

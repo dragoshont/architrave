@@ -18,7 +18,7 @@ function verifyFile(path, expected) {
 verifyFile(ownPath, installed.extensionSha256);
 verifyFile(installed.python, installed.pythonSha256);
 for (const [path, digest] of Object.entries(installed.files)) verifyFile(path, digest);
-const { createPoolReplenishment } = await import(pathToFileURL(
+const { createPoolReplenishment, normalizeDispatchOutcome, isLocalDispatchRefusal } = await import(pathToFileURL(
   join(installed.root, "extensions", "architrave-native", "pool_replenishment.mjs")).href);
 const bridgePath = join(installed.root, "harness", "native_host.py");
 const active = new Map();
@@ -237,15 +237,14 @@ export async function incrementalDispatch(taskIds, inspect, dispatch, signal) {
           slots--;
           const pending = Promise.resolve().then(() => dispatch(packet)).then(
             outcome => {
-              if (outcome.error && !["NATIVE_RECOVERY_PENDING", "NATIVE_DISPATCH_ACTIVE", "RESOURCE_CONFLICT",
-                  "MUTATION_DENIED", "TASK_NOT_READY"].includes(outcome.error.code)) stopped ||= outcome.error;
+              outcome = normalizeDispatchOutcome(outcome);
+              if (outcome.error && !isLocalDispatchRefusal(outcome.error)) stopped ||= outcome.error;
               return { taskId: packet.taskId, discoveredAt: packet.discoveredAt ?? null,
                 readinessObservedAt: packet.readinessObservedAt ?? null, outcome };
             },
             error => {
               const outcome = thrownFailure(error);
-              if (!["NATIVE_RECOVERY_PENDING", "NATIVE_DISPATCH_ACTIVE", "RESOURCE_CONFLICT",
-                  "MUTATION_DENIED", "TASK_NOT_READY"].includes(outcome.error.code)) stopped ||= outcome.error;
+              if (!isLocalDispatchRefusal(outcome.error)) stopped ||= outcome.error;
               return { taskId: packet.taskId, outcome };
             });
           running.set(packet.taskId, pending);
@@ -258,8 +257,7 @@ export async function incrementalDispatch(taskIds, inspect, dispatch, signal) {
     const settled = await Promise.race(running.values());
     running.delete(settled.taskId);
     outcomes.push(settled);
-    if (settled.outcome.error && !["NATIVE_RECOVERY_PENDING", "NATIVE_DISPATCH_ACTIVE", "RESOURCE_CONFLICT",
-        "MUTATION_DENIED", "TASK_NOT_READY"].includes(settled.outcome.error.code))
+    if (settled.outcome.error && !isLocalDispatchRefusal(settled.outcome.error))
       stopped = settled.outcome.error;
   }
   if (stopped || signal?.aborted) held = [...remaining].map(taskId => ({
