@@ -713,6 +713,21 @@ def review_errors(report: dict) -> list[str]:
     return ["reviewer's actual report does not bind this delivery digest"]
 
 
+def owner_permits(row: dict, owners: list[dict], log: list[dict]) -> bool:
+    """A protected substitute/fixture needs the bound owner's own complete words, not just an event ID.
+
+    For a relay only its verified owner statements count, never coordinator text,
+    an agent question, an unselected option or a generated canonical note.
+    """
+    quote = row.get("owner_quote")
+    bound = [r for r in owners if r["event_id"] == row.get("owner_event_id")]
+    if not isinstance(quote, str) or len(bound) != 1:
+        return False
+    event = next((e for e in log if e.get("id") == bound[0]["event_id"]), None)
+    quote = _words(quote)
+    return bool(event and quote and complete_statement(quote, owner_words(bound[0], event)))
+
+
 def check_report(root: Path, report: dict, *, require_review: bool = True) -> list[str]:
     errors = []
     try:
@@ -754,10 +769,9 @@ def check_report(root: Path, report: dict, *, require_review: bool = True) -> li
                         or any(not isinstance(row.get(k), str) or not row[k].strip()
                                for k in ("purpose", "reachability", "effective_state", "reason"))):
                     errors.append("candidate has unresolved purpose/reachability/effective state")
-                elif row["decision"] == "owner-requested" and row.get("owner_event_id") not in {
-                    r["event_id"] for r in owners
-                }:
-                    errors.append("candidate permission is not bound to an original owner reference")
+                elif row["decision"] == "owner-requested" and not owner_permits(row, owners, log):
+                    errors.append("candidate permission is not bound to a complete verbatim quote of an "
+                                  "original owner reference")
         expected = report.get("expected", {})
         observations = report.get("observations", {})
         if not isinstance(expected, dict) or set(expected) != set(reqs):

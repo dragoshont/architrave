@@ -138,6 +138,32 @@ link once. The coordinator then cites or canonically records the owner input
 it already has; it brings only a genuinely new decision to the owner, who is
 never asked to repeat unchanged scope.
 
+### Protected effects: what is and is not enforced
+
+These checks verify recorded evidence; they enforce nothing at the moment a
+tool runs. In the observed Copilot surface:
+
+- Owner authority comes only from a direct owner message, a verified relay,
+  or a host-recorded `ask_user` answer (`human_response.recorded`). Host
+  permission records (`session.permissions_changed`, allow-all mode, or any
+  non-`ask_user` response) are host permission, never owner approval. Owner
+  approval never grants host permission, and a host prompt or denial stays
+  binding.
+- A sealed declaration rechecks its owner references live. A relay goes
+  stale when later owner input is not cited or canonically applied.
+  Replayed, readback, flag-off or canned results, a different entrypoint,
+  provider or target (for example a publication target), mismatched runs, and
+  changed requirements are rejected.
+- The model is not observed here. Model selection is host-owned, and a
+  declaration does not bind or verify which model ran. A model change is
+  neither detected nor authorized by these checks.
+- Direct unmanaged host tools are not enforced. The pre-tool hook is a
+  retired no-op and post-tool use is advisory loop detection only. A tool run
+  in another session, in a cloud or remote host, or outside Copilot is
+  invisible unless the declaration cites its recorded tool call. Only the
+  host's own permission prompts and settings gate an effect as it happens.
+  Nothing here claims universal enforcement.
+
 Check transfer early with the read-only command (exit 0 verified, 2 blocked):
 
 ```text
@@ -348,8 +374,13 @@ not potentially sensitive matched values.
 For each candidate, add a disposition in the same report: `purpose`,
 `reachability`, `effective_state`, `reason`, and one of `existing`,
 `not-substitute` or `owner-requested`. The latter also names a bound
-`owner_event_id`. A source/doc word match is only a review lead; it cannot prove
-permission or actual runtime wiring. Unknown, changed or undisposed candidates
+`owner_event_id` and an `owner_quote`: complete sentences that appear verbatim
+in that reference's owner words. For a relay, only its verified owner
+statements count, never coordinator text, an agent question, an unselected
+option or a generated canonical note. An unrelated owner message, a clipped
+clause ("use the fake provider" from "Never use the fake provider.") or a bare
+event ID does not permit a fixture or substitute. A source/doc word match is
+only a review lead; it cannot prove permission or actual runtime wiring. Unknown, changed or undisposed candidates
 block acceptance. Do not clear them by changing names or deleting tests.
 
 Each requirement needs an `observations` entry with its kind, `outcome: passed`,
