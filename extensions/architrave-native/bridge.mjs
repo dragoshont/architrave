@@ -547,6 +547,7 @@ const tools = [
       owner_handle: { type: "string", description: "Optional retained idle owner already bound to this same canonical task/objective; never repurpose another task's context" },
       model: { type: "string", description: "Optional explicit USER-requested host model pin; omit to inherit host settings" },
       retry_hypothesis: { type: "string", description: "New bounded hypothesis required for an intentional retry without new observed evidence" },
+      routed_blocker: { type: "string", pattern: "^[0-9a-f]{64}$", description: "Exact pending blocker fingerprint from architrave_native_routes or a candidate's ownership report; routes that correction to this responsible task once" },
     }, required: ["repo", "run_id", "task_id"], additionalProperties: false },
     handler: async (args, invocation) => {
       if (invocation.signal?.aborted) return result({ status: "failed",
@@ -593,7 +594,7 @@ const tools = [
         throw new Error("Existing owner must be an idle native agent in the current joined host session");
       }
       const connection = pipe({ ...input, reqs: args.reqs, retryHypothesis: args.retry_hypothesis,
-        ownerHandle: args.owner_handle });
+        ownerHandle: args.owner_handle, routedBlocker: args.routed_blocker });
       // REQ-97: the entry (recovery identity) is registered before preflight and kept until reconciled
       // whenever admission was attempted, so a late or lost host result is adopted rather than redispatched.
       const entry = { key, dispatch: true, connection, repo: input.repo, ownerHandle: args.owner_handle,
@@ -817,10 +818,11 @@ const tools = [
         hostRemovalConfirmed: Boolean(entry.hostRemoved), hostTaskId: entry.hostTaskId });
     },
   },
-  ...["status", "gate", "recover"].map(action => ({
+  ...["status", "gate", "recover", "routes"].map(action => ({
     name: `architrave_native_${action}`,
     description: action === "recover" ?
       "Recover expired/orphaned records or an explicitly named failed side-effect-free task. Optionally withdraw only obsolete native-adapter-required integration wait, never human sign-in/policy/target checkpoints. Never executes tasks or replays side effects." :
+      action === "routes" ? "Read-only misowned blocker routes derived from this Run's retained native candidates: responsible task, deduplicated reports, owner acknowledgement and handback. Direct host sessions/tools are not observed." :
       action === "gate" ? "Independently execute a configured test/build or installed quick gate through trusted Python, binding real source/evidence to this Run and task. Accepts no claimed result." :
       "Render current canonical status with revision, source, active/historical workers and authenticated evidence identities.",
     parameters: { type: "object", properties: { ...identitySchema,
