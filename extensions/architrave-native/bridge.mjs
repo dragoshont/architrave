@@ -200,7 +200,7 @@ function observeTask(maxTurns, requireCompletion = false) {
 
 function result(value) {
   return { textResultForLlm: JSON.stringify(value),
-    resultType: value.status === "failed" || ["FAIL", "failed"].includes(value.result?.status) ? "failure" : "success" };
+    resultType: value.status === "failed" || ["FAIL", "BLOCKED", "failed"].includes(value.result?.status) ? "failure" : "success" };
 }
 
 const HARD_CHILD_CAP = 20;

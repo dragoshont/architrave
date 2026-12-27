@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import datetime as dt
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -30,6 +31,8 @@ from architrave_runtime import (
     utc_now,
 )
 from worker_adapters import workspace_fingerprint
+from worker_adapters import execute_work_packet
+from workspaces import WorkspaceManager
 
 _fixture_add_task = RunStore.add_task
 RunStore.add_task = lambda self, run_id, task, actor="coordinator": _fixture_add_task(
@@ -37,6 +40,123 @@ RunStore.add_task = lambda self, run_id, task, actor="coordinator": _fixture_add
 
 
 class RuntimeV2Tests(unittest.TestCase):
+    def checker_recurrence(self, gate_method=None, *, recover=True, functional_failure=False):
+        state = self.create(risk="R0", allow=[{"scope": "tracker:fixture", "operations": ["update"]}])
+        run_id = state["runId"]
+        self.add_task(run_id, "tracker", risk="R0",
+                      side_effect={"operation": "update", "target": "tracker:fixture"})
+        code = ('raise SystemExit(1)' if functional_failure else
+                'from pathlib import Path; import time; '
+                'assert Path(".architrave/tracker.log").read_text() == "effect-one\\n"; '
+                'time.sleep(2) if not Path(".architrave/checker-ready").exists() else None; '
+                'print("verified original tracker effect")')
+        self.store.add_task(run_id, {"id": "checker", "objective": "Verify the original effect",
+            "workerProfile": "shell", "risk": "R0", "acceptanceCriteria": ["OUTCOME-001"],
+            "workPacket": {"execution": {"command": [sys.executable, "-c", code]},
+                           "budget": {"timeoutSeconds": 1, "maxTurns": 4, "maxOutputBytes": 800}}})
+        self.add_task(run_id, "independent", risk="R0",
+                      execution=[sys.executable, "-c", 'print("independent useful check")'])
+        self.add_task(run_id, "dependent", risk="R0", dependencies=["checker"])
+        self.store.start_task(run_id, "tracker", worker_id="tracker-owner")
+        self.store.prepare_side_effect(run_id, "tracker", operation="update", target="tracker:fixture")
+        effect = self.store.repository / ".architrave" / "tracker.log"
+        effect.write_text("effect-one\n", encoding="utf-8")
+        digest = hashlib.sha256(effect.read_bytes()).hexdigest()
+        receipt = self.store.run_dir(run_id) / "original-tracker-receipt.json"
+        receipt.write_text(json.dumps({"taskId": "tracker", "operation": "update", "target": "tracker:fixture",
+            "expected": {"version": "one", "digest": digest},
+            "result": {"status": "pass", "mismatches": [], "apply": {"status": "pass"}},
+            "verification": {"health": {"status": "pass"}, "version": {"stdout": "one"},
+                             "digest": {"stdout": digest}}}), encoding="utf-8")
+        self.store._record_mutation_receipt(run_id, artifact_id="original-tracker-receipt",
+            path=receipt.relative_to(self.store.repository).as_posix(), evidence_refs=["task:tracker"])
+        self.store.finish_worker(run_id, "tracker", worker_id="tracker-owner", status="FINISHED")
+        self.store.reconcile_side_effect(run_id, "tracker", result="applied",
+                                         evidence_ref="artifact:original-tracker-receipt")
+        original = receipt.read_bytes()
+        self.store.start_task(run_id, "checker", worker_id="checker-owner")
+        self.store.finish_worker(run_id, "checker", worker_id="checker-owner", status="FINISHED")
+        started = time.monotonic()
+        gate = (gate_method or RunStore.execute_gate)(self.store, run_id, "checker", recipe="task")
+        checked = self.store.load(run_id)
+        gate_receipt = self.store.repository / next(a["path"] for a in checked["artifacts"]
+            if f"artifact:{a['id']}" == gate["artifactRef"])
+        initial_gate_bytes = gate_receipt.read_bytes()
+        independent, independent_result = "unrun", None
+        try:
+            WorkspaceManager(self.store.repository).create(run_id, "independent")
+            self.store.start_task(run_id, "independent", worker_id="independent-owner")
+            independent_result = execute_work_packet(self.store, run_id, "independent", "independent-owner")
+            independent = "ran"
+        except RuntimeFailure as error:
+            independent = error.code
+        self.assertEqual(original, receipt.read_bytes())
+        self.assertEqual("effect-one\n", effect.read_text(encoding="utf-8"))
+        self.assertEqual("CONFIRMED", next(t for t in checked["tasks"] if t["id"] == "tracker")["sideEffect"]["state"])
+        self.assertEqual("tracker", next(a for a in checked["artifacts"]
+            if a["id"] == "original-tracker-receipt")["consumedByTask"])
+        with self.assertRaises(RuntimeFailure):
+            self.store.prepare_side_effect(run_id, "tracker", operation="update", target="tracker:fixture")
+        recovery = None
+        if recover and gate["status"] == "BLOCKED":
+            (self.store.repository / ".architrave" / "checker-ready").write_text("ready", encoding="utf-8")
+            recovery = self.store.execute_gate(run_id, "checker", recipe="task")
+            self.assertEqual("PASS", recovery["status"])
+            self.assertEqual(initial_gate_bytes, gate_receipt.read_bytes())
+            self.assertEqual(original, receipt.read_bytes())
+            self.assertEqual("effect-one\n", effect.read_text(encoding="utf-8"))
+            task = next(t for t in self.store.load(run_id)["tasks"] if t["id"] == "checker")
+            self.assertEqual(1, task["workPacket"]["budget"]["timeoutSeconds"])
+        return {"runId": run_id, "gateStatus": gate["status"], "timedOut": json.loads(initial_gate_bytes)["timedOut"],
+            "runStatusAfterChecker": checked["status"], "independent": independent,
+            "independentResult": independent_result["status"] if independent_result else None,
+            "effectCount": len(effect.read_text(encoding="utf-8").splitlines()), "originalReceiptPreserved": True,
+            "originalReceiptSha256": hashlib.sha256(original).hexdigest(),
+            "recovery": recovery["status"] if recovery else None, "checkerBudgetSeconds": 1,
+            "elapsedSeconds": time.monotonic() - started}
+
+    def test_checker_timeout_retains_effect_and_runs_independent_case(self):
+        row = self.checker_recurrence()
+        self.assertEqual("BLOCKED", row["gateStatus"])
+        self.assertTrue(row["timedOut"])
+        self.assertEqual(("ran", "candidate", "PASS"),
+                         (row["independent"], row["independentResult"], row["recovery"]))
+
+    def test_checker_timeout_preserves_dependency_and_permission_holds(self):
+        row = self.checker_recurrence(recover=False)
+        self.assertEqual("BLOCKED", row["gateStatus"])
+        run_id = row["runId"]
+        with self.assertRaises(RuntimeFailure) as dependent:
+            self.store.start_task(run_id, "dependent", worker_id="dependent-owner")
+        self.assertEqual("TASK_NOT_READY", dependent.exception.code)
+        self.add_task(run_id, "denied", mutable=True, risk="R0")
+        with self.assertRaises(RuntimeFailure) as denied:
+            self.store.start_task(run_id, "denied", worker_id="denied-owner")
+        self.assertEqual("MUTATION_DENIED", denied.exception.code)
+        with self.assertRaises(RuntimeFailure):
+            self.store.complete_task(run_id, "checker", evidence_refs=[])
+        self.assertEqual("WAITING_RESOURCE", next(t for t in self.store.load(run_id)["tasks"]
+                                                if t["id"] == "checker")["status"])
+        observed = subprocess.run([sys.executable, str(ROOT / "harness/architrave_runtime.py"),
+            "--repo", str(self.repo), "gate-execute", run_id, "checker", "--recipe", "task"],
+            capture_output=True, text=True)
+        self.assertEqual(2, observed.returncode, observed.stderr)
+        self.assertEqual("blocked", json.loads(observed.stdout)["status"])
+        self.assertEqual("CHECKER_BUDGET_EXHAUSTED", json.loads(observed.stdout)["result"]["hold"]["code"])
+
+    def test_checker_functional_failure_remains_a_real_failure(self):
+        row = self.checker_recurrence(recover=False, functional_failure=True)
+        self.assertEqual(("FAIL", False, "FAILED", "RUN_TERMINAL"),
+            (row["gateStatus"], row["timedOut"], row["runStatusAfterChecker"], row["independent"]))
+
+    def test_checker_timeout_native_consumer_surfaces_blocked(self):
+        source = (ROOT / "extensions/architrave-native/bridge.mjs").read_text(encoding="utf-8")
+        function = source[source.index("function result(value) {"):source.index("const HARD_CHILD_CAP")]
+        observed = subprocess.run(["node", "--input-type=module", "-e", function +
+            '\nconsole.log(JSON.stringify(result({status:"ok",result:{status:"BLOCKED"}})));'],
+            check=True, capture_output=True, text=True)
+        self.assertEqual("failure", json.loads(observed.stdout)["resultType"])
+
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
         self.repo = Path(self.temp.name) / "repo"
@@ -3549,5 +3669,66 @@ class RuntimeV2Tests(unittest.TestCase):
         self.assertEqual("run.migrated", self.store.events(run_id)[-1]["type"])
 
 
+def recurrence_replay(output: Path) -> None:
+    import architrave_runtime
+    import textwrap
+
+    baseline_ref = "01b4f9447d89a4c7c4fbdc3ab0b713a6f68e9134"
+    frozen_ref = "1bc4359d0134281c282c958f856fdad154cf485e"
+    def gate_source(ref):
+        source = subprocess.check_output(["git", "show", f"{ref}:harness/architrave_runtime.py"],
+                                         cwd=ROOT, text=True)
+        start = source.index("    def execute_gate(")
+        return textwrap.dedent(source[start:source.index("    def assert_gate_sources_current(", start)])
+    baseline_source = gate_source(baseline_ref)
+    frozen_source = gate_source(frozen_ref)
+    assert baseline_source == frozen_source, "frozen #95 checker implementation differs"
+    namespace = dict(vars(architrave_runtime))
+    exec(compile(baseline_source, f"{baseline_ref}:execute_gate", "exec"), namespace)
+    baseline_gate = namespace["execute_gate"]
+    frozen_namespace = dict(vars(architrave_runtime))
+    exec(compile(frozen_source, f"{frozen_ref}:execute_gate", "exec"), frozen_namespace)
+    frozen_gate = frozen_namespace["execute_gate"]
+    trials = []
+    for repetition in range(3):
+        for arm, gate in [("baseline", baseline_gate), ("frozen95", frozen_gate), ("corrected", None)]:
+            case = RuntimeV2Tests()
+            case.setUp()
+            try:
+                row = case.checker_recurrence(gate)
+                assert row["effectCount"] == 1 and row["originalReceiptPreserved"]
+                assert row["timedOut"] and row["checkerBudgetSeconds"] == 1
+                if arm != "corrected":
+                    assert (row["gateStatus"], row["runStatusAfterChecker"], row["independent"]) == (
+                        "FAIL", "FAILED", "RUN_TERMINAL")
+                else:
+                    assert (row["gateStatus"], row["independent"], row["independentResult"], row["recovery"]) == (
+                        "BLOCKED", "ran", "candidate", "PASS")
+                trials.append({"arm": arm, "repetition": repetition, **row})
+            finally:
+                case.tearDown()
+    for repetition in range(3):
+        rows = [row for row in trials if row["repetition"] == repetition]
+        assert len({row["originalReceiptSha256"] for row in rows}) == 1
+    output.write_text(json.dumps({
+        "baseline": baseline_ref, "frozen95": frozen_ref,
+        "baselineGateSha256": hashlib.sha256(baseline_source.encode()).hexdigest(),
+        "method": "Original pinned execute_gate method versus corrected source, shared unchanged Run APIs",
+        "environment": {"python": sys.version.split()[0], "platform": sys.platform},
+        "fixture": "Four-task graph, same criteria/grant/one-second checker budget/local effect/checker command",
+        "evidence": "Real bounded local checker and local surrogate effect; not the external workflow's exact cause",
+        "recovery": "One scoped rerun after observed checker readiness; same command, budget and original effect receipt",
+        "performanceClaim": False, "cost": None, "trials": trials,
+    }, indent=2) + "\n", encoding="utf-8")
+    print("PASS 3 matched repetitions across 01b4f944, frozen #95 and corrected source; receipt retained without replay")
+
+
 if __name__ == "__main__":
-    unittest.main(verbosity=2)
+    if "--recurrence-replay" in sys.argv:
+        import argparse
+        parser = argparse.ArgumentParser(description="Pinned checker timeout recurrence; no live/model effects")
+        parser.add_argument("--recurrence-replay", action="store_true")
+        parser.add_argument("--output", type=Path, required=True)
+        recurrence_replay(parser.parse_args().output)
+    else:
+        unittest.main(verbosity=2)

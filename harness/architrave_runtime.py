@@ -4695,13 +4695,14 @@ class RunStore:
             if ci_observation.get("status") != "completed":
                 raise RuntimeFailure("CI_PENDING", "CI is still running; no result has been registered", exit_code=2)
             passed = ci_observation.get("status") == "completed" and ci_observation.get("conclusion") == "success"
+        gate_status = "BLOCKED" if result["timedOut"] else "PASS" if passed else "FAIL"
         gate_id = f"gate-{recipe}-{uuid.uuid4().hex}"
         receipt = {
             "schema": "architrave.deterministic-observation.v1",
             "binding": {"runId": run_id, "taskId": task_id, "objectiveVersion": before["objective"]["version"],
                         "revision": before["revision"], "criteria": task["acceptanceCriteria"], "risk": task["risk"]},
             "source": {"commit": before["baseline"]["commit"], "sha256": source, "scope": "git-visible-source"},
-            "command": command, "cwd": str(gate_cwd), "recipe": recipe, "status": "pass" if passed else "fail",
+            "command": command, "cwd": str(gate_cwd), "recipe": recipe, "status": gate_status.lower(),
             "observedAt": utc_now(), **redact(result),
             "ci": ci_observation,
         }
@@ -4715,12 +4716,16 @@ class RunStore:
         artifact_ref = f"artifact:{gate_id}"
         self.record_gate(
             run_id, gate_id=gate_id, task_id=task_id, gate_type="deterministic",
-            status="PASS" if passed else "FAIL", evidence_refs=[artifact_ref] if artifact_ref else [],
+            status=gate_status, evidence_refs=[artifact_ref] if artifact_ref else [],
             criteria=task["acceptanceCriteria"], actor="deterministic-executor",
         )
         return {"gateRef": f"gate:{gate_id}", "artifactRef": artifact_ref,
-                "status": "PASS" if passed else "FAIL", "exitCode": result["exitCode"],
-                "source": receipt["source"], "observedAt": receipt["observedAt"]}
+                "status": gate_status, "exitCode": result["exitCode"], "timedOut": result["timedOut"],
+                "source": receipt["source"], "observedAt": receipt["observedAt"],
+                **({"hold": {"code": "CHECKER_BUDGET_EXHAUSTED", "taskId": task_id, "recipe": recipe,
+                    "budgetSeconds": task["workPacket"]["budget"]["timeoutSeconds"],
+                    "nextAction": "Resolve the checker condition and rerun only this required check; do not replay effects"}}
+                   if gate_status == "BLOCKED" else {})}
 
     def assert_gate_sources_current(self, state: dict[str, Any], references: Sequence[str]) -> None:
         from worker_adapters import workspace_fingerprint
@@ -8147,8 +8152,9 @@ def cli(argv: Sequence[str] | None = None) -> int:
         elif command == "gate-execute":
             output = store.execute_gate(args.run_id, args.task_id, recipe=args.recipe, ci_run_id=args.ci_run_id)
             if output["status"] != "PASS":
-                print(json.dumps({"status": "failed", "result": output}, indent=2))
-                return 1
+                print(json.dumps({"status": "blocked" if output["status"] == "BLOCKED" else "failed",
+                                  "result": output}, indent=2))
+                return 2 if output["status"] == "BLOCKED" else 1
         elif command == "inspect":
             output = store.load(args.run_id)
         elif command == "events":
