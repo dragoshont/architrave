@@ -192,33 +192,84 @@ def owner_quotes(text: str) -> list[str]:
     return found
 
 
+REVOCATION = re.compile(
+    r"\b(?:cancel\w*|revok\w*|withdraw\w*|retract\w*|rescind\w*|disregard\w*|abort\w*|undo\b"
+    r"|never\s*mind|scratch\s+that|changed\s+my\s+mind|no\s+longer|instead\b|hold\s+off|on\s+hold"
+    r"|forget\s+(?:that|this|it|about)\b|ignore\s+(?:that|this|it|my|the\s+(?:previous|earlier|above|last))\b"
+    r"|stop\s+(?:that|this|it|the|doing|work\w*|all)\b"
+    r"|(?:don'?t|do\s+not)\s+(?:do|proceed|continue|start|implement|run|ship)\b)", re.I)
+SUPERSEDE_OVERLAP = 0.6
+
+
+def _content_words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9#][a-z0-9#'/-]{3,}", text.lower())}
+
+
+def superseding_text(earlier: str, later: str) -> str:
+    """Later owner text minus standing passages already present in the earlier message."""
+    earlier = _words(earlier)
+    parts = re.split(r"(?<=[.;!?])\s+|\n+", later)
+    return " ".join(p for p in (_words(part) for part in parts) if p and p not in earlier)
+
+
+def revokes(quote: str, earlier: str, later: str) -> bool:
+    """Fail-closed cue: a later owner message may revoke or reword the quoted direction.
+
+    Deterministic, not semantic entailment: an explicit revocation cue, or a
+    rewording that shares most of the quote's content words without repeating
+    it, stops the relay so the sender quotes the owner's current direction.
+    """
+    fresh = superseding_text(earlier, later)
+    if not fresh:
+        return False
+    if REVOCATION.search(fresh):
+        return True
+    wanted = _content_words(quote)
+    return (bool(wanted) and quote not in _words(later)
+            and len(wanted & _content_words(fresh)) / len(wanted) >= SUPERSEDE_OVERLAP)
+
+
 def resolve_owner_quotes(text: str, log: list[dict], before: datetime) -> tuple[list[dict], list[str]]:
     """Bind every quoted passage to a direct owner message sent no later than ``before``.
 
     A passage the owner never wrote (paraphrase, assistant scope, pasted approval
     claim, a later or system message) fails closed; it is never partial authority.
+    So does a passage a later direct owner message (before or after the
+    delegation, read live) may revoke or supersede.
     """
     quotes = owner_quotes(text)
     if not quotes:
         raise ValueError("it quotes no owner instruction (a summary or approval label is not the owner's words)")
-    owners = []
-    for event in log:
+    direct = []
+    for index, event in enumerate(log):
         if event.get("type") != "user.message":
             continue
         try:
-            if timestamp(event.get("timestamp")) > before:
-                continue
+            content = direct_owner_content(event)
+            when = timestamp(event.get("timestamp"))
+        except (ValueError, KeyError):
+            continue
+        direct.append((when, index, event, content))
+    owners = []
+    for when, index, event, content in direct:
+        if when > before:
+            continue
+        try:
             reference = owner_reference(event["id"], log)
         except (ValueError, KeyError, OSError):
             continue
-        owners.append((timestamp(event["timestamp"]), reference, _words(event["data"]["content"])))
+        owners.append((when, index, reference, content))
     bound = {}
     for quote in quotes:
-        hits = [(when, ref) for when, ref, words in owners if quote in words]
+        hits = [item for item in owners if quote in _words(item[3])]
         if not hits:
             raise ValueError(f"\u201c{quote[:80]}\u201d is not in an earlier direct owner message")
         # Identical owner wording repeated in several messages binds the latest statement.
-        latest = max(hits, key=lambda item: item[0])[1]
+        when, index, latest, earlier = max(hits, key=lambda item: (item[0], item[1]))
+        for later_when, later_index, later, content in direct:
+            if (later_when, later_index) > (when, index) and revokes(quote, earlier, content):
+                raise ValueError(f"a later owner message ({later['id']}) may revoke or supersede "
+                                 f"\u201c{quote[:80]}\u201d; quote the owner's current direction")
         bound[latest["event_id"]] = latest
     return [bound[key] for key in sorted(bound)], quotes
 
@@ -280,6 +331,26 @@ def owner_words(reference: dict, event: dict) -> str:
     return event["data"]["content"]
 
 
+def direct_owner_content(event: dict) -> str:
+    """The owner's typed text of a direct owner message, or ValueError."""
+    data = event["data"]
+    content = data.get("content")
+    if (event.get("type") != "user.message" or event.get("agentId")
+            or data.get("parentToolCallId") or data.get("source") not in (None, "", "user", "human")
+            or not isinstance(content, str) or not content.strip()
+            or content.startswith("You have not yet marked the task as complete")):
+        raise ValueError("event is not an attributable original owner instruction")
+    transformed = str(data.get("transformedContent", ""))
+    # The owner typed ``content``. The host appends its own notification/reminder
+    # blocks to ``transformedContent`` of genuine owner input; those are not bound,
+    # while a relay envelope there still marks a message from another session.
+    if (any(marker in content.lower()
+            for marker in ("<cross_session_message", "<system_notification", "<system_reminder"))
+            or "<cross_session_message" in transformed.lower()):
+        raise ValueError("event is not an attributable original owner instruction")
+    return content
+
+
 def owner_reference(event_id: str, log: list[dict], *, relay: bool = False) -> dict:
     """Reference an original owner message; ``relay=True`` also accepts a verified relay.
 
@@ -293,21 +364,8 @@ def owner_reference(event_id: str, log: list[dict], *, relay: bool = False) -> d
     data = event["data"]
     if relay and RELAY_SOURCE.fullmatch(str(data.get("source", ""))):
         return relay_reference(event)
-    content = data.get("content")
-    if (event.get("type") != "user.message" or event.get("agentId")
-            or data.get("parentToolCallId") or data.get("source") not in (None, "", "user", "human")
-            or not isinstance(content, str) or not content.strip()
-            or content.startswith("You have not yet marked the task as complete")):
-        raise ValueError("event is not an attributable original owner instruction")
-    transformed = str(data.get("transformedContent", ""))
+    direct_owner_content(event)
     attachments = data.get("attachments") or []
-    # The owner typed ``content``. The host appends its own notification/reminder
-    # blocks to ``transformedContent`` of genuine owner input; those are not bound,
-    # while a relay envelope there still marks a message from another session.
-    if (any(marker in content.lower()
-            for marker in ("<cross_session_message", "<system_notification", "<system_reminder"))
-            or "<cross_session_message" in transformed.lower()):
-        raise ValueError("event is not an attributable original owner instruction")
     value = {k: event.get(k) for k in ("id", "timestamp", "type")}
     value["data"] = {k: data.get(k) for k in ("content", "source", "attachments")}
     identities = []

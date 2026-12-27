@@ -72,6 +72,14 @@ these hold:
    appears verbatim (whitespace-normalized) in a direct owner message in the
    sender's log no later than that call. Identical owner wording repeated
    across messages binds the latest such statement. One hop only.
+4. No later direct owner message in the sender's log, before or after the
+   delegation and read live at check time, may revoke or supersede a quoted
+   passage. Standing text the later message repeats from the quoted message
+   (a habitual preamble) is ignored. The rest fails the relay when it has an
+   explicit revocation cue (`cancel`, `revoke`, `withdraw`, `never mind`,
+   `scratch that`, `instead`, `no longer`, `hold off`, `on hold`, `stop
+   that`, `don't proceed` and similar) or rewords most of a passage's content
+   words without repeating it.
 
 The reference binds the relay event, the sender call and the owner references
 (including their attachments). Only the quoted owner passages are owner
@@ -88,8 +96,11 @@ amendments, withdrawals, pauses and `session-audit` use it. Protected
 approvals such as learning policy changes keep the strict same-session owner
 rule. A verified relay carries intent scope only: it never grants, implies or
 replaces a host permission. A host approval prompt or denial stays binding.
-This check also does not detect semantic revocation by a later owner message;
-the independent reviewer compares newer owner direction.
+Stale direction fails closed: the sender quotes the owner's current
+direction, or brings the conflict to the owner only if it is a genuinely new
+decision. Detection is deterministic, not semantic entailment. A
+contradiction with neither a cue nor shared wording is still left to the
+independent reviewer, who compares newer owner direction.
 
 Check transfer early with the read-only command (exit 0 verified, 2 blocked):
 

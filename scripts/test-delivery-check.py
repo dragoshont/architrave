@@ -1144,6 +1144,32 @@ class RelayedOwnerDirection(DeliveryFixture):
         self.write_log(COORDINATOR, self.coordinator + self.coordinator[2:4])
         self.assert_unverifiable("tool observation missing, ambiguous")
 
+    def owner_says(self, event_id, when, text):
+        return {"id": event_id, "timestamp": when, "type": "user.message",
+                "data": {"content": text, "transformedContent": text + HOST_TAIL}}
+
+    def test_revoked_or_superseded_owner_direction_is_stale(self):
+        cases = {
+            "revoked after delegation": ("2026-01-01T09:57:00Z", "Cancel the Windows pilot, we ship Linux first."),
+            "revoked before delegation": ("2026-01-01T09:52:00Z", "Never mind that, keep the current platform."),
+            "reworded without cue": ("2026-01-01T09:57:00Z",
+                                     "Run a Linux pilot, clearly recorded as a platform deviation."),
+        }
+        for name, (when, text) in cases.items():
+            with self.subTest(name):
+                self.write_log(COORDINATOR, self.coordinator + [self.owner_says("owner-later", when, text)])
+                self.assert_unverifiable(r"a later owner message \(owner-later\) may revoke or supersede")
+
+    def test_unrelated_later_direction_and_repeated_standing_text_do_not_revoke(self):
+        standing = "Never invent prerequisites; hold off on deploys until approved."
+        self.coordinator[0] = self.owner_says("owner-decision", "2026-01-01T09:50:00Z",
+                                              f"{standing}\n{OWNER_WORDS}")
+        later = [self.owner_says("owner-later", "2026-01-01T09:57:00Z",
+                                 f"{standing}\nAlso add a changelog entry for #89."),
+                 self.owner_says("owner-again", "2026-01-01T09:58:00Z", OWNER_WORDS)]
+        self.write_log(COORDINATOR, self.coordinator + later)
+        self.assertEqual(self.relay_reference()["relay"]["excerpts"], [OWNER_WORDS])
+
     def test_unavailable_sender_log_is_reported_once_as_unsupported_transfer(self):
         (check.session_report_path(COORDINATOR).parents[1] / "events.jsonl").unlink()
         self.assert_unverifiable("sender's session log is not available here")
