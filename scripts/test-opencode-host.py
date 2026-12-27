@@ -138,12 +138,14 @@ class OpenCodeHostTests(unittest.TestCase):
     def test_round_trip_returns_bounded_candidate_without_completing_task(self):
         run_id, task_id = self.task(["src/**"])
         FakeOpenCode.scenario["writes"] = ["src/app.txt"]
+        baseline = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.repo, text=True).strip()
         result = dispatch(self.store, self.server, run_id, task_id, None)
         self.assertEqual("candidate", result["status"])
         self.assertEqual(["src/app.txt"], result["changedPaths"])
         self.assertEqual("edited src/app.txt", result["summary"])
         self.assertEqual("general", FakeOpenCode.scenario["agent"])
         self.assertIn("Return a candidate", FakeOpenCode.scenario["prompt"])
+        self.assertIn(f"Baseline revision: {baseline}", FakeOpenCode.scenario["prompt"].splitlines())
         self.assertEqual(15, result["hostObservation"]["usageTotal"])
         self.assertEqual("p/m", result["hostObservation"]["effectiveModel"])
         state = self.store.load(run_id)
