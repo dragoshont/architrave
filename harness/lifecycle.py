@@ -20,8 +20,7 @@ import uuid
 from architrave_runtime import FileLock, RunStore, RuntimeFailure, sha256_value, utc_now
 
 SCHEMA = "architrave.lifecycle.v1"
-MAX_BYTES = 4 * 1024 * 1024
-MAX_RECEIPTS = 4096
+MAX_COMMAND_BYTES = 4 * 1024 * 1024
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z")
 COLLECTIONS = ("sources", "goals", "tasks", "constraints", "criteria", "decisions",
                "attempts", "evidence", "operations")
@@ -94,8 +93,24 @@ def current_decisions(state: dict) -> list:
     return [d for d in state["decisions"].values() if not d.get("superseded_by")]
 
 
+def _validate_document(item: object, level: int = 0) -> None:
+    require(level <= 40, "DEPTH", "maximum nesting is 40")
+    if isinstance(item, dict):
+        for child in item.values():
+            _validate_document(child, level + 1)
+    elif isinstance(item, list):
+        for child in item:
+            _validate_document(child, level + 1)
+    elif isinstance(item, float):
+        require(math.isfinite(item), "SCALAR", f"nonfinite scalar {item}")
+
+
 def parse(raw: bytes) -> dict:
-    require(len(raw) <= MAX_BYTES, "SIZE", "state/command exceeds 4 MiB")
+    require(len(raw) <= MAX_COMMAND_BYTES, "SIZE", "command exceeds 4 MiB")
+    return _parse_document(raw)
+
+
+def _parse_document(raw: bytes) -> dict:
     def pairs(items):
         result = {}
         for key, value in items:
@@ -104,23 +119,11 @@ def parse(raw: bytes) -> dict:
         return result
     def invalid(value):
         raise StateError("SCALAR", f"nonfinite scalar {value}")
-    def finite_float(value):
-        number = float(value)
-        require(math.isfinite(number), "SCALAR", f"nonfinite scalar {value}")
-        return number
     try:
-        value = json.loads(raw.decode("utf-8"), object_pairs_hook=pairs, parse_constant=invalid, parse_float=finite_float)
+        value = json.loads(raw.decode("utf-8"), object_pairs_hook=pairs, parse_constant=invalid)
     except (UnicodeError, json.JSONDecodeError, RecursionError) as exc:
         raise StateError("YAML_PROFILE", "expected JSON-compatible YAML 1.2 (quoted keys/strings, no aliases/tags)") from exc
-    def depth(item, level=0):
-        require(level <= 40, "DEPTH", "maximum nesting is 40")
-        if isinstance(item, dict):
-            for child in item.values():
-                depth(child, level + 1)
-        elif isinstance(item, list):
-            for child in item:
-                depth(child, level + 1)
-    depth(value)
+    _validate_document(value)
     require(isinstance(value, dict), "SHAPE", "document must be a mapping")
     return value
 
@@ -345,8 +348,7 @@ def validate(state: dict) -> None:
                     "OBSERVATION", "operation observation needs identity and time")
             if "identity" in row["observation"]:
                 validate_identity(row["observation"]["identity"])
-    require(isinstance(state["receipts"], dict) and len(state["receipts"]) <= MAX_RECEIPTS,
-            "HISTORY_FULL", "receipt bound reached; archive whole project at a reconciled boundary")
+    require(isinstance(state["receipts"], dict), "HISTORY", "receipts must be a mapping")
     require(isinstance(state["corrections"], list) and isinstance(state["imports"], list)
             and isinstance(state["conflicts"], list), "HISTORY", "invalid history")
     require(state["integrity"] == sha256_value({k: v for k, v in state.items() if k != "integrity"}),
@@ -717,7 +719,7 @@ class StateStore:
     def _read(self) -> dict:
         self._safe()
         with self.path.open("rb") as handle:
-            state = parse(handle.read(MAX_BYTES + 1))
+            state = _parse_document(handle.read())
         try:
             validate(state)
         except (KeyError, TypeError) as exc:
@@ -737,9 +739,9 @@ class StateStore:
             return copy.deepcopy(self._read())
 
     def _write(self, state: dict) -> None:
+        _validate_document(state)
         seal(state)
         validate(state)
-        require(len(encode(state)) <= MAX_BYTES, "HISTORY_FULL", "snapshot bound reached; archive, do not prune live history")
         # Reuse the existing flushed same-filesystem replace, not RunStore's multi-file journal.
         RunStore(self.root)._atomic_write(self.path, state)
 
@@ -809,7 +811,6 @@ class StateStore:
                 return copy.deepcopy(old)
             require(command["expected_revision"] == state["revision"], "STALE_REVISION",
                     f"expected {command['expected_revision']}, current {state['revision']}")
-            require(len(state["receipts"]) < MAX_RECEIPTS, "HISTORY_FULL", "archive whole reconciled project; receipts are never silently pruned")
             require(state["location"] == location(self.root) or command["operation"] == "reconcile_location",
                     "LOCATION_RECONCILIATION", "state moved; reconcile ownership before writing")
             try:
@@ -1137,7 +1138,11 @@ def cli(argv=None) -> int:
         if args.action == "init":
             result = store.initialize(args.project, import_tasks=args.import_tasks, legacy_runs=args.legacy_run)
         elif args.action == "apply":
-            raw = sys.stdin.buffer.read(MAX_BYTES + 1) if args.command == "-" else Path(args.command).read_bytes()
+            if args.command == "-":
+                raw = sys.stdin.buffer.read(MAX_COMMAND_BYTES + 1)
+            else:
+                with Path(args.command).open("rb") as handle:
+                    raw = handle.read(MAX_COMMAND_BYTES + 1)
             result = store.apply(parse(raw), worker=args.worker)
         elif args.action == "export-tasks":
             print(task_projection(store.read()), end="")

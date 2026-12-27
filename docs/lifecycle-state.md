@@ -15,9 +15,11 @@ that source. Mechanical validation cannot prove semantic entailment.
 
 `harness/lifecycle.py` uses a deliberately restricted **YAML 1.2 flow profile:
 JSON-compatible syntax**, with quoted keys/strings and explicit scalar types.
-Block YAML, aliases, tags, implicit scalars, duplicate keys, nonfinite numbers,
-depth over 40 and documents over 4 MiB are rejected. This keeps the existing
-Python standard-library-only installation; it is not a second JSON backend.
+Block YAML, aliases, tags, implicit scalars, duplicate keys, nonfinite numbers
+and depth over 40 are rejected. Untrusted command input is limited to 4 MiB
+whether supplied by file or stdin. The accumulated snapshot is not subject to
+that limit. This keeps the existing Python standard-library-only installation;
+it is not a second JSON backend.
 Do not install a permissive YAML parser or edit snapshots directly.
 
 The existing native `FileLock` covers read, expected-revision check, transition,
@@ -38,12 +40,10 @@ Unknown/forwarded/document provenance cannot become an authorization grant.
 `grant_ref` records the host's claimed existing scope; it grants nothing.
 This API never dispatches, cancels, merges, deploys or authenticates by itself.
 
-History is bounded at 4 MiB and 4096 command receipts. At the bound, mutations
-fail explicitly without pruning. Archive the **entire** state with its originals
-and deduplication records at a closed, reconciled project boundary; continue in
-a separately identified project/workspace. Do not remove live receipts,
-unresolved corrections or the active-store file to regain room. There is no
-automatic rollover or archival daemon.
+There is no fixed snapshot size or receipt count ceiling. The store retains
+originals, corrections and all command receipts, including those needed for
+exact replay after restart. Do not prune live receipts or remove the active
+store to discard history. There is no automatic rollover or archival daemon.
 
 ## Bootstrap and migration
 

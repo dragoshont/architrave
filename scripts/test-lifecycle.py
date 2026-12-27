@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "harness"))
 from lifecycle import (StateError, StateStore, attempt_applicability, encode, evidence_applicability,
                        inputs, overlaps, parse, reported_machine, seal, snapshot, task_projection)
-from architrave_runtime import RunStore, RuntimeFailure
+from architrave_runtime import RunStore, RuntimeFailure, sha256_value
 import program_board
 
 NOW = "2026-11-11T17:00:00Z"
@@ -868,6 +868,89 @@ class Lifecycle(unittest.TestCase):
             self.store.apply(command)
         self.assertEqual(before, self.store.read())
 
+    def test_cli_grows_and_reopens_snapshot_above_former_size_bound(self):
+        self.request()
+        self.correction("local", {"title": "Keep the original correction"})
+        expected = self.store.read()
+        for marker in ("a", "b"):
+            source = dict(id=f"source-{marker}", kind="document", reference=f"host:{marker}",
+                          excerpt=marker * (2 * 1024 * 1024), available=True)
+            receipt = self.command("record_source", source)
+            expected["sources"][source["id"]] = source
+            expected["receipts"][f"command-{self.sequence}"] = receipt
+            expected["revision"] += 1
+        self.assertGreater(self.store.path.stat().st_size, 4 * 1024 * 1024)
+        command = dict(project_id="project", command_id="after-size-bound", expected_revision=expected["revision"],
+                       operation="set_phase", payload={"phase": "review"})
+        cli = [sys.executable, str(ROOT / "harness/architrave_cli.py"), "state", "--repo", str(self.root)]
+        result = subprocess.run(cli + ["apply", "--command", "-"], input=encode(command), capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        reopened = StateStore(self.root).read()
+        expected["phase"] = "review"
+        expected["revision"] += 1
+        expected["receipts"][command["command_id"]] = json.loads(result.stdout)
+        for key in expected.keys() - {"updated_at", "integrity"}:
+            self.assertEqual(reopened[key], expected[key], key)
+
+        valid = self.store.path.read_bytes()
+        self.assertIn(b'"phase":"review"', valid)
+        for invalid, error in (
+            (valid.replace(b'"phase":"review"', b'"phase":"held"', 1), b"UNSUPPORTED_EDIT:"),
+            (b'{"schema":"architrave.lifecycle.v1",' + valid[1:], b"DUPLICATE_KEY:"),
+        ):
+            with self.subTest(error=error):
+                self.store.path.write_bytes(invalid)
+                result = subprocess.run(cli + ["context"], capture_output=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(error, result.stderr)
+
+    def test_cli_grows_receipts_above_former_count_bound_and_replays_after_restart(self):
+        original = dict(project_id="project", command_id="original", expected_revision=0,
+                        operation="set_phase", payload={"phase": "review"})
+        original_receipt = self.store.apply(original)
+        self.request()
+        self.correction("local", {"title": "Retain this correction"})
+        before = self.store.read()
+        # Prepare an existing valid history to avoid thousands of whole-snapshot replacements.
+        former_limit = 4096
+        for revision in range(before["revision"], former_limit):
+            prior = dict(original, command_id=f"prior-{revision}", expected_revision=revision)
+            before["receipts"][prior["command_id"]] = dict(digest=sha256_value(prior), revision=revision + 1,
+                                                          result={"operation": "set_phase"}, worker=None)
+        before["revision"] = former_limit
+        seal(before)
+        self.store.path.write_bytes(encode(before))
+        self.assertLess(self.store.path.stat().st_size, 4 * 1024 * 1024)
+
+        command = dict(original, command_id="after-count-bound", expected_revision=former_limit,
+                       payload={"phase": "held"})
+        cli = [sys.executable, str(ROOT / "harness/architrave_cli.py"), "state", "--repo", str(self.root),
+               "apply", "--command", "-"]
+        result = subprocess.run(cli, input=encode(command), capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        receipt = json.loads(result.stdout)
+        after = StateStore(self.root).read()
+        before["phase"] = "held"
+        before["revision"] = former_limit + 1
+        before["receipts"][command["command_id"]] = receipt
+        for key in before.keys() - {"updated_at", "integrity"}:
+            self.assertEqual(after[key], before[key], key)
+
+        persisted = self.store.path.read_bytes()
+        result = subprocess.run(cli, input=encode(original), capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), original_receipt)
+        for request, options, error in (
+            (dict(original, payload={"phase": "held"}), [], b"IDEMPOTENCY_CONFLICT:"),
+            (original, ["--worker", "other"], b"IDEMPOTENCY_CONFLICT:"),
+            (dict(original, command_id="stale"), [], b"STALE_REVISION:"),
+        ):
+            with self.subTest(error=error, options=options):
+                result = subprocess.run(cli + options, input=encode(request), capture_output=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(error, result.stderr)
+        self.assertEqual(self.store.path.read_bytes(), persisted)
+
     def test_concurrent_expected_revision_has_one_winner(self):
         context = multiprocessing.get_context("spawn")
         ready, output = context.Event(), context.Queue()
@@ -1422,6 +1505,32 @@ StateStore(sys.argv[2]).apply(dict(project_id='project', command_id='crash', exp
             with self.subTest(op=op), self.assertRaises(StateError):
                 self.command(op, payload)
             self.assertEqual(before, self.store.path.read_bytes())
+
+    def test_cli_bounds_commands_from_file_and_stdin_without_replacing_snapshot(self):
+        cli = [sys.executable, str(ROOT / "harness/architrave_cli.py"), "state", "--repo", str(self.root),
+               "apply", "--command"]
+        command = dict(project_id="project", command_id="bounded", expected_revision=0,
+                       operation="set_phase", payload={"phase": "review"})
+        bounded = encode(command).ljust(4 * 1024 * 1024, b" ")
+        nested = command["payload"]["phase"]
+        for _ in range(41):
+            nested = [nested]
+        too_deep = encode(dict(command, payload={"phase": nested}))
+        before = self.store.path.read_bytes()
+        command_file = self.root / "command.json"
+        for data, error in ((bounded + b" ", b"SIZE:"), (too_deep, b"DEPTH:")):
+            command_file.write_bytes(data)
+            for path, input_data in (("-", data), (str(command_file), None)):
+                with self.subTest(error=error, path=path):
+                    result = subprocess.run(cli + [path], input=input_data, capture_output=True)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn(error, result.stderr)
+                    self.assertEqual(self.store.path.read_bytes(), before)
+
+        command_file.write_bytes(bounded)
+        result = subprocess.run(cli + [str(command_file)], capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.store.read()["phase"], "review")
 
     def test_real_watcher_refresh_failure_preserves_revision_with_error(self):
         self.request()
