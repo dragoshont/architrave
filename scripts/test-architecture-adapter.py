@@ -415,6 +415,25 @@ print(json.dumps({"iterations": iterations, "seconds": time.monotonic() - start,
         for name in ("modelValidity", "bindings", "contractCompatibility", "integratedBehavior"):
             self.assertEqual("pass", self.status(result, name), result["claims"][name])
 
+    def test_denied_checker_identity_does_not_discard_packet(self):
+        checker = self.repo / "denied-checker"
+        checker.write_bytes(b"not an executable")
+        checker.chmod(0)
+        try:
+            if os.access(checker, os.R_OK):
+                self.skipTest("filesystem does not enforce the denied-read negative input")
+            result = self.check(checker=str(checker), execute_behavior=True)
+        finally:
+            checker.chmod(0o600)
+        self.assertEqual("not verified", result["status"])
+        self.assertEqual("not verified", self.status(result, "dependencyConformance"))
+        self.assertIsNone(result["toolIdentity"]["checkerDigest"])
+        self.assertEqual("not verified", result["toolIdentity"]["checkerDigestObservation"]["status"])
+        self.assertTrue(result["identity"]["manifest"])
+        self.assertEqual("synthetic-resource-behavior", result["workPacket"]["taskId"])
+        for name in ("modelValidity", "bindings", "contractCompatibility", "integratedBehavior"):
+            self.assertEqual("pass", self.status(result, name))
+
     def test_parser_command_error_retains_known_parser_identity(self):
         java = str(self.repo / "missing-java")
         result = self.check(java=java)

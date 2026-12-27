@@ -549,7 +549,14 @@ def evaluate(repo: Path, artifact_path: str | None, *, java: str | None = None,
             claims[name] = claim("not verified", "inputs changed during evaluation", observations=claims[name])
     tool_identity = {"parser": validity.get("checker"), "adapter": file_digest(Path(__file__)),
                      "checker": checker, "checkerVersion": CHECKER_VERSION,
-                     "checkerDigest": file_digest(Path(checker)) if checker and Path(checker).is_file() else None}
+                     "checkerDigest": None}
+    try:
+        if checker and Path(checker).is_file():
+            tool_identity["checkerDigest"] = file_digest(Path(checker))
+    except OSError as exc:
+        tool_identity["checkerDigestObservation"] = claim("not verified", str(exc), executable=checker)
+        claims["dependencyConformance"] = claim("not verified", "checker executable identity is unavailable",
+                                                observations=claims["dependencyConformance"])
     previous_applicability = "unavailable" if previous is None else (
         "current" if previous.get("identity") == identity and previous.get("toolIdentity") == tool_identity else "stale")
     evaluated_claims = list(claims.values()) if action == "verify" else [claims["modelValidity"], claims["bindings"]]

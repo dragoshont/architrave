@@ -85,7 +85,9 @@ converted into a passing packet. A command launch error or reported timeout is
 retained on the affected claim with its known tool/config/source identity,
 command and available partial output. Independent claims still run. A missing
 Git executable/base is reported separately from the retained content identity;
-it does not discard the work packet. This does not add a timer or Run policy.
+it does not discard the work packet. An unreadable checker fingerprint similarly
+retains the packet and marks dependency conformance not verified. This does not
+add a timer or Run policy.
 
 The first language is Python using the real **Import Linter 2.18** CLI, installed
 in a task-local virtual environment, never silently replaced by the bounded
