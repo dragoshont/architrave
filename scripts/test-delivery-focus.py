@@ -184,6 +184,7 @@ required = {
     "lead hold resolution": (execution, "Superseded Handoff/Verify text must not resurrect a resolved blocker"),
     "backend one scope boundary": (implementer, "DO NOT implement beyond the mandate-covered scope or contract"),
     "backend no phase ceremony": (planner, "all covered dependency-ready slices may continue without new phase approvals"),
+    "backend material decision research": (planner, "what independent evidence would distinguish the options, and what observed result would reopen the decision"),
     "backend no ledger prerequisite": (implementer, "use them rather than demanding another artifact"),
     "backend direct authorized source": (implementer, "owner-authorized task"),
     "backend optional planner source": (implementer, "Use Planner outputs only when a planner was actually used"),
