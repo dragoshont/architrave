@@ -166,6 +166,11 @@ meaning before issuing a new command. Never blind-overwrite newer state.
 3. Use supported host tools for the actual operation and permissions. Record
    real observations, with their own timestamps/references. Stop requested or
    acknowledged is not stopped. Missing logs remain unknown and retain ownership.
+   Once terminal, a stop on the latest implementation attempt holds automatic
+   routing for that task, including after a criterion correction. Independent
+   eligible tasks remain available. This is not an ownership lock or task
+   cancellation: a new, separately authorized implementation claim is distinct
+   from reopening the stopped attempt. Read-only claims do not clear this hold.
 4. Persist external-operation identity and exact artifact identity before invoking it. A lost reply is
    unknown; inspect the real target before retry. Unknown/intended operations
    hold overlapping work. An uncertain target also blocks a different action on

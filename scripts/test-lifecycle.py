@@ -742,6 +742,70 @@ class Lifecycle(unittest.TestCase):
         self.assertEqual(after["corrections"][0]["before"]["title"], "Implement local")
         self.assertEqual(after["corrections"][0]["source_refs"], ["owner"])
 
+    def test_resume_after_stop_and_one_criterion_correction(self):
+        self.request()
+        goal = self.store.read()["goals"]["goal-local"]
+        tasks = [
+            dict(id=tid, goal_id=goal["id"], title=tid, source_refs=["owner"], depends_on=[],
+                 criteria=[], progress="", disposition=disposition, activation="automatic",
+                 paths=[f"src/{tid}"])
+            for tid, disposition in (("held", "deferred"), ("next", "active"), ("unselected", "active"))
+        ]
+        self.command("record_request", dict(goal=goal, tasks=tasks, criteria=[], constraints=[]))
+        self.command("add_criterion", dict(id="criterion-changed", task_id="local", kind="implementation",
+                                           expected="Original threshold", source_refs=["owner"]))
+        self.claim()
+        self.observation("running")
+        self.result()
+        self.checked_proof("kept-proof", "attempt")
+        self.checked_proof("changed-proof", "attempt", cid="criterion-changed")
+        scope = ["local", "held", "next"]
+        before = snapshot(self.store.read(), now=NOW, task_ids=scope)
+        self.assertEqual([c["subjects"][0]["status"] for c in before["tasks"][0]["acceptance"]],
+                         ["pass", "pass"])
+
+        self.command("request_stop", {"attempt_id": "attempt"})
+        self.observation("cancelled", ack=True)
+        stopped = self.store.read()
+        self.command("record_source", dict(id="owner-threshold", kind="owner", reference="message:owner-threshold",
+                                           excerpt="Change only the threshold on the stopped task.", available=True))
+        self.correction("criterion-changed", {"expected": "Corrected threshold"},
+                        collection="criteria", source="owner-threshold")
+
+        self.store = StateStore(self.root)
+        resumed = self.store.read()
+        self.assertEqual(resumed["tasks"], stopped["tasks"])
+        self.assertEqual(resumed["goals"], stopped["goals"])
+        self.assertEqual(set(resumed["criteria"]), set(stopped["criteria"]))
+        self.assertEqual(resumed["attempts"], stopped["attempts"])
+        self.assertEqual(resumed["evidence"], stopped["evidence"])
+        correction, = resumed["corrections"]
+        self.assertEqual((correction["target"], correction["source_refs"], correction["before"]["expected"],
+                          correction["after"]["expected"]),
+                         ("criterion-changed", ["owner-threshold"], "Original threshold", "Corrected threshold"))
+        view = snapshot(resumed, now=NOW, task_ids=scope)
+        self.assertEqual(view["goals"], [goal])
+        self.assertEqual([t["id"] for t in view["tasks"]], scope)
+        self.assertEqual([t["goal_id"] for t in view["tasks"]], [goal["id"]] * len(scope))
+        local, held, eligible = view["tasks"]
+        self.assertEqual(local["owners"], [])
+        self.assertEqual((view["attempts"][0]["activity"], view["attempts"][0]["stop"]),
+                         ("cancelled", "acknowledged"))
+        kept, changed = local["acceptance"]
+        self.assertEqual((kept["evidence"][0]["applicability"], kept["subjects"][0]["status"]), ("current", "pass"))
+        self.assertEqual((changed["evidence"][0]["applicability"], changed["subjects"][0]["status"]),
+                         ("stale", "unavailable"))
+        self.assertTrue(held["holds"])
+        self.assertEqual(eligible["holds"], [])
+        self.assertEqual(view["next_action"], {"kind": "work", "task_id": "next"})
+        self.assertIn("no automatic restart", " ".join(local["holds"]))
+        with self.assertRaisesRegex(StateError, "TERMINAL"):
+            self.observation("running")
+        output = subprocess.check_output([sys.executable, str(ROOT / "harness/architrave_cli.py"), "state",
+                                          "--repo", str(self.root), "context", "--tasks", ",".join(scope),
+                                          "--now", NOW], text=True)
+        self.assertEqual(json.loads(output), view)
+
     def test_proposals_questions_and_deferred_dependencies_do_not_activate(self):
         self.request()
         self.request("proposal", disposition="proposed")

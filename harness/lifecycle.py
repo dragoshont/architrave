@@ -669,11 +669,18 @@ def snapshot(state: dict, *, now: str, task_ids: list[str] | None = None) -> dic
     require(timestamp(now), "CLOCK", "snapshot clock must be an offset-aware ISO timestamp")
     selected = list(state["tasks"]) if task_ids is None else task_ids
     require(all(tid in state["tasks"] for tid in selected), "REFERENCE", "unknown context task")
+    latest_implementation = {}
+    for attempt in state["attempts"].values():
+        if attempt.get("scope", {}).get("mode") != "read_only":
+            latest_implementation[attempt["task_id"]] = attempt
     tasks = []
     for tid in selected:
         task = copy.deepcopy(state["tasks"][tid])
         task["readiness"] = readiness(state, tid)
         task["holds"] = holds(state, tid)
+        latest = latest_implementation.get(tid)
+        if latest and latest["activity"] in TERMINAL and latest["stop"] != "none":
+            task["holds"].append(f"attempt {latest['id']} {latest['activity']} after stop; no automatic restart")
         task["owners"] = [copy.deepcopy(a) for a in state["attempts"].values()
                           if a["task_id"] == tid and a["activity"] not in TERMINAL]
         task["acceptance"] = []
