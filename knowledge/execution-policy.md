@@ -136,10 +136,20 @@ Lease expiry alone is not fencing or evidence that a previous owner stopped.
 
 The existing advisory post-tool hook diagnoses eligible failures immediately;
 successful source reads do not become failures because they mention errors.
+An explicit successful shell result with integer exit zero is not overridden
+by printed error examples. Legacy/nested failure text is reported, unconfirmed
+evidence for permitted diagnosis, not an authenticated denial. A failed command
+retains its actual outcome; EACCES/EPERM in a lock report can mean contention.
+Actual inspector permission errors and host-failure denial outcomes retain
+their scoped holds.
 `python harness/architrave_cli.py diagnose --kind port --port <port>` reads failure
-text on stdin and inspects only that literal loopback endpoint. For an explicit
+text on stdin and inspects only that explicitly supplied literal loopback endpoint;
+an endpoint in tool stdout is not bound to the failed operation or an inspection
+grant. Automatic text diagnosis leaves it uninspected. For an explicit
 profile lock, use `--kind profile-lock --path <absolute-lock-path>`; only lstat
-metadata is read, never lock contents, profile data or symlink targets. Other kinds
+metadata is read, never lock contents or profile data. lstat avoids dereferencing
+the final entry, not symlinks in parent directories; the existing host path grant
+must cover that traversal. No safe global traversal or cleanup is inferred. Other kinds
 without a supported target inspector remain uninspected, not denied. This helper
 cannot authenticate a creator, grant cleanup, perform mutation or establish
 recovery. The current host performs authorized correction and original-assignment

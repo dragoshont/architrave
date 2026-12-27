@@ -165,16 +165,14 @@ def post_tool_use(payload: dict[str, object]) -> dict[str, str]:
             raise ValueError("Missing read result")
         kind = _field(result, "resultType", "result_type")
         exit_code = _field(result, "exitCode", "exit_code")
-        failed = (kind == "failure" or kind == "success" and tool in SHELL_TOOLS
+        failed = (kind == "failure" or tool in SHELL_TOOLS
                   and type(exit_code) is int and exit_code != 0)
         text = _field(result, "textResultForLlm", "text_result_for_llm")
-        if kind in {"failure", "success"} and isinstance(text, str):
-            diagnosis = diagnose_tool_result(tool, "failure" if failed else kind, text)
+        if isinstance(text, str) or failed:
+            diagnosis = diagnose_tool_result(tool, kind if isinstance(kind, str) else "unknown",
+                                             text if isinstance(text, str) else "", exit_code=exit_code)
             if diagnosis:
                 return {"additionalContext": diagnostic_context(diagnosis)}
-        if failed:
-            diagnosis = diagnose_tool_result(tool, "failure", "")
-            return {"additionalContext": diagnostic_context(diagnosis)}
         if kind != "success" or not isinstance(text, str):
             raise ValueError("Invalid successful read result")
         arguments = _field(payload, "toolArgs", "tool_input")

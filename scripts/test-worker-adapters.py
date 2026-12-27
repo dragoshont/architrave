@@ -217,7 +217,8 @@ class WorkerAdapterTests(unittest.TestCase):
                              if row["code"] == "RESOURCE_DIAGNOSIS")
             self.assertEqual("port", diagnosis["resource_kind"])
             self.assertEqual("unknown", diagnosis["ownership"])
-            self.assertEqual("occupied", diagnosis["observation"]["state"])
+            self.assertEqual("uninspected", diagnosis["observation"]["state"])
+            self.assertNotIn("listener_pids", diagnosis["observation"])
             artifact = json.loads((self.repo / result["artifacts"][0]).read_text())
             self.assertEqual(result["errors"], artifact["errors"])
             with socket.socket() as client:

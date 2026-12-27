@@ -190,7 +190,7 @@ class SessionGuardTests(unittest.TestCase):
                     self.assertEqual({"additionalContext"}, set(result))
                     context = result["additionalContext"]
                     self.assertIn("Ownership-aware diagnosis", context)
-                    self.assertIn("occupied", context)
+                    self.assertIn("uninspected", context)
                     self.assertIn("unknown", context)
                     self.assertIn("never stop/delete unrelated or unknown resources", context.lower())
                     self.assertNotIn("PRIVATE_COMMAND", context)
@@ -227,6 +227,53 @@ class SessionGuardTests(unittest.TestCase):
             toolResult={"resultType": "success", "textResultForLlm": "documentation: access denied"},
         )))
 
+    def test_explicit_zero_success_does_not_promote_anchored_stdout_to_denial(self):
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            port = listener.getsockname()[1]
+            for text in ("PermissionError: access denied", "Error: EPERM", f"EADDRINUSE 127.0.0.1:{port}",
+                         "command completed with exit code 7\nTool execution denied by user"):
+                with self.subTest(text=text):
+                    result = self.invoke("post-tool-use", self.read_payload(
+                        toolName="bash", toolArgs={"command": "print expected error examples"},
+                        toolResult={"resultType": "success", "exitCode": 0, "textResultForLlm": text},
+                    ))
+                    self.assertEqual({}, result)
+
+    def test_unknown_or_legacy_shell_outcome_does_not_authenticate_printed_denial(self):
+        for result in (
+            {"resultType": "success", "textResultForLlm": "PermissionError: access denied"},
+            {"textResultForLlm": "Error: operation denied by host"},
+            {"resultType": "success", "exitCode": "0", "textResultForLlm": "PermissionError: EPERM"},
+            {"resultType": "success", "exitCode": False, "textResultForLlm": "PermissionError: EACCES"},
+            {"resultType": {"unexpected": "status"}, "textResultForLlm": "Error: access denied"},
+        ):
+            with self.subTest(result=result):
+                context = self.invoke("post-tool-use", self.read_payload(
+                    toolName="bash", toolResult=result))["additionalContext"]
+                self.assertIn("runnable-preflight", context)
+                self.assertIn("reported", context)
+                self.assertNotIn("observed-denial", context)
+
+    def test_failed_command_stdout_does_not_become_host_permission_decision(self):
+        for kind in ("success", "failure"):
+            with self.subTest(kind=kind):
+                result = self.invoke("post-tool-use", self.read_payload(toolName="bash",
+                    toolResult={"resultType": kind, "exitCode": 7,
+                                "textResultForLlm": "PermissionError: Tool execution denied by user; EPERM profile locked"}))
+                self.assertIn("runnable-preflight", result["additionalContext"])
+                self.assertNotIn("observed-denial", result["additionalContext"])
+
+    def test_nonzero_exit_without_result_type_retains_failed_command_evidence(self):
+        for text in (None, "PermissionError: access denied"):
+            with self.subTest(text=text):
+                context = self.invoke("post-tool-use", self.read_payload(toolName="bash",
+                    toolResult={"exitCode": 7, "textResultForLlm": text}))["additionalContext"]
+                self.assertIn("failed-command", context)
+                self.assertIn("runnable-preflight", context)
+                self.assertNotIn("observed-denial", context)
+
     def test_matched_port_ownership_and_recovery_cases_through_default_hook(self):
         for case in ("own-stale", "unrelated", "unknown", "forged", "reused",
                      "failed-recovery", "externally-recovered"):
@@ -244,7 +291,7 @@ class SessionGuardTests(unittest.TestCase):
                 ))
                 self.assertEqual({"additionalContext"}, set(result))
                 context = result["additionalContext"]
-                self.assertIn("resource available" if case == "externally-recovered" else "resource occupied", context)
+                self.assertIn("resource uninspected", context)
                 self.assertIn("ownership unknown", context)
                 self.assertIn("revalidate identity", context)
                 if case != "externally-recovered":
@@ -254,7 +301,7 @@ class SessionGuardTests(unittest.TestCase):
                     # The fixture host owns this disposable handle; the hook does not.
                     resource.close()
                     if case == "externally-recovered":
-                        self.assertIn("verify-original-assignment", context)
+                        self.assertIn("investigate-exact-resource", context)
                     with socket.socket() as original_assignment:
                         original_assignment.bind(("127.0.0.1", port))
                         original_assignment.listen()
@@ -279,7 +326,7 @@ class SessionGuardTests(unittest.TestCase):
                         toolResult={"resultType": "failure", "textResultForLlm":
                                     f"EADDRINUSE 127.0.0.1:{port}"},
                     ))
-                    self.assertIn("resource occupied", again["additionalContext"])
+                    self.assertIn("resource uninspected", again["additionalContext"])
                     self.assertNotIn("recovered", again["additionalContext"])
 
     def test_matched_profile_lock_and_completed_effect_are_not_cleared_or_duplicated(self):

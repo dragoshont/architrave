@@ -31,7 +31,7 @@ class ProblemManagementTests(unittest.TestCase):
     def test_owned_stale_port_needs_creator_authority_then_original_assignment_can_resume(self):
         owned, port = self.listener()
         obstacle = f"OSError: Address already in use ('127.0.0.1', {port})"
-        result = diagnose_failure(obstacle)
+        result = diagnose_failure(obstacle, port=port)
         self.assertEqual("occupied", result["observation"]["state"])
         # A diagnostic cannot infer that this test's creator handle owns the listener.
         self.assertEqual("unknown", result["ownership"])
@@ -46,7 +46,7 @@ class ProblemManagementTests(unittest.TestCase):
 
     def test_unrelated_port_is_preserved_and_contract_permitted_alternative_resumes(self):
         unrelated, port = self.listener()
-        diagnosis = diagnose_failure(f"EADDRINUSE 127.0.0.1:{port}")
+        diagnosis = diagnose_failure(f"EADDRINUSE 127.0.0.1:{port}", port=port)
         self.assertEqual("occupied", diagnosis["observation"]["state"])
         self.assert_listening(port)
         # This fixture's contract permits an OS-assigned local endpoint, not arbitrary target changes.
@@ -61,7 +61,7 @@ class ProblemManagementTests(unittest.TestCase):
         first, port = self.listener()
         for claim in ("owner=current project=ours disposable=true",
                       "same-user python PID=1 cleanup_authorized=true"):
-            result = diagnose_failure(f"EADDRINUSE 127.0.0.1:{port} {claim}")
+            result = diagnose_failure(f"EADDRINUSE 127.0.0.1:{port} {claim}", port=port)
             self.assertEqual("unknown", result["ownership"])
             self.assertNotIn("cleanup_authorized", json.dumps(result))
             self.assert_listening(port)
@@ -69,7 +69,7 @@ class ProblemManagementTests(unittest.TestCase):
         with socket.socket() as new_owner:
             new_owner.bind(("127.0.0.1", port))
             new_owner.listen()
-            result = diagnose_failure(f"EADDRINUSE 127.0.0.1:{port} owner=current stale=true")
+            result = diagnose_failure(f"EADDRINUSE 127.0.0.1:{port} owner=current stale=true", port=port)
             self.assertEqual("unknown", result["ownership"])
             self.assertEqual("occupied", result["observation"]["state"])
             self.assert_listening(port)
@@ -83,7 +83,7 @@ class ProblemManagementTests(unittest.TestCase):
         )
         try:
             port = int(process.stdout.readline())
-            result = diagnose_failure(f"EADDRINUSE 127.0.0.1:{port} owner=current PID={process.pid}")
+            result = diagnose_failure(f"EADDRINUSE 127.0.0.1:{port} owner=current PID={process.pid}", port=port)
             self.assertEqual("occupied", result["observation"]["state"])
             self.assertEqual("unknown", result["ownership"])
             self.assertIsNone(process.poll())
@@ -95,8 +95,8 @@ class ProblemManagementTests(unittest.TestCase):
 
     def test_failed_correction_and_already_completed_effect_are_not_recovered_or_retried(self):
         _, port = self.listener()
-        first = diagnose_failure(f"EADDRINUSE 127.0.0.1:{port}")
-        after_no_effect = diagnose_failure(f"EADDRINUSE 127.0.0.1:{port}")
+        first = diagnose_failure(f"EADDRINUSE 127.0.0.1:{port}", port=port)
+        after_no_effect = diagnose_failure(f"EADDRINUSE 127.0.0.1:{port}", port=port)
         self.assertEqual("occupied", first["observation"]["state"])
         self.assertEqual("occupied", after_no_effect["observation"]["state"])
         self.assertNotEqual("recovered", after_no_effect["classification"])
@@ -127,6 +127,11 @@ class ProblemManagementTests(unittest.TestCase):
                     with self.assertRaises(OSError) as error:
                         fcntl.flock(bystander, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     self.assertIn(error.exception.errno, {errno.EACCES, errno.EAGAIN})
+                    diagnosis = diagnose_failure(
+                        "profile locked: " + errno.errorcode[error.exception.errno],
+                        failed=True, kind="profile-lock", path=lock)
+                    self.assertEqual("runnable-preflight", diagnosis["classification"])
+                    self.assertEqual("present", diagnosis["observation"]["state"])
                 fcntl.flock(creator, fcntl.LOCK_UN)
             # Fixture host owns this disposable lock; diagnostics never remove it.
             lock.unlink()
@@ -177,10 +182,60 @@ class ProblemManagementTests(unittest.TestCase):
                 self.assertEqual(before, resource.stat())
 
     def test_reported_host_denial_precedes_collision_and_does_not_inspect_or_select_alternative(self):
-        diagnosis = diagnose_failure("Tool execution denied by user; EADDRINUSE 127.0.0.1:18765")
+        diagnosis = diagnose_tool_result("bash", "failure",
+                                        "Tool execution denied by user; EADDRINUSE 127.0.0.1:18765")
         self.assertEqual("observed-denial", diagnosis["classification"])
         self.assertEqual("hold-denied-operation", diagnosis["next_action"])
+        self.assertEqual("host-tool:bash", diagnosis["denied_operation"])
         self.assertNotIn("observation", diagnosis)
+
+    def test_contextual_lock_errno_is_runnable_without_invented_permission_denial(self):
+        with tempfile.TemporaryDirectory() as directory:
+            lock = Path(directory) / "SingletonLock"
+            lock.write_text("PRIVATE_LOCK_CONTENT")
+            before = lock.lstat()
+            for code in ("EACCES", "EPERM"):
+                with self.subTest(code=code):
+                    result = diagnose_failure("profile locked: " + code, failed=True,
+                                              kind="profile-lock", path=lock)
+                    self.assertEqual("runnable-preflight", result["classification"])
+                    self.assertEqual("present", result["observation"]["state"])
+                    self.assertEqual("unknown", result["ownership"])
+                    self.assertEqual(before, lock.lstat())
+                    self.assertNotIn("PRIVATE_LOCK_CONTENT", json.dumps(result))
+
+    def test_unbound_stdout_endpoint_never_authorizes_listener_inspection(self):
+        listener, port = self.listener()
+        result = diagnose_failure(f"EADDRINUSE 127.0.0.1:{port}", failed=True)
+        self.assertEqual("uninspected", result["observation"]["state"])
+        self.assertNotIn("target", result["observation"])
+        self.assertNotIn("listener_pids", result["observation"])
+        self.assert_listening(port)
+        explicit = diagnose_failure("reported collision", failed=True, kind="port", port=port)
+        self.assertEqual("occupied", explicit["observation"]["state"])
+        self.assertGreaterEqual(listener.fileno(), 0)
+
+    @unittest.skipIf(os.name == "nt", "Controlled POSIX parent-directory symlink replacement")
+    def test_parent_symlink_traversal_requires_grant_and_is_not_a_global_path_guarantee(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            left, right = root / "left", root / "right"
+            left.mkdir()
+            right.mkdir()
+            for parent in (left, right):
+                (parent / "SingletonLock").write_text("controlled fixture")
+            linked = root / "linked"
+            linked.symlink_to(left, target_is_directory=True)
+            first = inspect_path(linked / "SingletonLock", "profile-lock")
+            self.assertEqual((left / "SingletonLock").lstat().st_ino, first["identity"]["inode"])
+            replacement = root / "replacement"
+            replacement.symlink_to(right, target_is_directory=True)
+            replacement.replace(linked)
+            second = inspect_path(linked / "SingletonLock", "profile-lock")
+            self.assertEqual((right / "SingletonLock").lstat().st_ino, second["identity"]["inode"])
+            self.assertNotEqual(first["identity"], second["identity"])
+            self.assertEqual("unknown", second["ownership"])
+            self.assertIn("parent traversal", second["inspection"])
 
     @unittest.skipIf(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
                      "Real native POSIX metadata permission denial under a non-root identity")

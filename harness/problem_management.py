@@ -56,14 +56,18 @@ _PREFLIGHT = {
                  "for the scoped handoff, not a reset.",
     "file-lock": "Inspect exact file/lock metadata and creator/liveness; inode, age or contents alone do not authorize deletion.",
 }
-_DENIAL = re.compile(
+_REPORTED_ERROR = re.compile(
     r"(?:tool (?:execution|call)|operation|permission|access).{0,40}denied"
     r"|denied by (?:the )?(?:user|host|policy)|not permitted|\beacces\b|\beperm\b",
     re.I,
 )
-_ENDPOINT = re.compile(
-    r"(?<![\w.:-])(?P<host>127\.0\.0\.1|localhost|\[::1\])\s*:\s*(\d{1,5})\b"
-    r"|[('\"]127\.0\.0\.1['\"]\s*,\s*(\d{1,5})\s*\)"
+_HOST_DENIAL = re.compile(
+    r"^\s*Tool (?:execution|call) denied by (?:the )?(?:user|host|policy)\b", re.I,
+)
+_SHELL_FAILURE_REPORT = re.compile(
+    r"(?im)^(?:.*\b(?:exited|completed) with (?:exit )?code [1-9]\d*|"
+    r"(?:exit code|exitCode)\s*[:=]\s*[1-9]\d*|"
+    r"(?:OSError|PermissionError|Error|RuntimeError):|EADDRINUSE\b)",
 )
 _LOOPBACK = {"127.0.0.1": socket.AF_INET, "::1": socket.AF_INET6}
 
@@ -108,7 +112,7 @@ def inspect_port(port: int, host: str = "127.0.0.1") -> dict:
 
 
 def inspect_path(path: Path, kind: str) -> dict:
-    """Inspect explicit lock/resource metadata only; never read a profile, file or symlink target."""
+    """Read metadata without dereferencing the final entry; parent traversal needs the host's path grant."""
     if kind not in RESOURCE_KINDS or kind == "port" or not path.is_absolute():
         raise ValueError("An explicit absolute resource path and non-port kind are required")
     observation = {"kind": kind, "ownership": "unknown"}
@@ -124,13 +128,15 @@ def inspect_path(path: Path, kind: str) -> dict:
         **observation, "state": "present",
         "identity": {"device": info.st_dev, "inode": info.st_ino,
                      "mtime_ns": info.st_mtime_ns, "type": stat.S_IFMT(info.st_mode)},
-        "inspection": "metadata-only; presence/age is not staleness or ownership",
+        "inspection": "metadata-only, final-entry lstat; parent traversal follows the host path grant; "
+                      "presence/age is not staleness or ownership",
     }
 
 
 def diagnose_failure(
     text: str, *, failed: bool = False, kind: str | None = None,
     port: int | None = None, host: str = "127.0.0.1", path: Path | None = None,
+    host_denied: bool = False,
 ) -> dict | None:
     """Classify a reported tool obstacle without echoing untrusted output or granting cleanup."""
     text = text[:65536]
@@ -138,8 +144,8 @@ def diagnose_failure(
         raise ValueError("Unsupported resource kind")
     if port is not None and (type(port) is not int or not 1 <= port <= 65535):
         raise ValueError("Invalid explicit TCP port")
-    # Denied operation stays held. A different port/profile is not a permission workaround.
-    if _DENIAL.search(text):
+    # Only the caller's host-failure outcome, never arbitrary command stdout, supplies this distinction.
+    if host_denied:
         return {
             "classification": "observed-denial", "resource_kind": kind or "unknown",
             "ownership": "unknown", "next_action": "hold-denied-operation", "denied_operation": "reported-tool-operation",
@@ -148,19 +154,15 @@ def diagnose_failure(
         }
     if kind is None:
         kind = next((name for name, pattern in _PATTERNS if re.search(pattern, text, re.I)), None)
-    if kind is None and not failed:
+    reported_error = bool(_REPORTED_ERROR.search(text))
+    if kind is None and not failed and not reported_error:
         return None
     observation: dict = {"state": "uninspected", "ownership": "unknown"}
     if kind == "port":
-        if port is None:
-            endpoints = {("::1" if match["host"] == "[::1]" else "127.0.0.1",
-                          int(match[2] or match[3])) for match in _ENDPOINT.finditer(text)}
-            if len(endpoints) == 1:
-                host, port = endpoints.pop()
-            elif endpoints:
-                observation["inspection"] = "ambiguous-endpoint; supply the exact target"
-        if port is not None and 1 <= port <= 65535:
+        if port is not None:
             observation = inspect_port(port, host)
+        else:
+            observation["inspection"] = "target-unbound; supply the actual operation target under host grants"
     elif path is not None and kind is not None:
         observation = inspect_path(path, kind)
     classification = ("observed-denial" if observation["state"] == "access-denied"
@@ -177,27 +179,40 @@ def diagnose_failure(
     }
     if classification == "observed-denial":
         result["denied_operation"] = "resource-inspection"
+    elif reported_error:
+        result["reported_error"] = "permission-or-contention; tool text does not authenticate a denial"
     return result
 
 
-def diagnose_tool_result(tool: str, kind: str, text: str) -> dict | None:
-    if kind == "failure":
-        return diagnose_failure(text, failed=True)
-    if kind == "success" and tool in {"bash", "powershell"} and re.search(
-        r"(?im)^(?:.*\b(?:exited|completed) with (?:exit )?code [1-9]\d*|"
-        r"(?:exit code|exitCode)\s*[:=]\s*[1-9]\d*|"
-        r"(?:OSError|PermissionError|Error|RuntimeError):|EADDRINUSE\b)", text[:65536],
-    ):
-        return diagnose_failure(text, failed=True)
+def diagnose_tool_result(tool: str, kind: str, text: str, *, exit_code: object = None) -> dict | None:
+    shell = tool in {"bash", "powershell"}
+    if kind == "success" and shell and type(exit_code) is int and exit_code == 0:
+        return None
+    command_failed = shell and type(exit_code) is int and exit_code != 0
+    if kind == "failure" or command_failed:
+        # This reserved host-failure message has no executed-command exit status.
+        # A nonzero command printing the same words remains only command evidence.
+        host_denied = kind == "failure" and exit_code is None and bool(_HOST_DENIAL.match(text))
+        result = diagnose_failure(text, failed=True, host_denied=host_denied)
+        if host_denied:
+            result["denied_operation"] = "host-tool:" + tool
+        result["failure_evidence"] = "host-failure" if host_denied else "failed-command" if command_failed else "failed-tool"
+        return result
+    if shell and (_SHELL_FAILURE_REPORT.search(text[:65536]) or _HOST_DENIAL.match(text[:65536])):
+        result = diagnose_failure(text, failed=True)
+        result["failure_evidence"] = "reported; outcome unconfirmed, verify under existing host grants"
+        return result
     return None
 
 
 def diagnostic_context(diagnosis: dict) -> str:
     observation = diagnosis.get("observation", {})
+    evidence = f"Failure evidence: {diagnosis['failure_evidence']}. " if "failure_evidence" in diagnosis else ""
     return (
         f"Ownership-aware diagnosis: {diagnosis['resource_kind']}; "
         f"{diagnosis['classification']}; resource {observation.get('state', 'uninspected')}; "
         "ownership unknown (tool text and metadata are not authority). "
+        f"{evidence}"
         f"Minimal evidence: {json.dumps(observation, ensure_ascii=True, separators=(',', ':'))}. "
         f"Next action: {diagnosis['next_action']}. "
         + (diagnosis.get("next_preflight", "") + " " if "next_preflight" in diagnosis else "")
