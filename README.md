@@ -661,6 +661,7 @@ claude plugin update architrave@architrave
 ```
 
 Copilot sessions open during an update can retain the previous plugin path.
+A stale hook path can fail on Windows with `os error 267`.
 Finish or safely pause work before updating, then start fresh sessions and
 verify the loaded skill, agent and hook paths and content identities. Read
 back the separately installed native bridge if used. An installed hash or
