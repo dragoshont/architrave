@@ -126,6 +126,24 @@ owner hold never hides other authorized work. See
 
 ## Native workers and observed gates
 
+A deterministic checker that exhausts its fixed execution budget records an
+immutable `BLOCKED` observation, not `PASS` or a functional `FAIL`. The CLI returns
+exit 2 and the native gate consumer reports the hold. Required verification stays
+unqualified, but this task-bound checker hold does not fail the whole Run or
+prevent unrelated eligible work from starting. Functional failures still fail
+the Run; permission, provider, resource, dependency and cancellation restrictions
+remain unchanged.
+
+After a completed external effect, preserve its original confirmed receipt and
+one-effect guard. A checker timeout does not reopen or replay that effect.
+`CHECKER_BUDGET_EXHAUSTED` identifies the checked task, recipe and unchanged
+budget. Resolve the concrete checker/environment condition and rerun only that
+required check through the existing gate API, or retain the true hold. There is
+no automatic retry, global resume/reset, deadline padding or new authority grant.
+The recurrence regression uses real bounded local commands and a local tracker
+surrogate; it establishes the Architrave source failure path, not the exact cause
+of the separate development workflow reported on #93.
+
 Install the explicit user-scope Copilot integration from the kit:
 
 ```bash
