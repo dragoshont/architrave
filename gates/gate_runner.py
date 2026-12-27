@@ -383,17 +383,18 @@ QUOTED = re.compile(r"```.*?```|`[^`\n]*`|\"[^\"\n]*\"|\u201c[^\u201d\n]*\u201d|
 
 
 def ruling(text: str) -> str | None:
-    """A report's ruling: the first labelled line (`Verdict: REVISE`, `Re-review of X: PASS`), else the first line
-    opening with an upper-case verdict (`**PASS** on ...`).
+    """Use agreeing labelled rulings, or fall back to the first bare verdict when no label matches.
 
     Quoted, backticked, fenced, `>` and table lines are ignored, and a verdict word mid-sentence is never a ruling.
     """
     lines = QUOTED.sub("", text).splitlines()
-    for pattern in (LABELLED_RULING, BARE_RULING):
-        for line in lines:
-            found = pattern.match(line)
-            if found:
-                return found.group(1).upper()
+    labelled = {match.group(1).upper() for line in lines if (match := LABELLED_RULING.match(line))}
+    if labelled:
+        return labelled.pop() if len(labelled) == 1 else None
+    for line in lines:
+        found = BARE_RULING.match(line)
+        if found:
+            return found.group(1)
     return None
 
 

@@ -15,6 +15,8 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "harness"))
+sys.path.insert(0, str(ROOT / "gates"))
+from gate_runner import ruling
 from platform_launch import configured_recipe
 
 
@@ -108,6 +110,11 @@ def evidence_cases(repo, config, knowledge, gate):
 
 
 def main():
+    assert ruling("PASS - build passed\nVerdict: PASS\n**Verdict: FAIL**") is None, (
+        "conflicting labelled verdicts must not fall back to a bare PASS"
+    )
+    assert ruling("Verdict: PASS\n**Verdict: pass**") == "PASS"
+    print("ok    labelled ruling agreement")
     scratch = ROOT / '.architrave' / 'test-fixtures'
     scratch.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='gates-', dir=scratch) as directory:
