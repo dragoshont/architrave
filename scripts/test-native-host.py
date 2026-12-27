@@ -1176,6 +1176,76 @@ class NativeHostTests(unittest.TestCase):
         legacy["payload"].pop("artifactSha256")
         self.assertFalse(worker_result_registered([legacy], artifact, started))
 
+    def historical_owner_run(self, *, completed=True):
+        (self.repo / "architrave.config.json").write_text(
+            json.dumps({"kind": "knowledge", "test": "git diff --check"}), encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=self.repo, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-qm", "fixture gate"], cwd=self.repo, check=True, capture_output=True)
+        run = "historical-owner"
+        self.store.create(run_id=run, goal="Historical producer and current correction",
+            outcome="Scope-bound routing without false acceptance", autonomy_scope="approved-program",
+            policy_allow=[{"scope": "repository", "operations": ["edit"]}],
+            criteria=[{"id": cid, "description": cid, "scope": "fixture", "risk": "R0",
+                       "verificationType": "deterministic", "blocking": True} for cid in ("STARTUP", "FIX")])
+        for task_id, scope, criterion in (("component-a", "a/**", "STARTUP"), ("integrate-b", "b/**", "FIX")):
+            self.store.add_task(run, {"id": task_id, "objective": task_id, "workerProfile": "native",
+                "acceptanceCriteria": [criterion], "mutablePaths": [scope], "risk": "R0", "maxAttempts": 2})
+        ticket = self.store.begin_native_worker(run, "component-a", host_owner="host")
+        self.store.bind_native_owner(ticket, "historical-a")
+        self.store.accept_native_candidate(ticket, host_task_id="historical-a", host_status="completed",
+                                            text="Startup producer, not recovery acceptance")
+        if completed:
+            gate = self.store.execute_gate(run, "component-a")
+            self.store.set_criterion(run, "STARTUP", "PASS", [gate["gateRef"]])
+            self.store.complete_task(run, "component-a", evidence_refs=[gate["gateRef"]])
+        self.store.add_task(run, {"id": "component-a-correction", "objective": "Explicit scoped correction",
+            "workerProfile": "native", "acceptanceCriteria": ["FIX"], "mutablePaths": ["a/**"], "risk": "R0"})
+        return run
+
+    def historical_blocker(self, run):
+        text = 'ARCHITRAVE-BLOCKER {"path":"a/recovery.py","requirement":"Recovery scope remains independent",'
+        text += '"evidence":"Untrusted fixture report","remedy":"Verify and correct recovery only"}'
+        code, frames = self.native_dispatch(run, "integrate-b", text)
+        self.assertEqual(0, code, frames)
+        [route] = frames[-1]["result"]["ownership"]["blockers"]
+        return route
+
+    def test_historical_producer_does_not_ambiguate_explicit_current_owner(self):
+        run = self.historical_owner_run()
+        route = self.historical_blocker(run)
+        self.assertEqual(("dispatch-owner", "component-a-correction"),
+                         (route["route"], route["responsibleTaskId"]))
+        self.assertEqual(["component-a"], route["historicalTaskIds"])
+        [listed] = self.native_routes(run)
+        self.assertEqual(route["fingerprint"], listed["fingerprint"])
+        code, frames = self.native_dispatch(run, "component-a-correction",
+            f"ARCHITRAVE-ROUTED {route['fingerprint']} declined: scoped report not accepted by this fixture",
+            routedBlocker=route["fingerprint"])
+        self.assertEqual(0, code, frames)
+        self.assertEqual("declined", frames[-1]["result"]["ownership"]["routed"]["status"])
+        self.assertEqual("COMPLETED", find_task(self.store.load(run), "component-a")["status"])
+        self.assertEqual("UNTESTED", next(c["status"] for c in self.store.load(run)["acceptanceCriteria"]
+                                         if c["id"] == "FIX"))
+
+    def test_historical_selection_preserves_unknown_live_and_ambiguous_owners(self):
+        run = self.historical_owner_run()
+        self.store.begin_native_worker(run, "component-a-correction", host_owner="host")
+        route = self.historical_blocker(run)
+        self.assertEqual("owner-busy", route["route"])
+        self.assertIsNotNone(route["liveAttemptId"])
+        self.assertEqual(1, find_task(self.store.load(run), "component-a-correction")["attempts"])
+        self.store.add_task(run, {"id": "other-current-a", "objective": "Competing explicit scope",
+            "workerProfile": "native", "acceptanceCriteria": ["FIX"], "mutablePaths": ["a/**"], "risk": "R0"})
+        [route] = self.native_routes(run)
+        self.assertEqual("coordinator-ambiguous", route["route"])
+        self.assertEqual({"component-a-correction", "other-current-a"}, set(route["candidates"]))
+
+    def test_historical_selection_does_not_hide_unaccepted_producer(self):
+        run = self.historical_owner_run(completed=False)
+        route = self.historical_blocker(run)
+        self.assertEqual("coordinator-ambiguous", route["route"])
+        self.assertEqual({"component-a", "component-a-correction"}, set(route["candidates"]))
+
     def native_dispatch(self, run_id, task_id, text, **extra):
         host = f"host-{task_id}-{time.monotonic_ns()}"
         messages = [

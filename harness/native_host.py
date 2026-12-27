@@ -150,11 +150,21 @@ def _responsible(state: dict, origin_task: dict, blocker: dict) -> dict:
     if not owners:
         return {"route": "coordinator-allocate", "action": "No Run task owns this path; the coordinator allocates "
                 "one non-overlapping bounded task or records the existing owner."}
+    historical = [task for task in owners if task["status"] in {"COMPLETED", "SKIPPED"}
+                  and not task.get("lease") and not any(
+                      worker["status"] == "RUNNING" and worker.get("taskId") == task["id"]
+                      for worker in state["workers"])]
+    historical_ids = {task["id"] for task in historical}
+    current = [task for task in owners if task["id"] not in historical_ids]
+    history = {}
+    if historical and current:
+        owners = current
+        history = {"historicalTaskIds": [task["id"] for task in historical]}
     if len(owners) > 1:
-        return {"route": "coordinator-ambiguous", "candidates": [task["id"] for task in owners],
+        return {**history, "route": "coordinator-ambiguous", "candidates": [task["id"] for task in owners],
                 "action": "Multiple tasks claim this path; the coordinator resolves ownership before routing."}
     owner = owners[0]
-    routed = {"responsibleTaskId": owner["id"], "responsibleStatus": owner["status"]}
+    routed = {**history, "responsibleTaskId": owner["id"], "responsibleStatus": owner["status"]}
     hold = _owner_hold(state, owner) if owner["status"] == "READY" else None
     if hold:
         return {**routed, "route": "owner-held", "holdReason": hold,
