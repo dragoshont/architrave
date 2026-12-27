@@ -73,6 +73,14 @@ compatibility** and **integrated behavior** remain separate. `index` / `context`
 do not execute checkers or behavior; their status concerns parsing and bindings
 only, with unexecuted claims explicitly not verified.
 
+Commands have no adapter-imposed elapsed deadline. Host/user cancellation and
+explicitly scoped execution limits remain external controls; cancellation is not
+converted into a passing packet. A command launch error or reported timeout is
+retained on the affected claim with its known tool/config/source identity,
+command and available partial output. Independent claims still run. A missing
+Git executable/base is reported separately from the retained content identity;
+it does not discard the work packet. This does not add a timer or Run policy.
+
 The first language is Python using the real **Import Linter 2.18** CLI, installed
 in a task-local virtual environment, never silently replaced by the bounded
 invariant scanner. Only explicit root packages and explicit `forbidden` module

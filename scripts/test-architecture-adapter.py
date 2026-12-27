@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -15,7 +16,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "harness"))
-from architecture_adapter import dependency_check, evaluate
+from architecture_adapter import dependency_check, evaluate, run
 from architrave_runtime import normalize_work_packet
 
 
@@ -356,6 +357,70 @@ class ArchitectureTests(unittest.TestCase):
         self.assertEqual("pass", dependency_check(self.repo, declaration, TOOLS["checker"])["status"])
         source.write_text(original + "\nfrom . import notifications\n")
         self.assertEqual("violation", dependency_check(self.repo, declaration, TOOLS["checker"])["status"])
+
+    def test_long_command_has_no_implicit_deadline(self):
+        workload = """
+import json
+import time
+from exercise import exercise
+start = time.monotonic()
+iterations = 0
+while time.monotonic() - start <= 61:
+    observed = exercise()
+    assert observed["status"] == "pass" and len(observed["checks"]) == 9, observed
+    iterations += 1
+print(json.dumps({"iterations": iterations, "seconds": time.monotonic() - start, "observed": observed}))
+"""
+        result = run([sys.executable, "-c", workload], self.repo)
+        self.assertEqual(0, result.returncode, result.stderr)
+        observed = json.loads(result.stdout)
+        self.assertGreater(observed["seconds"], 60)
+        self.assertGreater(observed["iterations"], 1)
+        self.assertEqual("pass", observed["observed"]["status"])
+
+    def test_checker_command_error_retains_packet_and_independent_claims(self):
+        checker = str(self.repo / "missing-lint-imports")
+        result = self.check(checker=checker, execute_behavior=True)
+        self.assertEqual("not verified", self.status(result, "dependencyConformance"))
+        detail = result["claims"]["dependencyConformance"]["checks"][0]
+        self.assertEqual(checker, detail["checker"]["executable"])
+        self.assertEqual("api-boundary", detail["checker"]["contract"])
+        self.assertTrue(detail["checker"]["configDigest"])
+        self.assertIn("resource_app/api.py", detail["scope"]["files"])
+        self.assertEqual([checker, "--version"], detail["command"])
+        self.assertEqual("synthetic-resource-behavior", result["workPacket"]["taskId"])
+        self.assertTrue(result["identity"]["manifest"]["workspace.dsl"])
+        for name in ("modelValidity", "bindings", "contractCompatibility", "integratedBehavior"):
+            self.assertEqual("pass", self.status(result, name), result["claims"][name])
+
+    def test_parser_command_error_retains_known_parser_identity(self):
+        java = str(self.repo / "missing-java")
+        result = self.check(java=java)
+        self.assertEqual("not verified", self.status(result, "modelValidity"))
+        parser = result["claims"]["modelValidity"]["checker"]
+        self.assertEqual(java, parser["java"])
+        self.assertTrue(parser["helper"])
+        self.assertIn("structurizr-dsl-5.0.2.jar", parser["libraries"])
+        self.assertEqual([java, "-version"], result["claims"]["modelValidity"]["command"])
+        self.assertTrue(result["identity"]["manifest"]["workspace.dsl"])
+        observation = result["claims"]["contractCompatibility"]["observations"]
+        self.assertEqual("pass", observation["status"])
+
+    def test_unavailable_git_retains_content_identity_and_check_results(self):
+        environment = dict(os.environ, PATH="")
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "harness/architecture_adapter.py"), "verify",
+             "--repo", str(self.repo), "--artifact", "architecture.json",
+             "--java", TOOLS["java"], "--structurizr-lib", str(TOOLS["libraries"]),
+             "--import-linter", TOOLS["checker"], "--execute-behavior"],
+            env=environment, capture_output=True, text=True,
+        )
+        self.assertEqual(0, result.returncode, result.stderr)
+        packet = json.loads(result.stdout)
+        self.assertIsNone(packet["identity"]["base"])
+        self.assertEqual("not verified", packet["identity"]["baseObservation"]["status"])
+        self.assertTrue(packet["identity"]["candidate"])
+        self.assertEqual("pass", packet["claims"]["integratedBehavior"]["status"])
 
     def test_malformed_artifact_fails_explicitly_before_tools(self):
         artifact = self.artifact()

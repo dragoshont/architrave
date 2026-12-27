@@ -125,7 +125,17 @@ def aggregate(results: list[dict[str, Any]], reason: str) -> dict[str, Any]:
 def run(command: list[str], cwd: Path, *, text: str | None = None,
         env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     return subprocess.run(command, cwd=cwd, input=text, text=True, capture_output=True,
-                          timeout=60, env=env, check=False)
+                          env=env, check=False)
+
+
+def command_failure(command: list[str], error: OSError | subprocess.TimeoutExpired,
+                    **details: Any) -> dict[str, Any]:
+    if isinstance(error, subprocess.TimeoutExpired):
+        output = "".join(value.decode("utf-8", errors="replace") if isinstance(value, bytes) else value or ""
+                         for value in (error.stdout, error.stderr))
+        return claim("not verified", str(error), command=command, timedOut=True,
+                     timeoutSeconds=error.timeout, output=output[-16384:], **details)
+    return claim("not verified", str(error), command=command, **details)
 
 
 def parse_model(repo: Path, source: str, java: str | None,
@@ -149,16 +159,20 @@ def parse_model(repo: Path, source: str, java: str | None,
     jars = sorted(libraries.glob("*.jar"))
     parser["libraries"] = {path.name: file_digest(path) for path in jars}
     parser["java"] = java
-    version = run([java, "-version"], repo)
-    if version.returncode:
-        return claim("not verified", "Java executable did not report its version", checker=parser,
-                     output=version.stderr[-4096:]), {}
-    parser["runtime"] = (version.stderr or version.stdout).strip()
-    with tempfile.TemporaryDirectory(prefix="architrave-structurizr-") as temporary:
-        result = run([java, "-cp", os.pathsep.join(str(path.resolve()) for path in jars),
-                      str(Path(__file__).with_name("StructurizrIndex.java"))],
-                     Path(temporary), text=text,
-                     env={"PATH": os.defpath, "LANG": "C.UTF-8"})
+    command = [java, "-version"]
+    try:
+        version = run(command, repo)
+        if version.returncode:
+            return claim("not verified", "Java executable did not report its version", checker=parser,
+                         command=command, exitCode=version.returncode, output=version.stderr[-4096:]), {}
+        parser["runtime"] = (version.stderr or version.stdout).strip()
+        command = [java, "-cp", os.pathsep.join(str(path.resolve()) for path in jars),
+                   str(Path(__file__).with_name("StructurizrIndex.java"))]
+        with tempfile.TemporaryDirectory(prefix="architrave-structurizr-") as temporary:
+            result = run(command, Path(temporary), text=text,
+                         env={"PATH": os.defpath, "LANG": "C.UTF-8"})
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return command_failure(command, exc, checker=parser, scope=source), {}
     if result.returncode:
         return claim("not verified", "real restricted parser rejected the input or could not execute",
                      checker=parser, output=(result.stderr + result.stdout)[-8192:]), {}
@@ -300,15 +314,19 @@ def dependency_check(repo: Path, declaration: dict[str, Any], checker: str | Non
     if not checker:
         return claim("not verified", "real Import Linter executable is unavailable; no fallback", **details)
     environment = {key: value for key, value in os.environ.items() if key not in {"PYTHONPATH", "PYTHONHOME"}}
-    version = run([checker, "--version"], repo, env=environment)
-    reported = (version.stdout + version.stderr).strip()
-    identity["reportedVersion"] = reported
     identity["executable"] = checker
-    if version.returncode or not re.search(rf"\b{re.escape(CHECKER_VERSION)}(?![\d.])", reported):
-        return claim("not verified", "unavailable or unqualified Import Linter version", **details)
-    result = run([checker, str(local_path(repo, declaration["config"])), "--contract",
-                  declaration["contract"], "--no-cache", "--no-logo"], repo,
-                 env=environment)
+    command = [checker, "--version"]
+    try:
+        version = run(command, repo, env=environment)
+        reported = (version.stdout + version.stderr).strip()
+        identity["reportedVersion"] = reported
+        if version.returncode or not re.search(rf"\b{re.escape(CHECKER_VERSION)}(?![\d.])", reported):
+            return claim("not verified", "unavailable or unqualified Import Linter version", **details)
+        command = [checker, str(local_path(repo, declaration["config"])), "--contract",
+                   declaration["contract"], "--no-cache", "--no-logo"]
+        result = run(command, repo, env=environment)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return command_failure(command, exc, **details)
     output = (result.stdout + result.stderr)[-16384:]
     details.update(command=result.args, exitCode=result.returncode, output=output)
     if result.returncode == 0 and re.search(r"\b1 kept, 0 broken\b", output):
@@ -393,11 +411,23 @@ def source_identity(repo: Path, artifact_path: str, artifact: dict[str, Any]) ->
         paths.add(artifact["behaviorScript"])
     manifest = {path: file_digest(local_path(repo, path)) if local_path(repo, path).is_file() else None
                 for path in sorted(paths)}
-    git = run(["git", "rev-parse", "HEAD"], repo)
-    return {"candidate": digest(manifest), "source": file_digest(local_path(repo, artifact_path)),
-            "repository": str(repo), "base": git.stdout.strip() if git.returncode == 0 else None,
-            "model": manifest.get(artifact["model"]["path"]), "modelEdition": artifact["model"]["edition"],
-            "check_inputs": digest(manifest), "manifest": manifest}
+    identity: dict[str, Any] = {
+        "candidate": digest(manifest), "source": file_digest(local_path(repo, artifact_path)),
+        "repository": str(repo), "base": None,
+        "model": manifest.get(artifact["model"]["path"]), "modelEdition": artifact["model"]["edition"],
+        "check_inputs": digest(manifest), "manifest": manifest,
+    }
+    command = ["git", "rev-parse", "HEAD"]
+    try:
+        git = run(command, repo)
+        if git.returncode == 0:
+            identity["base"] = git.stdout.strip()
+        else:
+            identity["baseObservation"] = claim("not verified", "Git base is unavailable", command=command,
+                                                exitCode=git.returncode, output=git.stderr[-4096:])
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        identity["baseObservation"] = command_failure(command, exc)
+    return identity
 
 
 def work_packet(artifact_path: str, artifact: dict[str, Any]) -> dict[str, Any]:
@@ -481,21 +511,25 @@ def evaluate(repo: Path, artifact_path: str | None, *, java: str | None = None,
             behavior = claim("not verified", "governing model and source bindings must be available before behavior execution")
         else:
             command = [sys.executable, str(local_path(repo, script))]
-            result = run(command, repo)
             try:
-                observed = json.loads(result.stdout)
-                if observed.get("status") not in {"pass", "violation"} or not observed.get("checks"):
-                    raise ArchitectureError("behavior script did not report evaluated checks")
-                behavior = claim(observed["status"] if result.returncode in (0, 1) else "not verified",
-                                 "trusted local fixture execution; not live host/product acceptance",
-                                 command=command, exitCode=result.returncode, observed=observed,
-                                 output=result.stderr[-4096:])
-                if result.returncode != (0 if observed["status"] == "pass" else 1):
-                    behavior["status"] = "not verified"
-                    behavior["reason"] = "behavior output and exit status disagree"
-            except (ArchitectureError, json.JSONDecodeError, AttributeError) as exc:
-                behavior = claim("not verified", str(exc), command=command, exitCode=result.returncode,
-                                 output=(result.stdout + result.stderr)[-8192:])
+                result = run(command, repo)
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                behavior = command_failure(command, exc, scope=script)
+            else:
+                try:
+                    observed = json.loads(result.stdout)
+                    if observed.get("status") not in {"pass", "violation"} or not observed.get("checks"):
+                        raise ArchitectureError("behavior script did not report evaluated checks")
+                    behavior = claim(observed["status"] if result.returncode in (0, 1) else "not verified",
+                                     "trusted local fixture execution; not live host/product acceptance",
+                                     command=command, exitCode=result.returncode, observed=observed,
+                                     output=result.stderr[-4096:])
+                    if result.returncode != (0 if observed["status"] == "pass" else 1):
+                        behavior["status"] = "not verified"
+                        behavior["reason"] = "behavior output and exit status disagree"
+                except (ArchitectureError, json.JSONDecodeError, AttributeError) as exc:
+                    behavior = claim("not verified", str(exc), command=command, exitCode=result.returncode,
+                                     output=(result.stdout + result.stderr)[-8192:])
     current = source_identity(repo, artifact_path, artifact)
     claims = {"modelValidity": validity, "bindings": bound, "dependencyConformance": conformance,
               "contractCompatibility": compatible, "integratedBehavior": behavior}
