@@ -325,8 +325,10 @@ def validate(state: dict) -> None:
                     "CHECK", "comparable checks need name/environment and an exact checked attempt/identity")
         if "finalization" in row:
             final = row["finalization"]
-            keys(final, {"outcome", "reference", "observed_at"})
-            require(final["outcome"] in {"completed", "failed"} and text(final["reference"])
+            keys(final, {"outcome", "reference", "observed_at"}, {"reason"})
+            require(final["outcome"] in {"completed", "failed", "unobserved"} and text(final["reference"])
+                    and (final["outcome"] == "unobserved") == ("reason" in final)
+                    and ("reason" not in final or text(final["reason"]))
                     and final["reference"] != row["artifact"] and timestamp(final["observed_at"])
                     and "check" in row and "carried_from" not in row,
                     "FINALIZATION", "teardown acknowledgement needs its own reference, outcome and time on an actual check")
@@ -572,29 +574,49 @@ def superseded_evidence(state: dict) -> set:
 
 def actual_status(proof: dict) -> str:
     """Derived run status; a body result qualifies only with full check identity and its own teardown acknowledgement."""
+    return actual_judgement(proof)[0]
+
+
+def actual_judgement(proof: dict) -> tuple[str, str | None]:
+    """(status, reason); the reason says why a recorded pass does not qualify yet."""
     if proof["result"] == "fail" or "check" not in proof:
-        return proof["result"]
+        return proof["result"], None
     final = proof.get("finalization")
     if final is not None and final["outcome"] == "failed":
-        return "fail"
+        return "fail", None
     if proof["result"] != "pass":
-        return proof["result"]
-    if not CHECK_REUSE <= set(proof["check"]):
-        return "held"  # partial identity is never qualified
-    return "unfinalized" if final is None else "pass"
+        return proof["result"], None
+    present = CHECK_REUSE & set(proof["check"])
+    if final is None and not present:
+        return "unfinalized", ("legacy check: recorded without reuse identity or teardown acknowledgement; "
+                               "its recorded pass is retained but does not qualify; rerun with gate_runner --evidence")
+    if present != CHECK_REUSE:
+        return "held", "partial check identity; missing " + ", ".join(sorted(CHECK_REUSE - present))
+    if final is None:
+        return "unfinalized", "teardown not acknowledged yet; finalize_evidence with the observed teardown or rerun"
+    if final["outcome"] == "unobserved":
+        return "unfinalized", ("teardown unobserved: " + final["reason"]
+                               + "; qualify with a run whose teardown is observed")
+    return "pass", None
 
 
 def proof_status(state: dict, proof: dict, superseded: set) -> str:
+    return proof_judgement(state, proof, superseded)[0]
+
+
+def proof_judgement(state: dict, proof: dict, superseded: set) -> tuple[str, str | None]:
     if "carried_from" not in proof:
-        return actual_status(proof)
+        return actual_judgement(proof)
     origin = state["evidence"][proof["carried_from"]]
     if origin["id"] in superseded or evidence_applicability(state, origin) != "current":
-        return "held"
+        return "held", "carried origin is superseded or no longer current"
     # Disputed origins hold the carried copy; later origin-subject runs are never reclassified.
     key = check_key(origin)
     peers = [p for p in state["evidence"].values() if "carried_from" not in p and p["id"] not in superseded
              and p.get("attempt_id") == origin["attempt_id"] and check_key(p) == key]
-    return proof["result"] if {actual_status(p) for p in peers} == {proof["result"]} else "held"
+    if {actual_status(p) for p in peers} == {proof["result"]}:
+        return proof["result"], None
+    return "held", "carried origin is disputed by another run of the same check"
 
 
 def qualification(state: dict, cid: str, aid: str | None, *, selected_checks: list | None = None) -> dict:
@@ -610,13 +632,15 @@ def qualification(state: dict, cid: str, aid: str | None, *, selected_checks: li
             groups.setdefault(check_key(proof), []).append(proof)
     checks = []
     for key, proofs in sorted(groups.items()):
-        derived = {p["id"]: proof_status(state, p, superseded) for p in proofs}
+        judged = {p["id"]: proof_judgement(state, p, superseded) for p in proofs}
+        derived = {eid: status for eid, (status, _) in judged.items()}
         results = set(derived.values())
         status = ("conflict" if {"pass", "fail"} <= results else "fail" if "fail" in results
                   else "unavailable" if "check" not in proofs[0] else "held" if "held" in results
                   else "unknown" if "unknown" in results else "unfinalized" if "unfinalized" in results else "pass")
         checks.append(dict(key=key, check=proofs[0].get("check"), status=status,
-                           evidence_ids=sorted(p["id"] for p in proofs), proof_status=dict(sorted(derived.items()))))
+                           evidence_ids=sorted(p["id"] for p in proofs), proof_status=dict(sorted(derived.items())),
+                           reasons={eid: reason for eid, (_, reason) in sorted(judged.items()) if reason}))
     statuses = {c["status"] for c in checks}
     status = next((v for v in ("conflict", "fail", "unavailable", "held", "unknown", "unfinalized", "pass")
                    if v in statuses), "unavailable")
@@ -1106,12 +1130,13 @@ class StateStore:
                         "CARRY", "affected, disputed, superseded, partial or unfinalized evidence is held, not carried")
             s["evidence"][p["id"]] = copy.deepcopy(p)
         elif op == "finalize_evidence":
-            keys(p, {"evidence_id", "outcome", "reference", "observed_at"})
+            keys(p, {"evidence_id", "outcome", "reference", "observed_at"}, {"reason"})
             row = s["evidence"].get(p["evidence_id"])
             require(row is not None, "REFERENCE", "unknown evidence")
+            require(worker is None or "attempt_id" in row, "ROLE", "workers finalize only evidence bound to their own attempt")
             if "attempt_id" in row:
                 attempt(row["attempt_id"])
-            final = {k: p[k] for k in ("outcome", "reference", "observed_at")}
+            final = {k: p[k] for k in ("outcome", "reference", "observed_at", "reason") if k in p}
             require(row.get("finalization", final) == final, "FINALIZED",
                     "teardown acknowledgement is immutable; record a new run instead")
             row["finalization"] = final
