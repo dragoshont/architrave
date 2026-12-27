@@ -303,15 +303,21 @@ or authenticate it. The gate runner computes it (below).
 `--evidence <file> [--scope focused|integrated]` (default `focused`). On POSIX
 each recipe then runs in its own process group with stdin from `/dev/null`.
 SIGINT, SIGTERM and SIGHUP received by the gate (including a host stopping the
-gate's process group) are forwarded to the recipe group; the gate waits until
-that group is empty, writes no receipt and exits with the same signal status.
-After the recipe exits, an empty group is teardown `completed`; any remaining
-member makes the recipe FAIL with teardown `failed` (no processes are killed).
+gate's process group) are forwarded to the recipe group. Only after explicit
+cancellation, the group has a one-second cleanup grace; any members still in
+that gate-created group then receive SIGKILL. The gate reaps its child and waits
+until the group is empty, writes no receipt and exits with the original signal
+status. Later signals are forwarded but do not restart the grace or replace
+that status. This is cancellation cleanup, not a recipe runtime limit or stall
+detector; uncancelled recipes have no elapsed-time cutoff.
+After an uncancelled recipe exits, an empty group is teardown `completed`; any
+remaining member makes the recipe FAIL with teardown `failed` (no processes are killed).
 `completed` observes only the original process group: a descendant that leaves
 it (`setsid`, its own process group or a double fork into another session) is
-not seen, so it can outlive a `completed` receipt. Elsewhere, including native
-Windows, teardown is `unobserved`: the receipt carries a `finalization` with
-outcome `unobserved` and a platform reason, so the check stays `unfinalized`
+not seen, so it can outlive a `completed` receipt or cancellation cleanup. A
+direct SIGKILL of the gate cannot be handled or forwarded. Elsewhere, including
+native Windows, teardown is `unobserved`: the receipt carries a `finalization`
+with outcome `unobserved` and a platform reason, so the check stays `unfinalized`
 there; Windows teardown observation is not implemented or claimed. Each receipt
 row gives `result`, `artifact` (output digest),
 `check` (gate name, selector, environment, scope, config digest of
@@ -337,8 +343,9 @@ Statuses are ordered `conflict`, `fail`, `unavailable`, `held`, `unknown`,
 `unfinalized`, `pass`; each check lists per-evidence `proof_status`. Scope is
 part of comparable identity, so a focused check never merges with an integrated
 one. For an `integration` criterion, a passing result without an `integrated`
-check is `unavailable`. No elapsed-time cutoff, check skip or second ledger is
-introduced; resource policy and stored evidence remain unchanged.
+check is `unavailable`. No elapsed-time cutoff for uncancelled recipes, check
+skip or second ledger is introduced; resource policy and stored evidence remain
+unchanged.
 
 ### Filesystem-aware ownership
 
