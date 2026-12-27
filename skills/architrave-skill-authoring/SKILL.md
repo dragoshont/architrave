@@ -22,7 +22,11 @@ format and packaging contract before writing.
 - Route skill changes through `python3 harness/improvement.py propose --kind skill`
   with a source lesson or failure fingerprint, target, summary, and before/after
   eval commands. Run `check <id> --phase before` before editing, then
-  `check <id> --phase after`; a human uses `approve <id> --by <human>` before merge.
+  `check <id> --phase after`. `approve <id>` prints the bound
+  `ARCHITRAVE-IMPROVEMENT-APPROVAL v1` statement without approving. Before merge,
+  record approval with `approve <id> --session-id <session-id> --owner-event <event-id>`,
+  pointing to a direct original owner message that exactly matches that statement.
+  `--by` and `--owner-approved` cannot authorize approval.
   Evaluate representative trigger/non-trigger cases and task outcomes, not just
   wording. If already vendored, `skill-creator` and `writing-skills` can supply
   eval methods; do not install them just for this step. Prefer improving or

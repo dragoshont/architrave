@@ -857,7 +857,7 @@ Everything Architrave ships, grouped by area. Paths point at the source of truth
 
 ### Learning and self-improvement
 - Four memory stores with a candidate-lesson queue and provenance-preserving proposals; automatic promotion is refused, and application remains an owner-authorized source edit — `knowledge/learning-loop.md`, `harness/improvement.py promote-lesson`.
-- Executable-first promotion, improvement proposals approved only with before/after evidence and a human, and a harness pruning review per model release — `harness/improvement.py`, `knowledge/learning-loop.md`.
+- Executable-first promotion and per-model harness pruning review. Improvement approval requires before/after evidence and an exact original owner approval event (`approve <id> --session-id <session-id> --owner-event <event-id>`); the after check is rerun before recording approval — `harness/improvement.py`, `knowledge/learning-loop.md`.
 - Stale-fact guards: deterministic link checks, semantic review of prose claims and exact-line `UNVALIDATED:` marking — `harness/architrave_cli.py mark-stale-learning`, `harness/architrave_cli.py semantic-learning-review`.
 - Learning validation with a secret scan — `harness/validate_learning.py`.
 

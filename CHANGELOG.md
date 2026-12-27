@@ -5,6 +5,15 @@ All notable changes to **Architrave** are documented here. This project follows
 Releases at or before **v0.8.12** are on the
 [GitHub Releases](https://github.com/dragoshont/architrave/releases) page.
 
+## Unreleased
+
+### Changed
+
+- Improvement approval requires `--session-id` and `--owner-event` identifying
+  a direct original owner message exactly matching the printed
+  `ARCHITRAVE-IMPROVEMENT-APPROVAL v1` statement. `--by` and `--owner-approved`
+  no longer authorize approval; the bound after check is rerun before recording it.
+
 ## 1.2.2 (2026-11-12)
 
 ### Fixed
