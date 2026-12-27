@@ -142,9 +142,13 @@ The analysis is a JSON object with exactly these fields:
 Each goal has exactly `session`, `owner_event`, `goal`, `status`, `evidence`,
 `events`. Status is `delivered`, `partial`, `not-delivered` or `unverified`.
 `events` is a nonempty list of packet event IDs in that same session.
-`owner_event` must name an attributable original owner message. Automated
-reminders and cross-session instructions are not new owner goals. If none
-can be attributed, return no goal claims and explicitly explain the gap.
+`owner_event` must name an attributable original owner message, or a
+verified coordinator relay of the owner's quoted words
+(see [delivery-authenticity.md](delivery-authenticity.md)). For a relay, the
+packet excerpt holds only those owner passages, not the coordinator's text.
+Automated reminders and unverifiable cross-session instructions are not new
+owner goals. If none can be attributed, return no goal claims and explicitly
+explain the gap.
 At least one assessment per message is structurally checked; exhaustive
 coverage of several goals inside one message is the reviewer's responsibility.
 

@@ -23,9 +23,6 @@ SCHEMA = "architrave.delivery.v1"
 MAX_JSON = 16 * 1024 * 1024
 READ_ONLY_FOLLOWUP = "Read-only follow-up (no new delivery acceptance): "
 UNRELATED_FOLLOWUP = "Unrelated follow-up (prior scope remains NOT DELIVERED): "
-IMAGE_REMINDER = ("<system_reminder>\n"
-                  "The user mentioned images and they have been attached to this message in the order they were mentioned.\n"
-                  "</system_reminder>")
 
 
 def session_report_path(session_id: str) -> Path:
@@ -170,12 +167,132 @@ def caller_repository(path: Path) -> Path | None:
     raise ValueError("git rev-parse failed: " + error)
 
 
-def owner_reference(event_id: str, log: list[dict]) -> dict:
+RELAY_TOOLS = {"create_session": "kickoff", "send_session_message": "message"}
+RELAY_HEADER = re.compile(r"\A(?:<current_datetime>[^<\n]*</current_datetime>\s*)?"
+                          r"<cross_session_message>\n(.*?)\n</cross_session_message>", re.S)
+RELAY_SOURCE = re.compile(r"agent-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})")
+QUOTED = re.compile(r"\u201c([^\u201c\u201d]+)\u201d|\"([^\"\n]+)\"")
+MIN_QUOTE_WORDS = 4
+RELAY_UNSUPPORTED = ("relayed owner direction is not verifiable: {}. Quote the owner's own words "
+                     "verbatim in the delegation, or bring only a genuinely new decision to the owner; "
+                     "no host permission is implied")
+
+
+def _words(text: str) -> str:
+    return " ".join(text.split())
+
+
+def owner_quotes(text: str) -> list[str]:
+    """Quoted passages of at least MIN_QUOTE_WORDS words; backtick literals are not quotes."""
+    found = []
+    for match in QUOTED.finditer(text):
+        quote = _words(match.group(1) or match.group(2))
+        if len(quote.split()) >= MIN_QUOTE_WORDS and quote not in found:
+            found.append(quote)
+    return found
+
+
+def resolve_owner_quotes(text: str, log: list[dict], before: datetime) -> tuple[list[dict], list[str]]:
+    """Bind every quoted passage to a direct owner message sent no later than ``before``.
+
+    A passage the owner never wrote (paraphrase, assistant scope, pasted approval
+    claim, a later or system message) fails closed; it is never partial authority.
+    """
+    quotes = owner_quotes(text)
+    if not quotes:
+        raise ValueError("it quotes no owner instruction (a summary or approval label is not the owner's words)")
+    owners = []
+    for event in log:
+        if event.get("type") != "user.message":
+            continue
+        try:
+            if timestamp(event.get("timestamp")) > before:
+                continue
+            reference = owner_reference(event["id"], log)
+        except (ValueError, KeyError, OSError):
+            continue
+        owners.append((timestamp(event["timestamp"]), reference, _words(event["data"]["content"])))
+    bound = {}
+    for quote in quotes:
+        hits = [(when, ref) for when, ref, words in owners if quote in words]
+        if not hits:
+            raise ValueError(f"\u201c{quote[:80]}\u201d is not in an earlier direct owner message")
+        # Identical owner wording repeated in several messages binds the latest statement.
+        latest = max(hits, key=lambda item: item[0])[1]
+        bound[latest["event_id"]] = latest
+    return [bound[key] for key in sorted(bound)], quotes
+
+
+def relay_reference(event: dict) -> dict:
+    """Bind an agent-relayed message to the owner's own earlier words in the sender's log.
+
+    Supported seam: the host sets ``source: agent-<sender>`` and prefixes a
+    ``<cross_session_message>`` header naming the sender's delegation tool call.
+    The sender's local log must record that exact successful create_session or
+    send_session_message text, and each quoted passage must come from a direct
+    owner message in that log no later than the delegation. One hop only; the
+    relay grants intent scope, never host permission.
+    """
+    data = event["data"]
+    content = data.get("content")
+    try:
+        match = RELAY_SOURCE.fullmatch(str(data.get("source", "")))
+        if (not match or event.get("agentId") or data.get("parentToolCallId")
+                or not isinstance(content, str) or not content.strip()):
+            raise ValueError("the message is not a host-recorded relay from another session")
+        sender = match.group(1)
+        header = RELAY_HEADER.match(str(data.get("transformedContent", "")))
+        fields = dict(line.split(": ", 1) for line in (header.group(1).splitlines() if header else [])
+                      if ": " in line)
+        call = fields.get("source_tool_call_id", "")
+        if fields.get("from_session_id") != sender or not call.strip():
+            raise ValueError("the host relay header does not name the sender and its delegation call")
+        try:
+            sender_log = events(sender)
+        except (ValueError, OSError) as exc:
+            raise ValueError(f"the sender's session log is not available here ({exc})") from None
+        start, _ = tool_evidence(call, sender_log)
+        tool = start["data"].get("toolName")
+        arguments = start["data"].get("arguments")
+        sent = arguments.get(RELAY_TOOLS.get(tool, "")) if isinstance(arguments, dict) else None
+        if isinstance(sent, dict):
+            sent = sent.get("prompt")
+        if tool not in RELAY_TOOLS or sent != content:
+            raise ValueError("the relayed text differs from the sender's recorded delegation")
+        sent_at = timestamp(start.get("timestamp"))
+        if timestamp(event.get("timestamp")) < sent_at:
+            raise ValueError("the relay predates its recorded delegation")
+        owners, quotes = resolve_owner_quotes(content, sender_log, sent_at)
+    except ValueError as exc:
+        raise ValueError(RELAY_UNSUPPORTED.format(exc)) from None
+    value = {k: event.get(k) for k in ("id", "timestamp", "type")}
+    value["data"] = {k: data.get(k) for k in ("content", "source")}
+    return {"event_id": event["id"], "sha256": audit.digest(value),
+            "attachments": [item for owner in owners for item in owner["attachments"]],
+            "relay": {"session_id": sender, "tool_call_id": call, "tool": tool,
+                      "owner_requests": owners, "excerpts": quotes}}
+
+
+def owner_words(reference: dict, event: dict) -> str:
+    """The owner's own words behind a reference; a relay contributes only verified quotes."""
+    if "relay" in reference:
+        return "\n".join(reference["relay"]["excerpts"])
+    return event["data"]["content"]
+
+
+def owner_reference(event_id: str, log: list[dict], *, relay: bool = False) -> dict:
+    """Reference an original owner message; ``relay=True`` also accepts a verified relay.
+
+    The default stays strict for protected approvals that must come from the owner
+    in this session.
+    """
     matches = [e for e in log if e.get("id") == event_id]
     if len(matches) != 1:
         raise ValueError("original owner event is absent or ambiguous")
     event = matches[0]
     data = event["data"]
+    if relay and RELAY_SOURCE.fullmatch(str(data.get("source", ""))):
+        return relay_reference(event)
     content = data.get("content")
     if (event.get("type") != "user.message" or event.get("agentId")
             or data.get("parentToolCallId") or data.get("source") not in (None, "", "user", "human")
@@ -184,14 +301,12 @@ def owner_reference(event_id: str, log: list[dict]) -> dict:
         raise ValueError("event is not an attributable original owner instruction")
     transformed = str(data.get("transformedContent", ""))
     attachments = data.get("attachments") or []
-    if (isinstance(attachments, list)
-            and any(isinstance(item, dict) and item.get("type") == "file"
-                    and isinstance(item.get("mimeType"), str)
-                    and item["mimeType"].startswith("image/") for item in attachments)
-            and transformed.count(IMAGE_REMINDER) == 1):
-        transformed = transformed.replace(IMAGE_REMINDER, "", 1)
-    if any(marker in (content + transformed).lower()
-           for marker in ("<cross_session_message", "<system_notification", "<system_reminder")):
+    # The owner typed ``content``. The host appends its own notification/reminder
+    # blocks to ``transformedContent`` of genuine owner input; those are not bound,
+    # while a relay envelope there still marks a message from another session.
+    if (any(marker in content.lower()
+            for marker in ("<cross_session_message", "<system_notification", "<system_reminder"))
+            or "<cross_session_message" in transformed.lower()):
         raise ValueError("event is not an attributable original owner instruction")
     value = {k: event.get(k) for k in ("id", "timestamp", "type")}
     value["data"] = {k: data.get(k) for k in ("content", "source", "attachments")}
@@ -431,7 +546,7 @@ def check_report(root: Path, report: dict, *, require_review: bool = True) -> li
         if not isinstance(owners, list) or not owners:
             raise ValueError("original owner references are missing")
         for reference in owners:
-            if owner_reference(reference["event_id"], log) != reference:
+            if owner_reference(reference["event_id"], log, relay=True) != reference:
                 errors.append("original owner reference or attachment changed")
         anchors = report.get("owner_anchors")
         if anchors is not None and (not isinstance(anchors, dict) or set(anchors) != set(reqs)):
@@ -537,7 +652,7 @@ def terminal_errors(root: Path, report: dict) -> list[str]:
         if not report["owner_requests"]:
             raise ValueError("original owner references are missing")
         for reference in report["owner_requests"]:
-            if owner_reference(reference["event_id"], log) != reference:
+            if owner_reference(reference["event_id"], log, relay=True) != reference:
                 raise ValueError("terminal owner reference changed")
         for reference in report.get("references", []):
             verify_file(reference)
@@ -662,7 +777,7 @@ def newer_requests(report: dict, event_ids: list[str], log: list[dict]) -> list[
         raise ValueError("a newer original --request event is required")
     known = {r["event_id"] for r in report["owner_requests"]}
     cutoff = max(timestamp(e.get("timestamp")) for e in log if e.get("id") in known)
-    additions = [owner_reference(event_id, log) for event_id in event_ids]
+    additions = [owner_reference(event_id, log, relay=True) for event_id in event_ids]
     for reference in additions:
         event = next(e for e in log if e.get("id") == reference["event_id"])
         if reference["event_id"] in known or timestamp(event.get("timestamp")) <= cutoff:
@@ -676,11 +791,11 @@ def withdrawal_errors(root: Path, report: dict, *, fresh: bool = True) -> list[s
             raise ValueError("withdrawal repository/schema mismatch")
         reference = report["withdrawal"]["owner_request"]
         log = events(report["session_id"])
-        if owner_reference(reference["event_id"], log) != reference:
+        if owner_reference(reference["event_id"], log, relay=True) != reference:
             raise ValueError("withdrawal owner reference changed")
         event = next(e for e in log if e.get("id") == reference["event_id"])
         quote = report["withdrawal"]["quote"]
-        if not isinstance(quote, str) or not quote.strip() or quote not in event["data"]["content"]:
+        if not isinstance(quote, str) or not quote.strip() or quote not in owner_words(reference, event):
             raise ValueError("withdrawal quotation is not in the original owner instruction")
         if fresh:
             current = current_scan(root, report)
@@ -709,6 +824,41 @@ def write_report(path: Path, report: dict, *, create: bool = False) -> None:
         finally:
             if temporary.exists():
                 temporary.unlink()
+
+
+def relay_command(args) -> int:
+    """Read-only: does a relay (received, or a coordinator's draft) carry the owner's own words?"""
+    try:
+        sid = (args.session or os.environ.get("COPILOT_AGENT_SESSION_ID", "")).lower()
+        session_report_path(sid)
+        log = events(sid)
+        if bool(args.draft) == bool(args.request):
+            raise ValueError("--relay-check needs exactly one of --draft <file> or --request <relay-event-id>")
+        if args.draft:
+            text = Path(args.draft).read_text(encoding="utf-8-sig")
+            try:
+                owners, quotes = resolve_owner_quotes(text, log, datetime.now(timezone.utc))
+            except ValueError as exc:
+                raise ValueError(RELAY_UNSUPPORTED.format(exc)) from None
+        else:
+            if len(args.request) != 1:
+                raise ValueError("--relay-check verifies one --request at a time")
+            reference = owner_reference(args.request[0], log, relay=True)
+            relay = reference.get("relay")
+            if relay is None:
+                print("delivery-audit: OWNER direct original owner message in this session; "
+                      "no relay to verify and no host permission implied")
+                return 0
+            owners, quotes = relay["owner_requests"], relay["excerpts"]
+    except (ValueError, OSError, KeyError, TypeError, UnicodeError) as exc:
+        print(f"delivery-audit: BLOCK - {exc}", file=sys.stderr)
+        return 2
+    print(f"delivery-audit: RELAY-VERIFIED {len(quotes)} owner passage(s) from "
+          f"{', '.join(o['event_id'] for o in owners)}; unquoted text remains sender guidance; "
+          "host permissions are separate and unchanged")
+    for quote in quotes:
+        print(f"OWNER \u201c{quote}\u201d")
+    return 0
 
 
 def session_command(args) -> int:
@@ -749,7 +899,7 @@ def session_command(args) -> int:
                 "document_paths": args.document,
                 "source_paths": snapshot["source_paths"],
                 "original_requirements": snapshot["requirements"],
-                "owner_requests": [owner_reference(event_id, log) for event_id in args.request],
+                "owner_requests": [owner_reference(event_id, log, relay=True) for event_id in args.request],
                 "owner_anchors": {rid: list(args.request) for rid in reqs},
                 "board_owner_event_ids": list(args.request),
                 "references": [file_identity(Path(name)) for name in args.reference or []],
@@ -818,7 +968,7 @@ def session_command(args) -> int:
             if len(additions) != 1 or not isinstance(args.reason, str) or not args.reason.strip():
                 raise ValueError("--withdraw needs one newer --request and a verbatim --reason quotation")
             event = next(e for e in log if e.get("id") == additions[0]["event_id"])
-            if args.reason not in event["data"]["content"]:
+            if args.reason not in owner_words(additions[0], event):
                 raise ValueError("withdrawal reason must quote the original owner instruction")
             current = current_scan(root, report)
             prior_digest = report_digest(report)

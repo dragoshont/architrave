@@ -1,9 +1,14 @@
 # Delivery authenticity
 
-The current task workflow uses `tasks.md`. The SPEC/REQ completion barrier is
-retired; startup guidance and advisory loop detection remain. The commands below
-are legacy explicit opt-in checks, not prerequisites to close an ordinary turn.
-Retained pre-tool-use handlers leave old declarations untouched and return `{}`.
+Ordinary work uses canonical lifecycle state: `.architrave/state.yaml`, kept
+through `python harness/architrave_cli.py state` (see
+[lifecycle-state.md](lifecycle-state.md)). Without selected state, an existing
+`tasks.md` is a one-time migration input, not a competing authority. The
+SPEC/REQ completion barrier is retired. Startup guidance and advisory loop
+detection remain; retained pre-tool-use handlers leave old declarations
+untouched and return `{}`. Everything below the next section is a **legacy
+explicit opt-in** check for a session that chooses to declare REQ delivery. It
+is not a prerequisite for closing an ordinary turn.
 
 The owner's requested outcome is the acceptance target. Working UI, storage or
 orchestration is not evidence that an unexecuted provider worked. A test-only
@@ -13,11 +18,12 @@ that outcome.
 ## Small default, on-demand detail
 
 The plugin's small session bootstrap points to the lead skill; it does not
-inject every role or policy. Non-trivial work declares its REQs and original
-owner references, starts one scoped program board and opens/reads the browser
-canvas before implementation. Read-only questions and trivial edits do not
-need this lifecycle. Assigned children follow their parent scope, not a second
-supervisor.
+inject every role or policy. Non-trivial work uses the selected lifecycle
+state and its optional board. It does not need a REQ declaration. Read-only
+questions and trivial edits need neither. Assigned children follow their
+parent scope and board, not a second supervisor. Only a session that opts into
+the legacy delivery audit declares REQs and original owner references and
+opens/reads the browser canvas board described below.
 
 The detailed rules live in `knowledge/execution-policy.md` and the review rubric.
 New fixtures, fakes, mocks, stubs, canned/replayed provider results and
@@ -42,9 +48,63 @@ original image/design file whose identity must survive the work. File
 attachments on the referenced owner events are also bound automatically.
 The host event must be an attributable original owner message, not an
 agent-originated `user.message`, system notification or continuation reminder.
-The host's standard image-attachment reminder is allowed only with an attached
-image; the original owner message and attached file identities remain bound.
+The owner's typed `content` is bound and must not contain host/relay markup.
+The host appends its own notification/reminder blocks to `transformedContent`
+of genuine owner input. Those blocks are neither bound nor rejected, but a
+`<cross_session_message>` envelope there still marks a message from another
+session. File attachments on the original owner message remain bound.
 No private message contents are copied into source control.
+
+### Owner direction carried from a coordinator
+
+A delegated session can cite the coordinator's kickoff or follow-up message as
+`--request` when the owner's own words can be traced through the actual
+supported Copilot relay. It is verified, not trusted, and only when all of
+these hold:
+
+1. The host recorded the event with `source: agent-<sender-session-uuid>` and
+   prefixed `transformedContent` with a `<cross_session_message>` header. That
+   header must name the same sender and its `source_tool_call_id`.
+2. The sender's local `events.jsonl` has exactly one successful
+   `create_session` (kickoff prompt) or `send_session_message` call with that
+   ID, and its text is byte-identical to the relayed content.
+3. Each passage in curly or straight double quotes of four or more words
+   appears verbatim (whitespace-normalized) in a direct owner message in the
+   sender's log no later than that call. Identical owner wording repeated
+   across messages binds the latest such statement. One hop only.
+
+The reference binds the relay event, the sender call and the owner references
+(including their attachments). Only the quoted owner passages are owner
+authority. Unquoted coordinator text stays sender guidance. Any unresolved
+quote fails the whole reference, as do a paraphrase, a pasted "the user
+approved" claim, assistant-authored scope, a later or system message, a
+duplicate owner or call ID, altered relay text, a forged header and an
+unavailable sender log (for example a cloud or remote coordinator).
+Coordinators should put non-owner literals in backticks, not quotes.
+A withdrawal through a relay must quote those verified passages.
+
+Relay acceptance is opt-in per consumer. Delivery declarations, checks,
+amendments, withdrawals, pauses and `session-audit` use it. Protected
+approvals such as learning policy changes keep the strict same-session owner
+rule. A verified relay carries intent scope only: it never grants, implies or
+replaces a host permission. A host approval prompt or denial stays binding.
+This check also does not detect semantic revocation by a later owner message;
+the independent reviewer compares newer owner direction.
+
+Check transfer early with the read-only command (exit 0 verified, 2 blocked):
+
+```text
+python <kit>/gates/gate_runner.py delivery-audit --relay-check --session <coordinator-uuid> --draft <draft-delegation.txt>
+python <kit>/gates/gate_runner.py delivery-audit --relay-check --session <child-uuid> --request <relayed-event-id>
+```
+
+The coordinator runs the draft form before promising delegated execution. When
+it blocks, the coordinator states that one limitation in plain language. It
+quotes the owner's words, or it asks the owner only for a genuinely new
+decision. It does not ask the owner to repeat an unchanged one. The child's
+form reports which owner passages it actually carries. Generic
+`deliver-scoped-change` guidance is independent of this check and of
+Architrave installation.
 
 New declarations require explicit repository-relative source/dependency paths.
 Files and bounded directories are supported; directory contents include
