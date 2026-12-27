@@ -5,9 +5,10 @@
 Architrave is a lean, multi-agent engineering orchestration framework that
 coordinates research, decisions, implementation and adversarial review across
 persistent sessions and multiple repositories, maintaining evidence and
-accountability from initial investigation to verified delivery. It runs as a
-plugin for Copilot, Claude Code, Codex and OpenCode, and uses the host's own
-sessions, tools and permissions rather than its own runtime.
+accountability from initial investigation to verified delivery. GitHub Copilot
+is the primary host. Claude Code and Codex have separate packages; OpenCode has
+an optional worker adapter, not a plugin. See [host boundaries](#host-boundaries)
+for what each integration does and what has actually been observed.
 
 Current structured work lives in **`.architrave/state.yaml`**, through
 `python harness/architrave_cli.py state`. The [lifecycle API](docs/lifecycle-state.md)
@@ -96,14 +97,12 @@ After verified completion, ordinary nonempty read-only replies need no special
 summary prefix. Recorded repository edits still require a newer owner-bound scope;
 active work and the exact first non-delivery termination keep their strict checks.
 
-**Historical legacy-run evidence.** In a live run on a multi-repository program,
-a coordinator committed the lane table, reused existing sessions, and
-dispatched lanes through the Copilot app. One child session delivered and
-passed independent review, and that whole chain is recorded in the program
-ledger. The gate caught a real file-ownership conflict and short session IDs.
-Two lanes could not run: a turn started by another session cannot show the
-owner a permission prompt. Sustained parallel delivery across many children
-(REQ-30/36) is **not yet proven**. Validation evidence is recorded per release; publication is explicit.
+**Historical legacy-run evidence.** The [2026-10-26 Ode record](SPEC.md#corrections)
+documents one Copilot app child delivery with independent review, followed by
+two small parallel interactive lanes with owner prompts and verified commits.
+Two earlier message-started lanes could not prompt the owner. That observed
+mode difference does not establish today's prompt routing, restart recovery or
+sustained parallel delivery. Validation evidence is recorded per release; publication is explicit.
 Check live workflow state rather than assuming repository automation is disabled.
 
 **1.0.6.** Clarifies the final handoff without changing the working loop:
@@ -313,16 +312,18 @@ worktrees and non-overlapping ownership. A brief assignment needs an objective,
 owned scope, relevant context, and expected result. Add acceptance checks,
 explicit budgets, and recovery detail when the task or risk needs them.
 Children return compact results, not their entire transcripts.
-The default is at most three active children, one level deep;
-`workers.maxParallel` raises it to at most twenty. The lifecycle coordinator
-owns the selected state and records bounded claims and scoped evidence through
-its API; children reuse that scope. For the explicit legacy requirements
-workflow, see [the committed ledger and handoff guide](docs/long-programs.md).
+The workflow defaults to at most three active children, one level deep;
+`workers.maxParallel` can raise the cap to twenty. Managed Run admission enforces
+its own bounds; this is not a global limit on host tools. The lifecycle
+coordinator owns the selected state and records bounded claims and scoped
+evidence through its API; children reuse that scope. For the explicit legacy
+requirements workflow, see [the committed ledger and handoff guide](docs/long-programs.md).
 
 On hosts with app-native session controls, the lead can create child sessions,
 send them instructions, receive results, and inspect their status. In the
-Copilot app, these use the host's `create_session`, `send_session_message`, and
-session-status tools; children can appear separately in the sidebar.
+Copilot app, visible coordinated sidebar sessions are the default for independent
+lanes and reviews when the host exposes them. They use the host's session creation,
+messaging and status tools, not the optional Run bridge.
 Children report back to the lead rather than spawning grandchildren.
 In a CLI, Architrave uses native subagents when available.
 Work that follows one continuous trace or touches the same files stays direct.
@@ -499,9 +500,9 @@ copyright stays with the original authors.
 | `skill-creator` | Create skills, run evals and benchmarks, and tune descriptions. | [anthropics/skills](https://github.com/anthropics/skills) @ `dbd4588` | Apache-2.0, © Anthropic |
 | `webapp-testing` | Test local web apps end to end with Playwright. | [anthropics/skills](https://github.com/anthropics/skills) @ `dbd4588` | Apache-2.0, © Anthropic |
 
-Where these overlap with Architrave, the Architrave contract and the configured
-gates take precedence. For example, the `requirements` gate decides "done", and
-the child cap applies to subagent dispatch. Anthropic's document skills
+Where these overlap with Architrave, follow the selected workflow and its
+configured checks. The `requirements` gate applies to the explicit legacy
+workflow; it is not a default completion gate. Anthropic's document skills
 (docx/pdf/pptx/xlsx) are source-available rather than open source, so they are
 not bundled.
 
@@ -509,7 +510,8 @@ not bundled.
 
 Install Architrave in an agent client you already use.
 
-With **GitHub Copilot** (CLI, desktop app, or VS Code):
+With **GitHub Copilot CLI**, use the marketplace entry rather than a direct
+path/repository install:
 
 ```bash
 copilot plugin marketplace add dragoshont/architrave#v1.2.2
@@ -536,13 +538,13 @@ Windows, use the CLI bundled with the installed Codex app. Restart Codex after
 installation. The automatic read-loop detector is a Copilot hook, not a Codex
 runtime feature.
 
-Desktop plugin discovery is separate from CLI installation; see the
-[host support notes](docs/orchestration-audit.md).
+Desktop plugin discovery and execution are separate from CLI installation;
+see [host boundaries](#host-boundaries).
 
 Start a conversation in the host, select or invoke Architrave, and describe
 the change you want. Plugin-only use does not require modifying the target
-repository. The plugin adds Architrave's host-specific instructions and
-roles; it uses tools already available to the host.
+repository. Packages expose different combinations of instructions, skills
+and roles; they use tools already available to the host.
 
 In Copilot, the default agent can invoke the `/architrave` skill, or you can
 select the custom Architrave agent. The skill loads the same lead contract
@@ -592,7 +594,8 @@ either install command. Plugin skills stay in the plugin rather than being
 copied into the repository.
 
 For durable Copilot workers and source-bound native review, install the
-additional host bridge from the kit:
+additional host bridge from the kit. This is for explicit managed Runs, not
+ordinary Copilot sidebar delegation:
 
 ```bash
 python3 /path/to/architrave/tools/install_update.py native-host-install
@@ -657,12 +660,14 @@ claude plugin marketplace update architrave
 claude plugin update architrave@architrave
 ```
 
-Copilot sessions open during an update can retain the previous plugin path. If
-the host removes that version, the completion hook can fail (on Windows, with
-`os error 267`). Finish or safely pause work before updating, then restart
-affected sessions and verify that each has loaded the new version before
-retrying. Opening a restart control alone does not establish that it reloaded;
-do not disable the hook.
+Copilot sessions open during an update can retain the previous plugin path.
+Finish or safely pause work before updating, then start fresh sessions and
+verify the loaded skill, agent and hook paths and content identities. Read
+back the separately installed native bridge if used. An installed hash or
+restart request is not loaded-context evidence; in-place refresh remains
+[unqualified](https://github.com/dragoshont/architrave/issues/65). The installer
+handles the bridge separately; it is not the combined release refresh and
+readback procedure tracked in [#56](https://github.com/dragoshont/architrave/issues/56).
 Remove superseded Architrave registrations and cached directories only after
 the sessions using them have reloaded. Do not clear the whole Copilot cache or
 delete unrelated plugins or session history.
@@ -715,6 +720,36 @@ and interpreted.
 
 ## Host boundaries
 
+**Portable:** agent and skill text, knowledge packs and workflow guidance can
+be reused; discovery and execution vary by host. The Python [lifecycle API and
+CLI](docs/lifecycle-state.md) enforce state transitions, scoped claims and
+receipts on the selected snapshot. The Python gates enforce their configured
+checks when invoked. [Local execution evidence](docs/lifecycle-evidence.md)
+qualifies the tested commands, not embedding in every host. A recorded owner
+label, grant reference or receipt is not authenticated approval.
+
+**Host-owned:** session admission, actual subagent dispatch, tool permissions
+and owner questions/approvals (including `ask_user` where exposed) depend on
+the host. Architrave does not answer permission prompts or turn forwarded
+text into approval. Its scoped Run controls apply to managed operations only;
+they cannot police direct host tools or replace original owner-event provenance.
+
+| Host | Package and guidance | Host-specific behavior and qualification |
+| --- | --- | --- |
+| **Copilot CLI** | Primary package via [marketplace](.github/plugin/marketplace.json); CLI execution qualified only for the recorded trials. | [Copilot startup/read-loop hooks](hooks.json) are implemented for compatible events and advisory, never blocking. Native subagents are host tools, not app sidebar sessions. [macOS CLI trials](docs/domain-release-evidence.md#121-executed-host-experiments) used scoped host tool restrictions and observed interruption/resume, not owner-question/approval provenance or current hook loading. |
+| **Copilot app** | Primary desktop target; installed bytes do not prove loaded instructions. | Sidebar admission and results were observed in the [historical Ode run](SPEC.md#corrections). The separately installed [Run bridge](extensions/architrave-native/bridge.mjs) had a [Windows joined-host dispatch trial](docs/orchestration-audit.md#controlled-experiment-and-context-accounting); its admission controls do not cover sidebar or direct dispatch. The [canvas extension](docs/route-ribbon.md#qualification-boundaries) had session-scoped observations, not fresh published activation. Current fresh-load/wake/restart, prompt provenance, [bridge failure recovery](https://github.com/dragoshont/architrave/issues/63), [prerelease loading](https://github.com/dragoshont/architrave/issues/64) and [in-place refresh](https://github.com/dragoshont/architrave/issues/65) remain unqualified by those observations. |
+| **VS Code** | Repo-local roles are installable. | Architrave hook execution and delegation are unqualified; no Copilot app sidebar/bridge support claim. |
+| **Claude Code** | [Marketplace package](.claude-plugin/marketplace.json): installable only for this support statement. | Native agent tools may be used when available; Architrave dispatch is unqualified. No Copilot hook, joined bridge or approval-provenance integration. |
+| **Codex CLI** | [Skills package](.codex-plugin/plugin.json) with [historical public install readback](https://github.com/dragoshont/architrave/commit/fdf35cdb7fe71359dff755f10d9758f6cf7dfa66); optional [project roles](.codex/config.toml) via `--codex`. | Role/skill/MCP wiring has [fixture coverage](scripts/test-codex-runtime.py); the optional `--live` path is not implied by it. Native agent routing and authorization are not qualified by installation. No Copilot hook or joined bridge. |
+| **Codex desktop / ChatGPT** | Skills and guidance only; [desktop installation was observed without execution](docs/orchestration-audit.md#publication-and-accepted-desktop-fallback). ChatGPT loading is unqualified. | No supported Architrave desktop or ChatGPT session/admission/approval adapter; no CLI-to-desktop parity claim. |
+| **OpenCode** | No plugin; [opt-in worker adapter](harness/opencode_host.py) for a running local server. | [One historical live worktree edit](docs/orchestration-audit.md#pi-and-opencode-comparison) qualifies only that candidate-return path. Recovery and permission handling are implemented but not live-qualified by that edit. Prompts remain with OpenCode; no Architrave hook or approval adapter. |
+| **Pi** | No package or supported worker adapter. | Portable materials may be used manually; host integration is unsupported. |
+
+No row qualifies every OS, release or permission scenario. The earlier
+[Windows checks](https://github.com/dragoshont/architrave/issues/58) and
+[macOS suite](https://github.com/dragoshont/architrave/issues/62) backlog items are
+not equivalent to live-host qualification.
+
 Plugin installation adds instructions, roles, and skills, not missing tools or
 MCP servers. Checks must be configured and invoked; Architrave does not intercept
 every host tool call. Worktrees and scope checks separate changes but are not an
@@ -737,8 +772,8 @@ Everything Architrave ships, grouped by area. Paths point at the source of truth
 
 ### Supervision and multi-session work
 - One lead owns integration; children get an objective, owned scope, task IDs and expected result, and return compact results — `agents/architrave.agent.md`, `knowledge/execution-policy.md`.
-- Child cap `workers.maxParallel` (default 3, up to 20), depth one, exclusive mutable ownership, enforced in the runtime and native dispatch — `harness/architrave_runtime.py`, `extensions/architrave-native/bridge.mjs`.
-- App-native child sessions in the Copilot app, native subagents in CLIs; never shells out to another agent harness — `harness/platform_launch.py`.
+- Managed admission enforces `workers.maxParallel` (default 3, up to 20) and exclusive mutable ownership. Depth one is workflow guidance outside managed dispatch, not a global host restriction — `harness/architrave_runtime.py`, `extensions/architrave-native/bridge.mjs`, `knowledge/execution-policy.md`.
+- Host-native sidebar sessions in the Copilot app; CLI delegation only where that host exposes a supported subagent tool. The shell-launch helper rejects launching an agent harness — `knowledge/execution-policy.md`, `harness/platform_launch.py`.
 - Component map: one writer per component repository, push only to its own repo, never upstream, service tests before UI tests — `gates/gate_runner.py components`, `kit/examples/coordination.architrave.json`.
 - Multi-repository lanes: native batch and Run claims are single-repository, so a program runs one writer session per component repository from one ledger; resolve each branch's effective push target before writing, confirm a child can run its commands and read its ledger before assigning it, and serialize heavy builds against the free-disk floor — `knowledge/execution-policy.md`.
 - Explicit legacy GHC coordination: the committed requirements lane table records REQ dependencies, claims and session identity; the host still owns session APIs.
@@ -795,9 +830,9 @@ Everything Architrave ships, grouped by area. Paths point at the source of truth
 - Route Ribbon canvas: route, blockers, children and evidence from canonical snapshots; Session companion: activity, model, effort and context usage — `docs/route-ribbon.md`, `harness/ribbon.py`.
 
 ### Install, update and hosts
-- Plugin for Copilot CLI/app, VS Code, Claude Code and Codex/ChatGPT; OpenCode host adapter — `plugin.json`, `.claude-plugin/`, `.codex-plugin/`, `harness/opencode_host.py`.
+- See [host boundaries](#host-boundaries) for packages, adapters and observed support.
 - Per-repository installer: `install`, `update`, `executor-install`, `native-host-install`, `canvas-install`, `companion-install`, `adoption-status`; atomic, hash-pinned, symlink-safe writes — `tools/install_update.py`.
-- Windows support through the same Python entrypoints.
+- The same Python entrypoints target native Windows; command and live-host evidence are qualified separately.
 - Codex project roles generated from the agents — `tools/codex-roles.py`, `.codex/agents/`.
 
 ### Benchmarks and research
