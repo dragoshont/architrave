@@ -145,8 +145,9 @@ Each goal has exactly `session`, `owner_event`, `goal`, `status`, `evidence`,
 `owner_event` must name an attributable original owner message, or a
 verified coordinator relay of complete owner sources
 (see [delivery-authenticity.md](delivery-authenticity.md)). For a relay, the
-packet excerpt holds only those cited owner messages or confirmed choices, plus
-binding canonical corrections, not the coordinator's text.
+packet excerpt holds only the cited owner messages and the owner's selected
+answers. It excludes the agent's questions and options, generated canonical
+notes and the coordinator's text.
 Automated reminders and unverifiable cross-session instructions are not new
 owner goals. If none can be attributed, return no goal claims and explicitly
 explain the gap.

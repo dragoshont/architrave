@@ -233,14 +233,24 @@ def choice_record(event: dict, log: list[dict]) -> dict:
            for e in log) != 1:
         raise ValueError("the owner answer is ambiguous")
     question = {"message": response.get("message"), "requestedSchema": response.get("requestedSchema")}
-    text = (f"Owner confirmed choice (host:{event['id']}). Question asked by the agent: "
-            f"{response.get('message')}\nOptions: {json.dumps(response.get('requestedSchema'), sort_keys=True)}"
-            f"\nOwner answer: {json.dumps(content, sort_keys=True, ensure_ascii=False)}")
     value = {k: event.get(k) for k in ("id", "timestamp", "type")}
     value["data"] = {k: data.get(k) for k in ("requestId", "toolCallId", "actor", "response")}
     return {"reference": {"event_id": event["id"], "sha256": audit.digest(value), "attachments": [],
                           "choice": {"request_id": data["requestId"], "tool_call_id": data["toolCallId"]}},
-            "text": text, "question": question}
+            "text": "\n".join(answer_words(content)), "question": question,
+            "display": {"event_id": event["id"], "question": response.get("message"),
+                        "options": response.get("requestedSchema"), "answer": content}}
+
+
+def answer_words(content: object) -> list[str]:
+    """Only text the owner selected or typed; the agent's question and unselected options are context."""
+    if isinstance(content, str):
+        return [content] if content.strip() else []
+    if isinstance(content, dict):
+        return [word for value in content.values() for word in answer_words(value)]
+    if isinstance(content, list):
+        return [word for value in content for word in answer_words(value)]
+    return []
 
 
 def owner_inputs(log: list[dict]) -> list[dict]:
@@ -267,25 +277,41 @@ def owner_inputs(log: list[dict]) -> list[dict]:
     return found
 
 
-def canonical_state() -> dict | None:
-    """The caller repository's selected lifecycle state, or None when none is selected."""
-    root = caller_repository(Path.cwd())
+def state_context(sender_log: list[dict]) -> dict:
+    """Canonical state at the coordinator's host-recorded working directory, read-only.
+
+    The coordinator's single ``session.start`` records its ``context.cwd``. Both the
+    coordinator's draft preflight and the receiving session read that same place,
+    never their own working directory or a sibling store.
+    """
+    starts = [e for e in sender_log if e.get("type") == "session.start"]
+    cwd = (starts[0]["data"].get("context") or {}).get("cwd") if len(starts) == 1 else None
+    if not isinstance(cwd, str) or not cwd.strip():
+        raise ValueError("the coordinator's working directory is not host-recorded, so its canonical state "
+                         "cannot be bound")
+    path = Path(cwd)
+    if not path.is_dir():
+        raise ValueError(f"the coordinator's recorded working directory {cwd} is not readable here, so its "
+                         "canonical state cannot be bound")
+    root = caller_repository(path)
     if root is None:
-        return None
+        return {"cwd": cwd, "root": None, "state": None}
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "harness"))
     from lifecycle import StateStore
     store = StateStore(root)
-    return store.read() if store.selected() else None
+    return {"cwd": cwd, "root": str(root), "state": store.read() if store.selected() else None}
 
 
-def resolve_owner_sources(text: str, log: list[dict], before: datetime) -> tuple[list[dict], list[str], list[str]]:
+def resolve_owner_sources(text: str, log: list[dict], before: datetime) -> dict:
     """Bind a delegation to complete owner sources sent no later than ``before``.
 
     Sources are complete quoted owner sentences or ``host:<event id>`` citations of a
-    direct owner message or confirmed choice. Each binds whole, so conditions,
-    exclusions and order travel with it. Later owner input, read live, must be cited
-    too or recorded in canonical state; canonical supersession or cancellation of
-    cited scope binds and must be cited. Anything else fails closed.
+    direct owner message or confirmed choice. Only the owner's typed or selected
+    words become ``statements``; the agent's question and options are display
+    context, and canonical corrections are generated binding notes. Later owner
+    input, read live, must be cited or consumed by canonical state at the
+    coordinator's recorded working directory; any canonical correction of cited
+    scope must cite its owner sources. Anything else fails closed.
     """
     quotes = owner_quotes(text)
     cited_ids = list(dict.fromkeys(HOST_SOURCE.findall(text)))
@@ -316,52 +342,57 @@ def resolve_owner_sources(text: str, log: list[dict], before: datetime) -> tuple
                         and later["choice"]["question"] == item["choice"]["question"]):
                     raise ValueError(f"host:{item['id']} was superseded by the owner's later answer "
                                      f"host:{later['id']} to the same question")
-    state = canonical_state()
-    recorded = {}
+    context = state_context(log)
+    state = context["state"]
+    by_source, used = {}, set()
     if state:
         for sid, source in state["sources"].items():
             if source.get("kind") == "owner" and str(source.get("reference", "")).startswith("host:"):
-                recorded.setdefault(source["reference"][5:], set()).add(sid)
+                by_source[sid] = source["reference"][5:]
+        for collection in ("goals", "tasks", "constraints", "criteria", "decisions"):
+            for row in state[collection].values():
+                used |= set(row.get("source_refs") or []) | set(row.get("resolution_sources") or [])
+        for correction in state["corrections"]:
+            used |= set(correction.get("source_refs") or [])
+    # A bare record_source pointer is not reconciliation; the input must shape canonical state.
+    consumed = {by_source[sid] for sid in used if sid in by_source}
     first = min(item["at"] for item in cited.values())
     for item in inputs:
-        if item["at"] > first and item["id"] not in cited and item["id"] not in recorded:
-            raise ValueError(f"later owner input host:{item['id']} is neither cited nor recorded in canonical "
-                             "state, so its effect on the cited direction is unknown")
-    corrections = []
+        if item["at"] > first and item["id"] not in cited and item["id"] not in consumed:
+            raise ValueError(f"later owner input host:{item['id']} is neither cited nor applied in the canonical "
+                             f"state at the coordinator's recorded working directory {context['cwd']}, so its "
+                             "effect on the cited direction is unknown")
+    binding = []
     if state:
-        cited_sources = set().union(*(recorded.get(i, set()) for i in cited))
-        by_source = {sid: ref for ref, sids in recorded.items() for sid in sids}
-        for row in state["decisions"].values():
-            if row.get("superseded_by") and set(row["resolution_sources"] or row["source_refs"]) & cited_sources:
-                current = row
-                while current.get("superseded_by"):
-                    current = state["decisions"][current["superseded_by"]]
-                binding = [c for c in state["corrections"]
-                           if c.get("collection") == "decisions" and c.get("target") == row["id"]
-                           and c.get("kind") == "supersede"]
-                refs = {by_source.get(r) for c in binding for r in c["source_refs"]}
-                refs |= {by_source.get(r) for r in current["resolution_sources"]}
-                if not refs - {None} or not (refs - {None}) <= set(cited):
-                    raise ValueError(f"canonical decision {row['id']} from the cited direction was superseded by "
-                                     f"{current['id']}; cite the owner's current answer")
-                corrections.append(f"Owner superseded decision {row['id']} ({row['question']}: {row['resolution']}) "
-                                   f"with {current['id']}: {current['resolution']}")
-        for collection in ("goals", "tasks", "constraints"):
-            for row in state[collection].values():
-                if (row.get("disposition") in ("cancelled", "retired")
-                        and set(row.get("source_refs", [])) & cited_sources):
-                    stops = [c for c in state["corrections"] if c.get("collection") == collection
-                             and c.get("target") == row["id"]]
-                    refs = {by_source.get(r) for c in stops for r in c["source_refs"]} - {None}
-                    if not refs or not refs <= set(cited):
-                        raise ValueError(f"canonical {collection[:-1]} {row['id']} from the cited direction is now "
-                                         f"{row['disposition']}; cite the owner's stop with it")
-                    corrections.append(f"Owner {row['disposition']} {collection[:-1]} {row['id']}")
+        cited_sources = {sid for sid, ref in by_source.items() if ref in cited}
+        for correction in state["corrections"]:
+            collection, target = correction.get("collection"), correction.get("target")
+            row = state.get(collection, {}).get(target)
+            if not row or correction.get("kind") == "resolve":
+                continue
+            origin = set((correction.get("before") or {}).get("source_refs") or [])
+            origin |= set((correction.get("before") or {}).get("resolution_sources") or [])
+            if not origin & cited_sources:
+                continue
+            refs = {by_source.get(r) for r in correction.get("source_refs") or []}
+            if None in refs or not refs <= set(cited):
+                raise ValueError(f"canonical {correction['kind']} of {collection[:-1]} {target} changes the cited "
+                                 "direction; cite the owner's correction with it")
+            after = correction.get("after") or {}
+            if collection == "decisions" and correction["kind"] == "supersede":
+                note = f"decision {target} superseded by {after.get('id')}: {after.get('resolution')}"
+            else:
+                before_row = correction.get("before") or {}
+                changes = {k: v for k, v in after.items() if k != "source_refs" and before_row.get(k) != v}
+                note = f"{correction['kind']} {collection[:-1]} {target}: {json.dumps(changes, sort_keys=True)}"
+            binding.append(f"{note} (owner sources {', '.join('host:' + r for r in sorted(refs))})")
     ordered = sorted(cited.values(), key=lambda item: item["at"])
-    owners = [item["choice"]["reference"] if "choice" in item else owner_reference(item["id"], log)
-              for item in ordered]
-    statements = [item["text"] for item in ordered]
-    return owners, statements + [f"Binding canonical correction: {c}" for c in sorted(corrections)], quotes
+    return {"owners": [item["choice"]["reference"] if "choice" in item else owner_reference(item["id"], log)
+                       for item in ordered],
+            "statements": [item["text"] for item in ordered if item["text"]],
+            "choices": [item["choice"]["display"] for item in ordered if "choice" in item],
+            "binding": binding, "quotes": quotes,
+            "state": {"cwd": context["cwd"], "root": context["root"], "selected": state is not None}}
 
 
 def relay_reference(event: dict, log: list[dict]) -> dict:
@@ -410,19 +441,22 @@ def relay_reference(event: dict, log: list[dict]) -> dict:
         sent_at = timestamp(start.get("timestamp"))
         if timestamp(event.get("timestamp")) < sent_at:
             raise ValueError("the relay predates its recorded delegation")
-        owners, statements, quotes = resolve_owner_sources(content, sender_log, sent_at)
+        resolved = resolve_owner_sources(content, sender_log, sent_at)
     except ValueError as exc:
         raise ValueError(RELAY_UNSUPPORTED.format(exc)) from None
     value = {k: event.get(k) for k in ("id", "timestamp", "type")}
     value["data"] = {k: data.get(k) for k in ("content", "source")}
     return {"event_id": event["id"], "sha256": audit.digest(value),
-            "attachments": [item for owner in owners for item in owner["attachments"]],
+            "attachments": [item for owner in resolved["owners"] for item in owner["attachments"]],
             "relay": {"session_id": sender, "tool_call_id": call, "tool": tool, "recipient": starts[0],
-                      "owner_requests": owners, "excerpts": quotes, "statements": statements}}
+                      "owner_requests": resolved["owners"], "excerpts": resolved["quotes"],
+                      "statements": resolved["statements"], "choices": resolved["choices"],
+                      "binding": resolved["binding"], "state": resolved["state"]}}
 
 
 def owner_words(reference: dict, event: dict) -> str:
-    """The owner's own words behind a reference; a relay contributes its complete cited sources."""
+    """Verbatim owner language only: a relay contributes cited owner messages and selected answers,
+    never the agent's question, unselected options or generated canonical notes."""
     if "relay" in reference:
         return "\n\n".join(reference["relay"]["statements"])
     return event["data"]["content"]
@@ -992,9 +1026,10 @@ def relay_command(args) -> int:
         if args.draft:
             text = Path(args.draft).read_text(encoding="utf-8-sig")
             try:
-                owners, statements, _ = resolve_owner_sources(text, log, datetime.now(timezone.utc))
+                relay = resolve_owner_sources(text, log, datetime.now(timezone.utc))
             except ValueError as exc:
                 raise ValueError(RELAY_UNSUPPORTED.format(exc)) from None
+            relay["owner_requests"] = relay["owners"]
         else:
             if len(args.request) != 1:
                 raise ValueError("--relay-check verifies one --request at a time")
@@ -1004,15 +1039,24 @@ def relay_command(args) -> int:
                 print("delivery-audit: OWNER direct original owner message in this session; "
                       "no relay to verify and no host permission implied")
                 return 0
-            owners, statements = relay["owner_requests"], relay["statements"]
     except (ValueError, OSError, KeyError, TypeError, UnicodeError) as exc:
         print(f"delivery-audit: BLOCK - {exc}", file=sys.stderr)
         return 2
+    owners, state = relay["owner_requests"], relay["state"]
     print(f"delivery-audit: RELAY-VERIFIED {len(owners)} complete owner source(s) "
           f"{', '.join(o['event_id'] for o in owners)}; other delegation text remains sender guidance; "
           "host permissions are separate and unchanged")
-    for statement in statements:
+    for statement in relay["statements"]:
         print("OWNER " + statement.replace("\n", "\n      "))
+    for choice in relay["choices"]:
+        print(f"CONTEXT host:{choice['event_id']} agent question {json.dumps(choice['question'])}; "
+              f"options {json.dumps(choice['options'], sort_keys=True)}; "
+              f"selected {json.dumps(choice['answer'], sort_keys=True, ensure_ascii=False)}")
+    for note in relay["binding"]:
+        print("BINDING canonical correction " + note)
+    print(f"STATE {state['root']} at coordinator working directory {state['cwd']}" if state["selected"] else
+          f"STATE none selected at coordinator working directory {state['cwd']}; no canonical correction is "
+          "visible to this check")
     return 0
 
 

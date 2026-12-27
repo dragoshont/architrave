@@ -86,21 +86,39 @@ these hold:
    - a confirmed choice must be the latest answer to that exact question and
      options;
    - every later owner input (a direct message or confirmed choice after the
-     earliest cited source) must be cited too, or be recorded as an owner
-     source (`reference: host:<event uuid>`) in the caller repository's
-     selected `.architrave/state.yaml`;
-   - when a canonical decision resolved from a cited source was superseded,
-     or a goal, task or constraint it sourced was cancelled or retired, the
-     owner sources of that correction must also be cited. A canonical decision
-     or correction that touches no cited source is unrelated and changes
-     nothing.
+     earliest cited source) must be cited too, or be applied in canonical
+     state: an owner source (`reference: host:<event uuid>`) that a goal,
+     task, constraint, criterion, decision or correction actually uses. A bare
+     `record_source` pointer does not reconcile anything;
+   - every canonical correction (supersede, cancel, retire, defer, revise,
+     reorder or activate) of an entity or decision a cited source originated
+     must cite its owner sources too. A canonical decision or correction that
+     touches no cited source is unrelated and changes nothing.
+
+   Canonical state is read only from the coordinator's host-recorded working
+   directory: the `context.cwd` of the sender's single `session.start`, and
+   its Git root's selected `.architrave/state.yaml`. The coordinator's
+   `--draft` preflight and the receiving session therefore read the same
+   store, never their own working directory or a sibling one. A missing or
+   unreadable recorded directory fails the check. A readable directory with
+   no selected state is reported as such, and no canonical correction is
+   visible then.
 
 The reference binds the relay event, sender call, recipient and owner
-references (including their attachments). The owner authority is each cited
-source whole, in host order: the complete owner message, or the question,
-options and answer of a confirmed choice. So conditions, exclusions and order
-travel with it, followed by any binding canonical correction. A quote is only
-a locator. Other coordinator text stays sender guidance. Any unresolved source
+references (including their attachments). It keeps three things apart:
+
+- `statements`: verbatim owner language only, in host order. That is each
+  cited owner message whole, so its conditions, exclusions and order travel,
+  plus only the text the owner selected or typed in a confirmed choice.
+- `choices`: the agent's question, every option and the selected answer, as
+  provenance and display.
+- `binding`: generated notes for the applicable canonical corrections, which
+  stay actionable negative or current scope.
+
+Only `statements` count as owner words for quotation consumers such as
+withdrawals and `session-audit`. An agent question, an unselected option or a
+generated note can never serve as verbatim owner approval or revocation. A
+quote is only a locator. Other coordinator text stays sender guidance. Any unresolved source
 fails the whole reference, as do a paraphrase, a pasted "the user approved"
 claim, an assistant message or tool result, a later or system message, a
 duplicate owner, choice or call ID, altered relay text, a forged header, a
