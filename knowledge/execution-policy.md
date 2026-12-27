@@ -128,6 +128,11 @@ Use scoped canonical lifecycle context, never a second loop ledger.
    behavior, a public contract or data shape, persisted data, a security or
    permission effect, or an owner-visible outcome. Settle non-material choices
    from existing code and conventions and state them in the report.
+   Record the sources and affected criterion when they conflict. Against settled
+   intent, route the mismatch as a finding; hold only what depends on an
+   unresolved owner decision or missing required evidence. Neither an inferred
+   rule, a document not accepted as governing, nor observed behavior (including
+   bugs) may replace owner-accepted intent.
    Bind the child's question to the relevant source and affected case; hold that
    behavior rather than infer a contract. Continue the next independent ready
    case while research proceeds. If the host cannot create the child, report
