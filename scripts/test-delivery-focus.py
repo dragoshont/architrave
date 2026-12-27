@@ -676,7 +676,10 @@ precaution_scenarios = {
         ("Low risk waives required owner approval", "Stop all work after a fixed number of attempts")),
     "coordinator relay of original approval is verifiable": (
         execution,
-        ("cite the owner message as `host:<owner event id>` or quote whole owner sentences verbatim",
+        ("cite the owner message as `host:<original owner event id>` and include every later applicable owner input",
+         "Put descriptive scope locators in backticks, not owner quotations",
+         "reserve quotation marks for complete verbatim owner statements",
+         "preflight the existing source references; a failed locator is not a new owner decision",
          "Never elide inside a cited sentence; quote separate complete sentences instead",
          "delivery-audit --relay-check --session <coordinator-uuid> --draft <draft-delegation.txt>",
          "do not ask the owner to repeat unchanged scope",
