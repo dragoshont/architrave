@@ -1003,9 +1003,9 @@ class NativeHostTests(unittest.TestCase):
         self.assertEqual("native", self.store.load(run_id)["tasks"][0]["workerProfile"])
         self.assertEqual(config, json.loads(path.read_text(encoding="utf-8")))
 
-    def ownership_run(self):
+    def ownership_run(self, run_id="ownership"):
         state = self.store.create(
-            run_id="ownership", goal="Two-component startup", outcome="Integrated startup",
+            run_id=run_id, goal="Two-component startup", outcome="Integrated startup",
             autonomy_scope="approved-program", policy_allow=[{"scope": "repository", "operations": ["edit"]}],
             criteria=[{"id": "FIX", "description": "Startup passes", "scope": "fixture",
                        "risk": "R0", "verificationType": "deterministic",
@@ -1077,12 +1077,43 @@ class NativeHostTests(unittest.TestCase):
         self.assertEqual("UNTESTED", self.store.load(run_id)["acceptanceCriteria"][0]["status"])
         [listed] = self.native_routes(run_id)
         self.assertEqual("handed-back", listed["status"])
-        self.assertEqual("worker-reported", listed["acknowledgement"]["provenance"])
+        self.assertEqual("host-assigned attempt; outcome worker-reported", listed["acknowledgement"]["provenance"])
+        self.assertEqual([routed["attemptId"]], [item["attemptId"] for item in listed["assignedAttempts"]])
 
         # A settled route can never dispatch a duplicate correction.
         workers = len(self.store.load(run_id)["workers"])
         code, frames = self.native_dispatch(run_id, "component-a", "again", routedBlocker=fingerprint)
         self.assertEqual((1, "ROUTE_SETTLED"), (code, frames[-1]["error"]["code"]))
+        self.assertEqual(workers, len(self.store.load(run_id)["workers"]))
+
+    def test_routed_acknowledgement_requires_host_assigned_attempt_and_never_redispatches(self):
+        blocker = {"path": "a/start.py", "requirement": "r", "evidence": "e", "remedy": "m"}
+        # An owner attempt not admitted for the route cannot settle it by printing the acknowledgement line.
+        spoof = self.ownership_run("ownership-spoof")
+        self.native_dispatch(spoof, "integrate-b", "ARCHITRAVE-BLOCKER " + json.dumps(blocker))
+        [route] = self.native_routes(spoof)
+        code, frames = self.native_dispatch(spoof, "component-a", f"ARCHITRAVE-ROUTED {route['fingerprint']} resolved")
+        self.assertEqual(0, code, frames)
+        self.assertEqual([route["fingerprint"]], frames[-1]["result"]["ownership"]["unassignedAcknowledgements"])
+        [after] = self.native_routes(spoof)
+        self.assertEqual(("pending", None), (after["status"], after.get("acknowledgement")))
+        self.assertNotEqual("dispatch-owner", after["route"])
+
+        # A routed attempt that finishes without acknowledging is held for the coordinator, not redispatched.
+        run_id = self.ownership_run()
+        self.native_dispatch(run_id, "integrate-b", "ARCHITRAVE-BLOCKER " + json.dumps(blocker))
+        [route] = self.native_routes(run_id)
+        code, frames = self.native_dispatch(run_id, "component-a", "worked on it", routedBlocker=route["fingerprint"])
+        self.assertEqual(0, code, frames)
+        routed = frames[-1]["result"]["ownership"]["routed"]
+        self.assertEqual(("unacknowledged", False), (routed["status"], routed["acknowledged"]))
+        [held] = self.native_routes(run_id)
+        self.assertEqual(("coordinator-unacknowledged", routed["attemptId"], "missing"),
+                         (held["route"], held["acknowledgement"]["attemptId"], held["acknowledgement"]["outcome"]))
+        workers = len(self.store.load(run_id)["workers"])
+        code, frames = self.native_dispatch(run_id, "component-a", "again", routedBlocker=route["fingerprint"])
+        self.assertEqual(("ROUTE_HELD", "coordinator-unacknowledged"),
+                         (frames[-1]["error"]["code"], frames[-1]["error"]["details"]["route"]))
         self.assertEqual(workers, len(self.store.load(run_id)["workers"]))
 
     def test_blocker_routes_hold_busy_owner_and_classify_without_guessing(self):
