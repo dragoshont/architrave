@@ -369,8 +369,12 @@ assigning session).
 
 When a kickoff or follow-up relies on the owner's original approval, make the
 relay verifiable (`docs/delivery-authenticity.md`): cite the owner message as
-`host:<owner event id>` or quote whole owner sentences verbatim. Never elide
+`host:<original owner event id>` and include every later applicable owner input.
+Put descriptive scope locators in backticks, not owner quotations; reserve
+quotation marks for complete verbatim owner statements. Never elide
 inside a cited sentence; quote separate complete sentences instead. Before
+saying delegated execution will proceed, preflight the existing source
+references; a failed locator is not a new owner decision. Before
 sending, run `python <kit>/gates/gate_runner.py delivery-audit --relay-check
 --session <coordinator-uuid> --draft <draft-delegation.txt>`. When it blocks,
 correct the citation or state that one limitation; do not ask the owner to
