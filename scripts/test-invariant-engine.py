@@ -110,6 +110,7 @@ class InvariantEngineTests(unittest.TestCase):
             load_config(self.repo)
 
     def test_declared_invariants_block_run_until_recorded_pass(self) -> None:
+        (self.repo / "src/core/clean.ts").write_text("export const value = 1;\n", encoding="utf-8")
         self.write_config()
         (self.repo / ".gitignore").write_text(".architrave/\n", encoding="utf-8")
         subprocess.run(["git", "init", "-q"], cwd=self.repo, check=True)
@@ -144,6 +145,7 @@ class InvariantEngineTests(unittest.TestCase):
         self.assertEqual("COMPLETED", completed_state["status"])
 
     def test_invariant_gate_name_without_invariant_provenance_cannot_pass(self) -> None:
+        (self.repo / "src/core/clean.ts").write_text("export const value = 1;\n", encoding="utf-8")
         self.write_config()
         (self.repo / ".gitignore").write_text(".architrave/\n", encoding="utf-8")
         subprocess.run(["git", "init", "-q"], cwd=self.repo, check=True)
