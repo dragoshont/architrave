@@ -153,6 +153,20 @@
         }
       }
     },
+    "checkInputs": {
+      "type": "object",
+      "description": "Optional per-recipe check inputs for `checks`/`backend-checks --evidence`: Git glob pathspecs relative to this file. The gate hashes the matching tracked and untracked files as the recipe's relevant_source; a recipe without an entry uses the whole worktree, and globs matching no files hold the proof.",
+      "additionalProperties": false,
+      "properties": {
+        "generate": { "$ref": "#/definitions/checkInputGlobs" },
+        "build": { "$ref": "#/definitions/checkInputGlobs" },
+        "test": { "$ref": "#/definitions/checkInputGlobs" },
+        "backend-build": { "$ref": "#/definitions/checkInputGlobs" },
+        "backend-test": { "$ref": "#/definitions/checkInputGlobs" },
+        "iac-plan": { "$ref": "#/definitions/checkInputGlobs" },
+        "iac-policy": { "$ref": "#/definitions/checkInputGlobs" }
+      }
+    },
     "workers": {
       "type": "object",
       "description": "Optional worker routing and isolated workspace defaults. The runtime remains usable with built-in defaults when omitted.",
@@ -374,6 +388,13 @@
         "promoteAfterOccurrences": { "type": "integer", "description": "Deprecated and ignored compatibility key; remove it.", "minimum": 1 },
         "promoteTargets": { "type": "array", "description": "Deprecated and ignored compatibility key; remove it. Protected instruction/policy files are always refused.", "items": { "type": "string", "enum": ["architrave.config.json", "AGENTS.md", ".github/instructions", "docs"] } }
       }
+    }
+  },
+  "definitions": {
+    "checkInputGlobs": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "pattern": "\\S" }
     }
   },
   "allOf": [

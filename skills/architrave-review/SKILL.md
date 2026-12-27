@@ -30,8 +30,9 @@ session doing both counts once. Bounded interim review follows the applicable
 risk policy. Bind each review to the exact candidate commit/tree, base, criteria,
 config and checker identities, and pass changed files from
 `git diff --name-status <base> <candidate>`, which also covers a clean checkout.
-The first structured `Verdict:` line or machine `verdict` field decides; prose
-cannot upgrade it. Report outcomes as written, verified, accepted, merged,
+The structured `Verdict:` line or machine `verdict` field decides; prose
+cannot upgrade it. Labelled verdict lines that disagree give no ruling;
+re-request the review. Report outcomes as written, verified, accepted, merged,
 deployed or stale/unknown, never one standing in for another. Do not silently
 replace requested visible review with a hidden native subagent.
 Pass the frozen review subject, original owner messages and attached reference assets,
