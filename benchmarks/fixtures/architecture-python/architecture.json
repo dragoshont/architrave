@@ -1,0 +1,54 @@
+{
+  "model": {
+    "path": "workspace.dsl",
+    "edition": "synthetic-88-v1",
+    "authority": "accepted",
+    "acceptanceRef": "issue-88 synthetic fixture exercise only; not production acceptance"
+  },
+  "contracts": ["event.schema.json"],
+  "decisions": ["decisions.md"],
+  "bindings": [
+    {"element": "system", "paths": ["resource_app/*.py"], "shared": true},
+    {"element": "service", "paths": ["resource_app/*.py"], "shared": true},
+    {"element": "api", "paths": ["resource_app/api.py"], "modules": ["resource_app.api"], "shared": true},
+    {"element": "store", "paths": ["resource_app/store.py"], "modules": ["resource_app.store"], "shared": true},
+    {"element": "notifier", "paths": ["resource_app/notifications.py"], "modules": ["resource_app.notifications"], "shared": true},
+    {"element": "database", "paths": ["resource_app/store.py"], "shared": true}
+  ],
+  "exclusions": [
+    {"element": "user", "reason": "external HTTP caller; no owned source"},
+    {"element": "sink", "reason": "external notification recipient; exercise supplies the synthetic transport"}
+  ],
+  "relationshipBindings": [
+    {"relationship": "create", "paths": ["resource_app/api.py", "resource_app/store.py"]},
+    {"relationship": "published", "paths": ["resource_app/events.py"], "contracts": ["event.schema.json"]}
+  ],
+  "dependencyChecks": [
+    {
+      "id": "api-boundary",
+      "config": ".importlinter",
+      "contract": "api-boundary",
+      "requiredPaths": ["resource_app/api.py", "resource_app/notifications.py"],
+      "closedWorld": true
+    }
+  ],
+  "eventChecks": [
+    {"id": "resource-created-fields", "source": "resource_app/events.py", "symbol": "ResourceCreated", "contract": "event.schema.json"}
+  ],
+  "behaviorScript": "exercise.py",
+  "task": {
+    "id": "synthetic-resource-behavior",
+    "objective": "Create one durable resource per idempotency key and notify asynchronously, retaining failures for retry",
+    "acceptanceCriteria": ["issue-88:success", "issue-88:duplicate-request", "issue-88:failure-retry"],
+    "elements": ["api", "store", "notifier", "database"],
+    "relationships": ["create", "published"],
+    "qualityScenarios": [
+      "A matching duplicate returns the same resource and creates no second outbox event.",
+      "A conflicting duplicate returns 409 without changing the resource.",
+      "A delivery failure remains pending across database reopening; retry delivers it."
+    ],
+    "mutablePaths": ["resource_app", "exercise.py"],
+    "tools": ["python"],
+    "expectedArtifacts": ["local synthetic runtime evidence"]
+  }
+}
