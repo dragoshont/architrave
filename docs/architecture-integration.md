@@ -145,7 +145,7 @@ script; an untrusted artifact alone does not trigger code execution. Output cann
 replace checked inputs, the previous packet, `architrave.config.json` or anything
 under `.architrave/` (including recovery, policy and checkpoint files).
 Unsafe store/config targets are refused before evaluating tools or behavior;
-resolved symlink aliases and existing hard-linked outputs are also refused.
+resolved symlink/case aliases and existing hard-linked outputs are also refused.
 Use a separate evidence file outside these protected paths. The script
 uses a real local HTTP endpoint, SQLite resource/outbox transactions and a separate
 notification thread. It checks creation, matching/conflicting duplicates,

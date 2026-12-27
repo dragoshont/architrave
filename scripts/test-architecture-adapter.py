@@ -320,6 +320,27 @@ class ArchitectureTests(unittest.TestCase):
         self.assertEqual("not verified", packet["status"])
         self.assertEqual("", result.stderr)
 
+    def test_output_preserves_case_aliases_on_insensitive_filesystems(self):
+        config = self.repo / "architrave.config.json"
+        config.write_bytes(b'{"preserve":true}\n')
+        if not (self.repo / "ARCHITRAVE.CONFIG.JSON").exists():
+            self.skipTest("case-sensitive filesystem has no case alias")
+        for original, alias in (
+            (config, self.repo / "ARCHITRAVE.CONFIG.JSON"),
+            (self.repo / "workspace.dsl", self.repo / "WORKSPACE.DSL"),
+            (self.repo / "architecture.json", self.repo / "ARCHITECTURE.JSON"),
+        ):
+            with self.subTest(output=alias):
+                before = original.read_bytes()
+                result = subprocess.run(
+                    [sys.executable, str(ROOT / "harness/architecture_adapter.py"), "index",
+                     "--repo", str(self.repo), "--artifact", "architecture.json", "--output", str(alias)],
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(2, result.returncode)
+                self.assertEqual(before, original.read_bytes())
+                self.assertIn("output cannot replace", result.stderr)
+
     def test_aliased_dynamic_builtin_import_is_not_verified(self):
         with (self.repo / "resource_app/api.py").open("a") as stream:
             stream.write("\nfrom builtins import __import__ as load\nload('resource_app.notifications')\n")

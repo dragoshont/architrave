@@ -446,6 +446,7 @@ def validate_output(repo: Path, output: Path, inputs: Sequence[Path] = ()) -> No
     resolved = output.resolve()
     protected = {path.resolve() for path in inputs} | {(repo / "architrave.config.json").resolve()}
     if (resolved in protected
+            or resolved.exists() and any(path.exists() and resolved.samefile(path) for path in protected)
             or resolved.name.casefold() in {"state.yaml", "run.json", "events.jsonl"}
             or any(part.casefold() == ".architrave" for path in (output.absolute(), resolved) for part in path.parts)
             or resolved.is_relative_to((repo / ".architrave").resolve())
