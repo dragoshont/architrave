@@ -29,6 +29,12 @@ release checks cannot be waived because a tool or target is unavailable.
    intrinsic migration, secret, domain-rule or IaC analysis. Require the actual
    applicable checks, Run validation and mutation-policy evidence; configuration
    and passing unrelated recipes are not proof those concerns were checked.
+   Both `checks` (without `--quick`) and `backend-checks` accept
+   `--evidence <file> [--scope focused|integrated]` for per-recipe JSON receipts.
+   `focused` is the default and cannot satisfy an integration criterion. On
+   POSIX, recipes run in their own process group so the gate can observe
+   teardown and record finalization; other platforms record teardown as
+   unobserved. Recipe exit success alone does not prove finalization.
    Gate failures override optimistic semantic claims. Never authorize apply.
 2. **Semantic gate (LLM‑as‑judge):** this rubric, applied adversarially according to `knowledge/execution-policy.md`, by one independent reviewer for R3/R4 (two of different families, both PASS, only when `review.crossFamily` is true). R2 uses one fresh-context reviewer. Low-risk mechanical work may close with deterministic evidence only when every acceptance criterion is mechanically decided and no semantic/high-risk floor applies. Model choice belongs to the user and host.
 
