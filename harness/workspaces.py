@@ -16,7 +16,7 @@ import tempfile
 import uuid
 from typing import Any, Sequence
 
-from architrave_runtime import RunStore, RuntimeFailure, find_task, redact
+from architrave_runtime import RunStore, RuntimeFailure, find_task, redact, worker_result_registered
 from worker_adapters import git_status, path_allowed, workspace_fingerprint
 
 
@@ -153,8 +153,7 @@ class WorkspaceManager:
                 destination = prior.get("destinationSha256")
         if (observed.get("status") != "candidate" or not worker or worker["status"] != "FINISHED"
                 or not started or result_owner != started["payload"]["workerId"]
-                or not any(event["type"] == "artifact.recorded" and event["payload"].get("artifactId") == receipt["id"]
-                           and event["sequence"] > started["sequence"] for event in events)
+                or not worker_result_registered(events, receipt, started)
                 or not binding.get("destinationSha256") or destination != source["destinationSha256"]
                 or any(binding.get(key) != source[key]
                        for key in ("workspace", "commit", "workspaceSha256", "destination"))):

@@ -4236,6 +4236,7 @@ class RunStore:
                 **({"routedBlocker": routed_blocker, "routeOutcome": acknowledgement["outcome"]}
                    if acknowledgement else {}),
                 "workerId": worker["id"], "hostTaskId": host_task_id, "candidateStatus": result["status"],
+                "artifactId": artifact["id"], "artifactSha256": artifact["sha256"],
                 "releaseRequirements": host_status == "cancelled",
                 "reason": canonical_json(redact({
                     "hostStatus": host_status, "errors": errors,
@@ -6727,6 +6728,27 @@ def find_task(state: dict[str, Any], task_id: str) -> dict[str, Any]:
     return task
 
 
+def worker_result_registered(events: Sequence[dict[str, Any]], artifact: dict[str, Any],
+                             started: dict[str, Any] | None) -> bool:
+    """Recognize actual shell registration or native atomic finish/registration provenance."""
+    if started is None:
+        return False
+    for event in events:
+        if event["sequence"] <= started["sequence"]:
+            continue
+        payload = event["payload"]
+        if event["type"] == "artifact.recorded" and payload.get("artifactId") == artifact["id"]:
+            return True
+        if (event["type"] == "worker.finished" and event["actor"] == "native-host"
+                and event.get("taskId") == started.get("taskId")
+                and payload.get("workerId") == started["payload"].get("workerId")
+                and payload.get("artifactId") == artifact["id"]
+                and payload.get("artifactSha256") == artifact["sha256"]
+                and payload.get("candidateStatus") == "candidate"):
+            return True
+    return False
+
+
 def assert_native_workers_settled(
     state: dict[str, Any], task: dict[str, Any], *, reconciliation: dict[str, Any] | None = None,
 ) -> None:
@@ -7584,12 +7606,11 @@ def execution_projection(state: dict[str, Any], store: "RunStore", events: list[
             if mutation_decision(state, "repository", "edit", confirmed=False)["status"] != "allowed":
                 hold("MUTATION_DENIED", task["id"], "mutation is denied or needs owner confirmation under the Run policy")
                 continue
-            started_at = max((event["sequence"] for event in events
-                              if event["type"] == "task.started" and event.get("taskId") == task["id"]), default=0)
-            results = {artifact["id"] for artifact in state["artifacts"] if artifact["producer"] == "worker"
-                       and artifact["kind"] == "worker-result" and f"task:{task['id']}" in artifact["evidenceRefs"]}
-            observed = any(event["type"] == "artifact.recorded" and event["payload"].get("artifactId") in results
-                           and event["sequence"] > started_at for event in events)
+            started = next((event for event in reversed(events)
+                            if event["type"] == "task.started" and event.get("taskId") == task["id"]), None)
+            results = [artifact for artifact in state["artifacts"] if artifact["producer"] == "worker"
+                       and artifact["kind"] == "worker-result" and f"task:{task['id']}" in artifact["evidenceRefs"]]
+            observed = any(worker_result_registered(events, artifact, started) for artifact in results)
             if not observed:
                 if "worker-result" not in missing:
                     missing.append("worker-result")

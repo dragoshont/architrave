@@ -25,7 +25,7 @@ RunStore.add_task = lambda self, run_id, task, actor="coordinator": _fixture_add
     self, run_id, {"pushback": "KEEP:test fixture", **task}, actor)
 from worker_adapters import command_for, execute_work_packet
 from workspaces import WorkspaceManager
-from architrave_runtime import find_task
+from architrave_runtime import find_task, worker_result_registered
 from native_host import (_owner_hold, actionable_routes, blocker_routes, ownership_report, routing_observation, requirements_kickoff,
                          refuse_unreconciled_native_workers, incremental_readiness)
 
@@ -1106,6 +1106,75 @@ class NativeHostTests(unittest.TestCase):
                 "workPacket": {"execution": None},
             })
         return state["runId"]
+
+    def native_mutable_candidate(self, run_id="native-registration"):
+        run_id = self.ownership_run(run_id)
+        ticket = self.store.begin_native_worker(run_id, "component-a", host_owner="fixture-host")
+        self.store.bind_native_owner(ticket, "fixture-a-owner")
+        path = Path(ticket.snapshot["workspace"]) / "a" / "fixed.py"
+        path.parent.mkdir()
+        path.write_text("value = 1\n", encoding="utf-8")
+        result = self.store.accept_native_candidate(ticket, host_task_id="fixture-a-owner",
+            host_status="completed", text="Scoped candidate, not acceptance")
+        return run_id, ticket, path, result
+
+    def test_native_atomic_artifact_proof_collects_without_fabricated_record_event(self):
+        run, ticket, _, result = self.native_mutable_candidate()
+        artifact = next(a for a in self.store.load(run)["artifacts"]
+                        if f"artifact:{a['id']}" == result["artifactRef"])
+        original = (self.store.repository / artifact["path"]).read_bytes()
+        events = self.store.events(run)
+        self.assertFalse(any(e["type"] == "artifact.recorded" and e["payload"].get("artifactId") == artifact["id"]
+                             for e in events))
+        candidate = WorkspaceManager(self.repo).collect(run, "component-a")
+        self.assertEqual(result["artifactRef"], candidate["source"]["workerResultRef"])
+        self.assertEqual("candidate", candidate["status"])
+        native = next(e for e in events if e["type"] == "worker.finished")
+        self.assertEqual((artifact["id"], artifact["sha256"], ticket.binding["workerId"]),
+                         (native["payload"]["artifactId"], native["payload"]["artifactSha256"],
+                          native["payload"]["workerId"]))
+        summary = state_summary(self.store.load(run))
+        self.assertTrue(any(c["taskId"] == "component-a" and c["disposition"] == "integrate-candidate"
+                            for c in summary["execution"]["finishedCandidates"]))
+        integrated = WorkspaceManager(self.repo).integrate(run, "component-a")
+        self.assertEqual("integrated", integrated["status"])
+        self.assertEqual("value = 1\n", (self.repo / "a" / "fixed.py").read_text(encoding="utf-8"))
+        self.assertEqual("already-integrated", WorkspaceManager(self.repo).integrate(run, "component-a")["status"])
+        self.assertEqual(original, (self.store.repository / artifact["path"]).read_bytes())
+        self.assertEqual("UNTESTED", self.store.load(run)["acceptanceCriteria"][0]["status"])
+
+    def test_native_atomic_artifact_proof_preserves_workspace_and_hash_refusals(self):
+        run, _, path, result = self.native_mutable_candidate()
+        path.write_text("value = 2\n", encoding="utf-8")
+        with self.assertRaises(RuntimeFailure) as changed:
+            WorkspaceManager(self.repo).collect(run, "component-a")
+        self.assertEqual("CANDIDATE_SOURCE_STALE", changed.exception.code)
+        path.write_text("value = 1\n", encoding="utf-8")
+        artifact = next(a for a in self.store.load(run)["artifacts"]
+                        if f"artifact:{a['id']}" == result["artifactRef"])
+        (self.store.repository / artifact["path"]).write_text("{}\n", encoding="utf-8")
+        with self.assertRaises(RuntimeFailure) as tampered:
+            WorkspaceManager(self.repo).collect(run, "component-a")
+        self.assertEqual("ARTIFACT_TAMPERED", tampered.exception.code)
+
+    def test_native_atomic_artifact_proof_requires_exact_transaction_binding(self):
+        import copy
+        run, _, _, result = self.native_mutable_candidate()
+        artifact = next(a for a in self.store.load(run)["artifacts"]
+                        if f"artifact:{a['id']}" == result["artifactRef"])
+        events = self.store.events(run)
+        started = next(e for e in events if e["type"] == "task.started")
+        finished = next(e for e in events if e["type"] == "worker.finished")
+        self.assertTrue(worker_result_registered(events, artifact, started))
+        for field in ("artifactId", "artifactSha256", "workerId", "candidateStatus"):
+            with self.subTest(field=field):
+                wrong = copy.deepcopy(finished)
+                wrong["payload"][field] = "wrong-binding"
+                self.assertFalse(worker_result_registered([wrong], artifact, started))
+        legacy = copy.deepcopy(finished)
+        legacy["payload"].pop("artifactId")
+        legacy["payload"].pop("artifactSha256")
+        self.assertFalse(worker_result_registered([legacy], artifact, started))
 
     def native_dispatch(self, run_id, task_id, text, **extra):
         host = f"host-{task_id}-{time.monotonic_ns()}"
