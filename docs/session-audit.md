@@ -88,10 +88,40 @@ must remove a named acceptance dependency, not replace feature completion.
 Preserve genuine missing domain inputs, identity and operation grants.
 
 Send one bounded correction through the existing host to the current owner;
-quote the actual owner approval separately from the proposed action. Use its
+cite the actual owner approval separately from the proposed action. Use its
 existing work and owners, not a reset, restart, forced context refresh, child
 coordinator or recurring monitor. A required correction row is recorded once;
 the next deliverable is execution, not another instruction relay.
+
+For a source-bound handoff, cite the existing original owner events as
+`host:<owner event id>`. Keep a descriptive locator in backticks as agent
+guidance; reserve quotation marks for complete verbatim owner statements.
+A paraphrase is not an owner quotation even when it accurately summarizes the
+request. Repeat citations for every later owner input required by the reader,
+including conditions, corrections and stops. Use actual recorded event IDs,
+not copied claims of approval, assistant messages or invented choice records.
+
+The correction draft separates those sources from the locator and proposal:
+
+```text
+Owner sources: host:<original-owner-event-id> host:<later-owner-event-id>
+Descriptive locator (agent guidance): `Platform-correction repair`
+Proposed action (agent guidance): take only the still-authorized scoped step; preserve owner conditions, stops and host permissions.
+```
+
+For the optional relay check, save the draft in the host session's files and
+preflight it before promising delegated execution:
+
+```text
+python "<kit-root>\gates\gate_runner.py" delivery-audit --relay-check --session <coordinator-host-uuid> --draft "<host-session-files>\correction.txt"
+```
+
+If a locator is rejected, correct its citation using the original input already
+available; do not ask the owner to repeat an unchanged decision. A verified
+reference carries complete owner words, not the descriptive locator or proposal,
+and never grants host permission. Do not mirror canonical state into another
+working directory to make a check pass. Bring only a genuinely new consequential
+decision or missing host permission to the owner.
 
 Inspect the actual receipt and subsequent criterion-related action/result.
 Report separately **sent**, **execution started**, **observed result** and
