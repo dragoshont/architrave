@@ -186,6 +186,15 @@ transaction. Repeated integration returns the existing recorded disposition
 instead of applying the patch again. A lost apply/reconciliation reply remains
 uncertain, not an instruction to replay the patch.
 
+Native acceptance registers its immutable worker artifact atomically with
+`worker.finished`; that actual transaction binds `artifactId`,
+`artifactSha256` and the admitted worker. Collection and its read-only
+disposition recognize this exact native proof alongside shell
+`artifact.recorded` receipts. They still require the current worker, unchanged
+artifact bytes and source/destination bindings. No synthetic event is emitted;
+legacy native results without the exact registration binding remain unavailable,
+never retroactively upgraded or replayed.
+
 Native owner identity is persisted at preparation. After restart the joined
 host can bind a uniquely identified attempt to its actual host task before
 cleanup. The worker/task/lease/objective identities must still match; a
@@ -235,6 +244,11 @@ A native worker reports a defect outside its own mutable paths, without editing 
 candidate's `ownership` report derive routes from the Run's retained candidates. A route is
 deduplicated by path, requirement and remedy, and sent to the one task whose mutable paths cover it.
 Unowned, ambiguous, terminal and external blockers go to the coordinator or the owner.
+
+A settled COMPLETED/SKIPPED producer remains visible under `historicalTaskIds`
+when an explicit current scoped owner exists. It does not make that current
+correction ambiguous. Live/unknown ownership, unaccepted producers and multiple
+current scopes still hold routing; no owner is allocated or reassigned by inference.
 
 `architrave_native_dispatch ... routed_blocker=<fingerprint>` sends that correction to a READY owner.
 The fingerprint is persisted on the worker in the same `task.started` transaction that admits the
