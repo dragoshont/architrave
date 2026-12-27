@@ -71,7 +71,7 @@ required = {
     "policy independent frozen reviews": (execution, "give both reviewers the same frozen revision, keep each unaware of the other's verdict"),
     "policy findings become corrections": (execution, "record each accepted finding that changes expected behavior as a source-linked task correction"),
     "policy fresh implementers fix findings": (execution, "Route accepted fixes to fresh implementer sidebar sessions"),
-    "policy fix round cap": (execution, "After two fix rounds that leave serious findings open"),
+    "policy scopes repeated fix failures": (execution, "After two fix rounds that leave the same serious finding open without new evidence"),
     "policy both review verdicts": (execution, "confirm both final verdicts are PASS"),
     "policy tournament covers held interpretations": (execution, "held specification interpretations that differ on those risks"),
     "tournament compares held interpretations": (tournament_skill, "compare the sidebar research child's technical interpretations"),
@@ -352,7 +352,7 @@ required = {
     "installed product focus": (stanza, "Build behavior first; show evidence."),
     "README product-first guidance": (readme, "focused on one outcome"),
     "default child bounds": (agent, "default three, owner-approved up\n  to twenty (lower host limits win); depth: one"),
-    "repeat-failure stop": (agent, "twice without new evidence stops the lane"),
+    "repeat-failure stop is lane-local": (agent, "twice without new evidence stops lane retries, not independent work"),
     "progressive disclosure": (lead_skill, "Do not preload every pack"),
     "load lead only once": (lead_skill, "unless that contract is already loaded"),
     "plugin-only use needs no repo initialization": (lead_skill, "Plugin-only use does not require\nrepo initialization"),
@@ -626,7 +626,7 @@ precaution_scenarios = {
         ("record each accepted finding that changes expected behavior as a source-linked task correction",
          "Route accepted fixes to fresh implementer sidebar sessions grouped by owned area, never to the reviewers",
          "the original reviewers re-check only the affected findings",
-         "stop and bring the exact conflict to the owner"),
+         "stop retrying that finding and bring the exact conflict to the owner"),
         ("Reviewers fix their own findings",)),
     "material ambiguity resolves by recorded decision": (
         execution,
@@ -652,6 +652,22 @@ precaution_scenarios = {
          "remaining cases, and final review/delivery phase",
          "not just the latest assistant summary"),
         ("A progress reply terminates the development loop",)),
+    "classification selects the lightest adequate path": (
+        execution,
+        ("task uncertainty, coupling, irreversibility or security impact, and oracle availability",
+         "Settled, reversible work with a reliable check follows the ordinary direct path",
+         "Resolve material factual uncertainty with bounded research",
+         "Keep tightly coupled work with one owner. Delegate only independent slices",
+         "Use independent review for semantic or high-risk claims",
+         "If a required oracle is unavailable, leave that criterion unverified",
+         "Compare explicit options when plausible choices materially differ in consequences or reversibility"),
+        ("All routine work requires specialist review or delegation",)),
+    "proportional routing preserves controls and scopes stops": (
+        execution,
+        ("never waive host permission, protected acceptance or required owner approval",
+         "No universal stop rule follows from the risk classification, elapsed time or attempt count",
+         "Honor evidenced lane-local repeat failures, actual owner stops and applicable Run retry or resource limits; continue independent authorized work"),
+        ("Low risk waives required owner approval", "Stop all work after a fixed number of attempts")),
 }
 
 

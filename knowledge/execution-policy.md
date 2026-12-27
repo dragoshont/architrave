@@ -160,8 +160,9 @@ Use scoped canonical lifecycle context, never a second loop ledger.
    coordinator may apply a one-line fix directly. Address findings, rerun
    affected checks and refresh affected review evidence before authorized
    deployment: the original reviewers re-check only the affected findings.
-   After two fix rounds that leave serious findings open, stop and bring the
-   exact conflict to the owner instead of starting another round. Verify the actual requested target after
+   After two fix rounds that leave the same serious finding open without new
+   evidence, stop retrying that finding and bring the exact conflict to the
+   owner. Continue independent authorized work. Verify the actual requested target after
    deployment. Review routing, deployment stack and destination are task-specific, not universal
    defaults; this loop does not authorize an unrequested deployment.
 
@@ -868,6 +869,30 @@ verification evidence.
 
 ## Proportional ceremony
 
+Choose the lightest path that can prove the requested outcome. Judge from task
+uncertainty, coupling, irreversibility or security impact, and oracle
+availability (whether a real check can distinguish success from failure):
+
+- Settled, reversible work with a reliable check follows the ordinary direct
+  path and focused verification. Add no planning stage or specialist by default.
+- Resolve material factual uncertainty with bounded research that can change the
+  next action. Hold a consequential unresolved owner choice only where it applies.
+- Keep tightly coupled work with one owner. Delegate only independent slices
+  where isolation or separate context earns the coordination cost.
+- Use independent review for semantic or high-risk claims per the verification
+  floors. If a required oracle is unavailable, leave that criterion unverified;
+  review is not a substitute for the missing check.
+- Compare explicit options when plausible choices materially differ in
+  consequences or reversibility, especially security or irreversible effects.
+  Use the existing Backend Planner, Product Research or Tournament guidance
+  when relevant; routine choices follow established conventions.
+
+Proportionality changes the route, not the controls: never waive host
+permission, protected acceptance or required owner approval. No universal stop
+rule follows from the risk classification, elapsed time or attempt count.
+Honor evidenced lane-local repeat failures, actual owner stops and applicable
+Run retry or resource limits; continue independent authorized work.
+
 Distinguish an acceptance or permission hold from a turn-ending barrier:
 
 | Control | What it protects | Blocking failure | Recovery and decision |
@@ -1072,7 +1097,8 @@ Moved from the always-on lead contract; read when the situation applies.
   coordinator. When one thread writes several components or repeats a
   correction, a fresh session per component can carry scoped state and evidence
   rather than the transcript.
-- The same failure fingerprint twice without new evidence stops the lane.
+- The same failure fingerprint twice without new evidence stops retries on
+  that lane, not independent work. Preserve any binding Run stop.
   A periodic check that observes no relevant task change is not progress; stop the
   ticking and act on the lane instead of writing status prose.
   Retire assigned scheduled automation under the Context rules in
