@@ -73,6 +73,12 @@ EXTERNAL_TYPES = {
 }
 EVENT_TYPE_RE = re.compile(r"^[a-z][a-z0-9_.-]+$")
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+REVIEW_CHARGES = {
+    "intent": "Review charge: INTENT. Judge whether the implementation fulfils the stated objective and acceptance "
+              "criteria as the owner intended, including scope omissions and contradicted guidance.",
+    "control": "Review charge: CONTROL. Judge correctness and safety: failure modes, boundaries, ownership and "
+               "recovery under uncertainty, regressions and claims that lack observed evidence.",
+}
 ROUTED_FINGERPRINT_RE = re.compile(r"[0-9a-f]{64}")
 ROUTED_ACK_RE = re.compile(r"^ARCHITRAVE-ROUTED ([0-9a-f]{64}) (resolved|declined)\b")
 SENSITIVE_KEY_RE = re.compile(
@@ -4224,12 +4230,19 @@ class RunStore:
 
     def prepare_native_semantic_review(
         self, run_id: str, task_id: str, *, host_owner: str, invocation_id: str, reviewer: str,
+        charge: str | None = None,
     ) -> tuple[NativeSemanticTicket, str]:
-        """Only the installed joined bridge executes this producer, never an imported report."""
+        """Only the installed joined bridge executes this producer, never an imported report.
+
+        An optional review charge (intent or control) is bound into the prompt and receipt so one native receipt
+        can count as one of the two distinct final-review charges.
+        """
         from worker_adapters import git_status, workspace_fingerprint
 
         if reviewer not in {"code-review", "rubber-duck"}:
             raise RuntimeFailure("SEMANTIC_REVIEWER_UNSUPPORTED", "a supported independent review role is required")
+        if charge is not None and charge not in REVIEW_CHARGES:
+            raise RuntimeFailure("SEMANTIC_CHARGE_INVALID", "review charge must be intent or control")
         require_id(host_owner, "joined owner")
         require_id(invocation_id, "host invocation")
         state = self.load(run_id)
@@ -4256,7 +4269,7 @@ class RunStore:
                     and binding.get("taskId") == task_id and binding.get("source") == source
                     and binding.get("objectiveVersion") == state["objective"]["version"]
                     and binding.get("authority") == self._semantic_authority(state, task)
-                    and binding.get("role") == reviewer):
+                    and binding.get("role") == reviewer and binding.get("charge") == charge):
                 raise RuntimeFailure("SEMANTIC_ALREADY_OBSERVED", "this role already reviewed the frozen subject; new source/evidence is required")
         challenge = secrets.token_hex(32)
         now = dt.datetime.now(dt.timezone.utc)
@@ -4268,14 +4281,18 @@ class RunStore:
             "hostTaskId": None, "challengeHash": sha256_value(challenge),
             "preparedAt": now.isoformat(), "expiresAt": (now + dt.timedelta(seconds=budget["timeoutSeconds"])).isoformat(),
             "reviewScope": review_scope,
+            **({"charge": charge} if charge else {}),
         }
         instructions = {
             "scope": str(self.repository), "source": source, "criteria": binding["criteria"],
             "objective": state["objective"]["description"], "task": task["objective"],
             "challenge": challenge,
             "reviewScope": review_scope,
+            **({"charge": charge} if charge else {}),
         }
         prompt = (
+            (REVIEW_CHARGES[charge] + " ") if charge else ""
+        ) + (
             "Independently review the FULL frozen IMPLEMENTATION SOURCE, not a previous report. "
             "The declared reviewScope explicitly excludes canonical/private control-plane history and trust metadata; "
             "do not claim tracked-repository/history/Run acceptance. Retain that uncovered category in your summary. "
@@ -4440,6 +4457,7 @@ class RunStore:
         receipt = {
             "schema": "architrave.native-semantic-review.v1", "verdict": report["verdict"],
             "family": family, "reviewer": "host-native", "criteria": binding["criteria"],
+            **({"charge": binding["charge"]} if binding.get("charge") else {}),
             "binding": binding, "completion": completion, "report": redact({
                 "summary": report["summary"], "findings": report["findings"],
             }), "resultSha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),

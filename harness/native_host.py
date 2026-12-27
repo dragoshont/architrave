@@ -7,6 +7,7 @@ stdin and independently obtains task outcomes from its existing host connection.
 
 from __future__ import annotations
 
+import inspect
 import json
 from pathlib import Path
 import re
@@ -362,6 +363,12 @@ def emit_source_inventory(paths):
         print(json.dumps({"status": "source-inventory", "files": chunk}, separators=(",", ":")), flush=True)
 
 
+def baseline_argument(head: str) -> dict:
+    """Bind the admitted base commit when the installed render_prompt supports it (lands with worker_adapters)."""
+    return ({"baseline_revision": head}
+            if "baseline_revision" in inspect.signature(render_prompt).parameters else {})
+
+
 def requirements_kickoff(store: RunStore, task: dict, reqs: object) -> str:
     """Validate the tool's explicit binding against canonical state before host admission."""
     if store.requirements_document() is not None:
@@ -424,6 +431,27 @@ def unresolved_native_reservations(store: RunStore, host_tasks: list[dict]) -> l
     return reservations
 
 
+def late_host_sessions(state: dict, host_tasks: list[dict], task_id: str | None = None) -> list[dict]:
+    """Host sessions still running for an attempt the Run already closed: never released by silence or redispatched over."""
+    live = {(worker.get("nativeBinding") or {}).get("hostTaskId") for worker in state["workers"]
+            if worker["status"] == "RUNNING"}
+    running = {task["id"]: task for task in host_tasks if task["status"] == "running"}
+    late = []
+    for worker in state["workers"]:
+        if (worker.get("adapter") != "native" or worker["status"] == "RUNNING"
+                or task_id is not None and worker.get("taskId") != task_id):
+            continue
+        binding = worker.get("nativeBinding") or {}
+        marker = f"Architrave native attempt:{worker['id']}"
+        hosts = ([binding["hostTaskId"]] if binding.get("hostTaskId") else
+                 [task["id"] for task in running.values() if task["description"] == marker])
+        for host_id in hosts:
+            if host_id in running and host_id not in live:
+                late.append({"taskId": worker.get("taskId"), "attemptId": worker["id"], "hostTaskId": host_id,
+                             "hostOwner": binding.get("owner"), "attemptStatus": worker["status"]})
+    return late
+
+
 def refuse_unreconciled_native_workers(store: RunStore, run_id: str) -> None:
     """Keep the read-only refusal seam for callers without joined-host cleanup proof."""
     for _, task, worker in native_workers(store, run_id):
@@ -473,6 +501,12 @@ def native_recovery_targets(store: RunStore, run_id: str, host_owner: str,
         )
         targets.append({"attemptId": worker["id"], "taskId": task["id"], "hostTaskId": host_id,
                         "removeRequired": not retained})
+    for state in [store.load(run_id)]:
+        for late in late_host_sessions(state, host_tasks, task_id):
+            if late["hostOwner"] not in {None, host_owner}:
+                continue  # Another joined host owns it; dispatch stays held until that host reconciles it.
+            targets.append({"attemptId": late["attemptId"], "taskId": late["taskId"], "hostTaskId": late["hostTaskId"],
+                            "removeRequired": True, "lateSession": True})
     if len({item["hostTaskId"] for item in targets}) != len(targets):
         raise RuntimeFailure("NATIVE_RECOVERY_PENDING", "multiple Run attempts claim the same host owner")
     return targets
@@ -514,7 +548,8 @@ def confirm_native_recovery(store: RunStore, run_id: str, host_owner: str,
             raise RuntimeFailure("NATIVE_RECOVERY_PENDING", "native attempt disappeared during host cleanup")
         if worker["status"] != "RUNNING" or task["status"] != "RUNNING":
             recovered.append({"taskId": task["id"], "attemptId": worker["id"],
-                              "hostRemovalConfirmed": target["removeRequired"], "alreadySettled": True})
+                              "hostRemovalConfirmed": target["removeRequired"], "alreadySettled": True,
+                              **({"lateHostOwnerClosed": True} if target.get("lateSession") else {})})
             continue
         binding = worker.get("nativeBinding") or {}
         if ((task.get("lease") or {}).get("owner") != worker["id"]
@@ -608,11 +643,13 @@ def main():
                 run_id, request["taskId"], recipe=request.get("recipe", "test"), ci_run_id=request.get("ciRunId"))})
             return 0
         if action == "semantic-review":
-            if set(request) - {"repo", "action", "runId", "taskId", "owner", "invocationId", "reviewer", "nativeInstallation"}:
+            if set(request) - {"repo", "action", "runId", "taskId", "owner", "invocationId", "reviewer", "charge",
+                               "nativeInstallation"}:
                 raise RuntimeFailure("NATIVE_TRANSPORT_INVALID", "semantic execution does not accept result/model/producer claims")
             review, prompt = store.prepare_native_semantic_review(
                 run_id, request["taskId"], host_owner=request["owner"],
                 invocation_id=request["invocationId"], reviewer=request["reviewer"],
+                charge=request.get("charge"),
             )
             emit({"status": "prepared", "prompt": prompt, "agentType": request["reviewer"],
                   "maxTurns": review.budget.get("maxTurns", 12), "expiresAt": review.binding["expiresAt"],
@@ -640,6 +677,13 @@ def main():
         kickoff = requirements_kickoff(store, task, request.get("reqs"))
         routed = None
         retry_hypothesis = request.get("retryHypothesis")
+        if request.get("hostTasks") is not None:
+            late = late_host_sessions(state, host_task_inventory(request["hostTasks"]), task_id)
+            if late:
+                raise RuntimeFailure(
+                    "NATIVE_RECOVERY_PENDING",
+                    "a host session of a closed attempt is still running; cancel or recover it before redispatch",
+                    details={**late[0], "hostDisposition": "live-late-session"})
         if request.get("routedBlocker") is not None:
             routed = routed_dispatch(store, state, task_id, request["routedBlocker"])
             # The routed defect is the new evidence for this owner's next attempt.
@@ -655,7 +699,7 @@ def main():
         packet = {**task["workPacket"], "budget": ticket.snapshot["budget"]}
         emit({
             "status": "prepared", "binding": ticket.binding,
-            "prompt": kickoff + render_prompt(packet) + "\n"
+            "prompt": kickoff + render_prompt(packet, **baseline_argument(ticket.snapshot["head"])) + "\n"
             + f"Current Run: {run_id}. Use declared context, not another Run's scratch, receipts or latest-history discovery. "
             + "Explicit same-run reuse still requires current source and authority bindings.\n"
             + f"Use ONLY this isolated workspace, with absolute paths: {task['workspace']}\n"
