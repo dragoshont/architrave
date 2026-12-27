@@ -5,6 +5,7 @@ import contextlib
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import signal
@@ -177,6 +178,13 @@ def main():
     )
     assert ruling("Verdict: PASS\n**Verdict: pass**") == "PASS"
     print("ok    labelled ruling agreement")
+    # The rubric must describe what ruling() does with disagreeing labelled lines.
+    rubric = ' '.join((ROOT / 'gates' / 'rubric.md').read_text(encoding='utf-8').split())
+    assert 'never overrides the first' not in rubric, 'rubric must not say the first verdict line decides'
+    example = re.search(r"`([^`]*verdict: \w+)` then `([^`]*verdict: \w+)`[^.;]*give no ruling", rubric, re.I)
+    assert example, 'rubric must give a disagreeing labelled example that yields no ruling'
+    assert ruling(example.group(1) + '\n' + example.group(2)) is None, example.groups()
+    print("ok    rubric matches labelled ruling")
     scratch = ROOT / '.architrave' / 'test-fixtures'
     scratch.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='gates-', dir=scratch) as directory:
