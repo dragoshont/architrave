@@ -15,8 +15,10 @@ skill's reported directory (`../..`), not repository cwd or guessed caches.
   Missing sources on another ref do not authorize changing the assigned base.
   Report denied host authorization without bypassing it or retrying unchanged.
 - Work to assigned task/attempt IDs and acceptance from canonical `state context`.
-  Use the parent's state API with `--worker <assigned-id>` for observations,
-  evidence and retained results; do not rewrite state or revise intent.
+  Use the parent's state API with `--worker <assigned-id>` only for that
+  attempt's observations, evidence and retained results. The coordinator alone
+  writes shared authority: do not rewrite state, revise intent, select outputs
+  or integrate candidates yourself.
   Read `docs/lifecycle-state.md` from the supplied kit when using that protocol.
   Without selected state, existing tasks.md is migration input only. Read current
   corrections and failed approaches first. Report actual progress and evidence;
@@ -25,7 +27,12 @@ skill's reported directory (`../..`), not repository cwd or guessed caches.
   scope; report missing sources or narrowed acceptance to the parent.
   Do not start a recursive program board or redeclare the parent's work.
 - Keep the assigned outcome, owned scope, expected result and any authorization
-  holds. Use host limits for brief tasks; explicit acceptance checks, finite
+  holds. Verify the baseline revision, governing source references and contracts,
+  exact owned paths, explicit exclusions and acceptance before acting. The
+  assignment does not grant or widen host permissions. Hold the affected action
+  if those bindings conflict or are unknown; report discrepancies without
+  changing the governing sources or relaxing acceptance. Use host limits for
+  brief tasks; explicit acceptance checks, finite
   budgets and recovery detail apply when assigned or required by risk.
   No child spawning, scope expansion, new dependencies
   or model overrides merely to complete the assignment.
@@ -51,6 +58,9 @@ skill's reported directory (`../..`), not repository cwd or guessed caches.
   and terminal-result/handback. Send an extra update only for a material blocker,
   a changed next action or an explicit question; no periodic status or full logs.
   Name changed behavior, remaining criterion, exact command/result and ownership.
+  Bind each check to the exact candidate, governing inputs, baseline and check
+  inputs. Retain old results on their original identity; report new evidence for
+  a changed candidate rather than relabeling prior evidence.
   Do not wait for an owner progress question. Code ready can coexist with pending
   verification; never call a failed or running check passed. With a stable
   candidate, hand back permitted ownership rather than waiting on unrelated
