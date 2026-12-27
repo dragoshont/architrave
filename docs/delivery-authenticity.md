@@ -1,9 +1,14 @@
 # Delivery authenticity
 
-The current task workflow uses `tasks.md`. The SPEC/REQ completion barrier is
-retired; startup guidance and advisory loop detection remain. The commands below
-are legacy explicit opt-in checks, not prerequisites to close an ordinary turn.
-Retained pre-tool-use handlers leave old declarations untouched and return `{}`.
+Ordinary work uses canonical lifecycle state: `.architrave/state.yaml`, kept
+through `python harness/architrave_cli.py state` (see
+[lifecycle-state.md](lifecycle-state.md)). Without selected state, an existing
+`tasks.md` is a one-time migration input, not a competing authority. The
+SPEC/REQ completion barrier is retired. Startup guidance and advisory loop
+detection remain; retained pre-tool-use handlers leave old declarations
+untouched and return `{}`. Everything below the next section is a **legacy
+explicit opt-in** check for a session that chooses to declare REQ delivery. It
+is not a prerequisite for closing an ordinary turn.
 
 The owner's requested outcome is the acceptance target. Working UI, storage or
 orchestration is not evidence that an unexecuted provider worked. A test-only
@@ -13,11 +18,12 @@ that outcome.
 ## Small default, on-demand detail
 
 The plugin's small session bootstrap points to the lead skill; it does not
-inject every role or policy. Non-trivial work declares its REQs and original
-owner references, starts one scoped program board and opens/reads the browser
-canvas before implementation. Read-only questions and trivial edits do not
-need this lifecycle. Assigned children follow their parent scope, not a second
-supervisor.
+inject every role or policy. Non-trivial work uses the selected lifecycle
+state and its optional board. It does not need a REQ declaration. Read-only
+questions and trivial edits need neither. Assigned children follow their
+parent scope and board, not a second supervisor. Only a session that opts into
+the legacy delivery audit declares REQs and original owner references and
+opens/reads the browser canvas board described below.
 
 The detailed rules live in `knowledge/execution-policy.md` and the review rubric.
 New fixtures, fakes, mocks, stubs, canned/replayed provider results and
@@ -42,9 +48,110 @@ original image/design file whose identity must survive the work. File
 attachments on the referenced owner events are also bound automatically.
 The host event must be an attributable original owner message, not an
 agent-originated `user.message`, system notification or continuation reminder.
-The host's standard image-attachment reminder is allowed only with an attached
-image; the original owner message and attached file identities remain bound.
+The owner's typed `content` is bound and must not contain host/relay markup.
+The host appends its own notification/reminder blocks to `transformedContent`
+of genuine owner input. Those blocks are neither bound nor rejected, but a
+`<cross_session_message>` envelope there still marks a message from another
+session. File attachments on the original owner message remain bound.
 No private message contents are copied into source control.
+
+### Owner direction carried from a coordinator
+
+A delegated session can cite the coordinator's kickoff or follow-up message as
+`--request` when the owner's own direction can be traced through the actual
+supported Copilot relay. It is verified, not trusted, and only when all of
+these hold:
+
+1. The host recorded the event with `source: agent-<sender-session-uuid>` and
+   prefixed `transformedContent` with a `<cross_session_message>` header. That
+   header must name the same sender and its `source_tool_call_id`.
+2. The sender's local `events.jsonl` has exactly one successful
+   `create_session` (kickoff prompt) or `send_session_message` call with that
+   ID, and its text is byte-identical to the relayed content.
+3. The host's result for that call names this session as the recipient
+   (`(id: <uuid>)` for `create_session`, `Session ID: <uuid>.` for
+   `send_session_message`), matching this session's single `session.start`.
+4. The delegation names at least one owner source no later than the call,
+   one hop only:
+   - a quoted passage (curly or straight double quotes, four or more words)
+     of whole sentences or lines of a direct owner message. A clipped clause
+     that drops the rest of its sentence fails; or
+   - `host:<event uuid>` citing a direct owner message or a confirmed choice.
+     A confirmed choice is the host's `human_response.recorded` event with
+     actor `human_response` and responseKind `ask_user`, tied to exactly one
+     successful `ask_user` call. It counts only in a sender no other session
+     coordinates, because the host record does not show whether an agent
+     supplied an answer relayed into a coordinated session.
+5. Each cited source is still current, read live at check time:
+   - a confirmed choice must be the latest answer to that exact question and
+     options;
+   - every later owner input (a direct message or confirmed choice after the
+     earliest cited source) must be cited too, or be applied in canonical
+     state: an owner source (`reference: host:<event uuid>`) that a goal,
+     task, constraint, criterion, decision or correction actually uses. A bare
+     `record_source` pointer does not reconcile anything;
+   - every canonical correction (supersede, cancel, retire, defer, revise,
+     reorder or activate) of an entity or decision a cited source originated
+     must cite its owner sources too. A canonical decision or correction that
+     touches no cited source is unrelated and changes nothing.
+
+   Canonical state is read only from the coordinator's host-recorded working
+   directory: the `context.cwd` of the sender's single `session.start`, and
+   its Git root's selected `.architrave/state.yaml`. The coordinator's
+   `--draft` preflight and the receiving session therefore read the same
+   store, never their own working directory or a sibling one. A missing or
+   unreadable recorded directory fails the check. A readable directory with
+   no selected state is reported as such, and no canonical correction is
+   visible then.
+
+The reference binds the relay event, sender call, recipient and owner
+references (including their attachments). It keeps three things apart:
+
+- `statements`: verbatim owner language only, in host order. That is each
+  cited owner message whole, so its conditions, exclusions and order travel,
+  plus only the text the owner selected or typed in a confirmed choice.
+- `choices`: the agent's question, every option and the selected answer, as
+  provenance and display.
+- `binding`: generated notes for the applicable canonical corrections, which
+  stay actionable negative or current scope.
+
+Only `statements` count as owner words for quotation consumers such as
+withdrawals and `session-audit`. An agent question, an unselected option or a
+generated note can never serve as verbatim owner approval or revocation. A
+quote is only a locator. Other coordinator text stays sender guidance. Any unresolved source
+fails the whole reference, as do a paraphrase, a pasted "the user approved"
+claim, an assistant message or tool result, a later or system message, a
+duplicate owner, choice or call ID, altered relay text, a forged header, a
+different recipient, a missing start record and an unavailable sender log
+(for example a cloud or remote coordinator). Coordinators should put non-owner
+literals in backticks, not quotes. A withdrawal through a relay must quote
+words from those verified sources.
+
+Relay acceptance is opt-in per consumer. Delivery declarations, checks,
+amendments, withdrawals, pauses and `session-audit` use it. Protected
+approvals such as learning policy changes keep the strict same-session owner
+rule. A verified relay carries intent scope only: it never grants, implies or
+replaces a host permission. A host approval prompt or denial stays binding.
+Staleness is decided by host identity and canonical supersession, never by
+wording. When the check cannot prove the transfer, it names the unsupported
+link once. The coordinator then cites or canonically records the owner input
+it already has; it brings only a genuinely new decision to the owner, who is
+never asked to repeat unchanged scope.
+
+Check transfer early with the read-only command (exit 0 verified, 2 blocked):
+
+```text
+python <kit>/gates/gate_runner.py delivery-audit --relay-check --session <coordinator-uuid> --draft <draft-delegation.txt>
+python <kit>/gates/gate_runner.py delivery-audit --relay-check --session <child-uuid> --request <relayed-event-id>
+```
+
+The coordinator runs the draft form before promising delegated execution. When
+it blocks, the coordinator states that one limitation in plain language. It
+quotes the owner's words, or it asks the owner only for a genuinely new
+decision. It does not ask the owner to repeat an unchanged one. The child's
+form reports which owner passages it actually carries. Generic
+`deliver-scoped-change` guidance is independent of this check and of
+Architrave installation.
 
 New declarations require explicit repository-relative source/dependency paths.
 Files and bounded directories are supported; directory contents include
