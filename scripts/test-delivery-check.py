@@ -1228,6 +1228,17 @@ class RelayedOwnerDirection(DeliveryFixture):
                                 [kickoff, *self.choice(CHOICE, "ask-1", "Linux")], position=3)
                 self.assert_unverifiable("is not one earlier owner message or confirmed choice")
 
+    def test_one_failure_names_every_later_uncited_owner_input(self):
+        ids = [LATER, "66666666-6666-4666-8666-666666666666", "77777777-7777-4777-8777-777777777777"]
+        later = [self.owner_says(eid, f"2026-01-01T09:5{2 + n}:00Z", f"Owner note {n} for the pilot.")
+                 for n, eid in enumerate(ids)]
+        self.redelegate(self.original, later, position=3)
+        self.assert_unverifiable("later owner inputs " + ", ".join(f"host:{eid}" for eid in ids) + " are not cited")
+        self.redelegate(self.original + f" Also host:{ids[1]}.", later, position=3)
+        self.assert_unverifiable(f"later owner inputs host:{ids[0]}, host:{ids[2]} are not cited")
+        self.redelegate(self.original + " " + " ".join(f"host:{eid}" for eid in ids), later, position=3)
+        self.assertEqual(len(self.relay_reference()["relay"]["owner_requests"]), 4)
+
     def test_superseded_or_later_owner_input_makes_relay_stale(self):
         later_answer = self.choice(LATER, "ask-2", "Windows", when="2026-01-01T09:57:00Z")
         self.redelegate(f"Owner choice host:{CHOICE}.", self.choice(CHOICE, "ask-1", "Linux") + later_answer,
