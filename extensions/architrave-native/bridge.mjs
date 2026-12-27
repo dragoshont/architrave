@@ -547,7 +547,7 @@ const tools = [
       owner_handle: { type: "string", description: "Optional retained idle owner already bound to this same canonical task/objective; never repurpose another task's context" },
       model: { type: "string", description: "Optional explicit USER-requested host model pin; omit to inherit host settings" },
       retry_hypothesis: { type: "string", description: "New bounded hypothesis required for an intentional retry without new observed evidence" },
-      routed_blocker: { type: "string", pattern: "^[0-9a-f]{64}$", description: "Exact pending blocker fingerprint from architrave_native_routes or a candidate's ownership report; routes that correction to this responsible task once" },
+      routed_blocker: { type: "string", pattern: "^[0-9a-f]{64}$", description: "Exact pending blocker fingerprint from architrave_native_routes or a candidate's ownership report; routes that correction to this responsible task once. A completed dispatch also admits one actionable route itself (routedFollowUp)" },
     }, required: ["repo", "run_id", "task_id"], additionalProperties: false },
     handler: async (args, invocation) => {
       if (invocation.signal?.aborted) return result({ status: "failed",
@@ -1048,5 +1048,31 @@ tools.push({
       resultType: results.some(item => item.resultType === "failure") ? "failure" : "success" };
   },
 });
+
+// #94: when a completed dispatch reports an actionable misowned-blocker route (its owner is READY and admissible),
+// admit that correction once through the same dispatch path, capacity checks, grants and Run start transaction.
+// Event-driven by this terminal result only: no timer, no running-owner interruption, at most one per call.
+const dispatchOnce = tools[0].handler;
+async function followActionableRoute(args, invocation, reply) {
+  let value;
+  try { value = JSON.parse(reply.textResultForLlm); } catch { return reply; }
+  const ownership = value?.result?.ownership ?? value?.candidate?.result?.ownership;
+  const routes = Array.isArray(ownership?.actionableRoutes) ? ownership.actionableRoutes : [];
+  // A route reopened by its own failed routed attempt goes back to the coordinator, not an automatic retry.
+  const next = routes.find(route => route.fingerprint !== args.routed_blocker);
+  if (!next || invocation.signal?.aborted) return reply;
+  let outcome;
+  try {
+    outcome = JSON.parse((await dispatchOnce({ repo: args.repo, run_id: args.run_id, task_id: next.responsibleTaskId,
+      routed_blocker: next.fingerprint, ...(next.reqs?.length ? { reqs: next.reqs } : {}) }, invocation)).textResultForLlm);
+  } catch (error) {
+    outcome = { status: "failed", error: { code: "NATIVE_HOST_FAILED", stage: error.stage || "preflight",
+      message: String(error.message ?? error) } };
+  }
+  return { ...reply, textResultForLlm: JSON.stringify({ ...value, routedFollowUp: {
+    fingerprint: next.fingerprint, responsibleTaskId: next.responsibleTaskId, trigger: args.task_id,
+    detectedAt: next.detectedAt, outcome } }) };
+}
+tools[0].handler = async (args, invocation) => followActionableRoute(args, invocation, await dispatchOnce(args, invocation));
 
 session = await joinSession({ tools });

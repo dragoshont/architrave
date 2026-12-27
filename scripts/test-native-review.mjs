@@ -748,6 +748,68 @@ print(blocker_routes(s,s.load('routed'))[0]['fingerprint'])
         const duplicate = await call(dispatchTool, { ...packet, routed_blocker: fingerprint }, "routed-duplicate");
         ok(duplicate.status === "failed" && duplicate.error?.code === "ROUTE_SETTLED" && starts === 1, JSON.stringify(duplicate));
     });
+    await scenario("fixture: a freed owner is admitted for its routed correction once", async () => {
+        const seed = spawnSync(python, ["-c", `
+import sys
+sys.path.insert(0,sys.argv[1]+'/harness')
+from architrave_runtime import RunStore
+s=RunStore(sys.argv[2])
+s.create(run_id='autoroute',goal='Route',outcome='Routed once',autonomy_scope='approved-program',
+ policy_allow=[{'scope':'repository','operations':['edit']}],
+ criteria=[{'id':'FIX','description':'d','scope':'fixture','risk':'R0','verificationType':'deterministic','blocking':True}])
+for t,p in [('origin','b'),('owner','a'),('spare','c')]:
+ s.add_task('autoroute',{'id':t,'objective':'Own '+p,'acceptanceCriteria':['FIX'],'workerProfile':'native','risk':'R0',
+  'pushback':'KEEP:fixture','mutablePaths':[p+'/**'],'maxAttempts':2,
+  'workPacket':{'budget':{'timeoutSeconds':20,'maxOutputBytes':800,'maxTurns':4}}})
+`, ROOT, repo], { encoding: "utf8" });
+        assert.equal(seed.status, 0, seed.stderr);
+        const blockerLine = path => `ARCHITRAVE-BLOCKER ${JSON.stringify({ path, requirement: "r", evidence: "e", remedy: "m" })}`;
+        const finish = (id, agentType, status, text) => setTimeout(() => {
+            const task = tasks.get(id);
+            if (!task) return;
+            task.status = status; task.latestResponse = text;
+            emit({ type: "subagent.completed", id: `completion-${id}`, agentId: id, timestamp: new Date().toISOString(),
+                data: { toolCallId: id, agentName: agentType, firstDispatchedModel: "gpt-fixture", modelSelectionSource: "fixture", cancelled: false } });
+            emit({ type: "session.background_tasks_changed" });
+        }, 30);
+        let ownerHost, routedStarts = 0;
+        taskRpc.startAgent = async args => {
+            const { agentId: id } = await running(args);
+            const fingerprint = /Routed correction ([0-9a-f]{64})/.exec(args.prompt)?.[1];
+            if (fingerprint) { routedStarts++; finish(id, args.agentType, "idle", `fixed\nARCHITRAVE-ROUTED ${fingerprint} resolved`); }
+            else if (args.prompt.includes("autoroute/owner")) ownerHost = { id, agentType: args.agentType };
+            else if (args.prompt.includes("autoroute/origin")) finish(id, args.agentType, "idle", blockerLine("a/start.py"));
+            else finish(id, args.agentType, "idle", blockerLine("a/other.py"));
+            return { agentId: id };
+        };
+        const packet = task_id => ({ repo, run_id: "autoroute", task_id });
+        const ownerCall = call(dispatchTool, packet("owner"), "auto-owner-busy");
+        for (let wait = 0; !ownerHost && wait < 200; wait++) await sleep(20);
+        ok(ownerHost, "owner never started");
+        // Owner busy: the origin finishes and its route is held, never a duplicate owner start.
+        const origin = await call(dispatchTool, packet("origin"), "auto-origin");
+        const [route] = origin.result?.ownership?.blockers ?? [];
+        ok(route?.route === "owner-busy" && !origin.routedFollowUp && routedStarts === 0, JSON.stringify(origin));
+        // The owner's observed failure frees it; that same dispatch admits the routed correction exactly once.
+        finish(ownerHost.id, ownerHost.agentType, "failed", "owner attempt failed");
+        const freed = await ownerCall;
+        const follow = freed.routedFollowUp;
+        ok(follow?.fingerprint === route.fingerprint && follow.trigger === "owner" && routedStarts === 1 &&
+            follow.outcome?.result?.ownership?.routed?.status === "handed-back", JSON.stringify(freed));
+        // Duplicate trigger and fresh-process (restart) view: settled, no second start, timeline observable.
+        const duplicate = await call(dispatchTool, { ...packet("owner"), routed_blocker: route.fingerprint }, "auto-duplicate");
+        ok(duplicate.error?.code === "ROUTE_SETTLED" && routedStarts === 1, JSON.stringify(duplicate));
+        const routesTool = options.tools.find(tool => tool.name === "architrave_native_routes");
+        const listed = await call(routesTool, { repo, run_id: "autoroute" }, "auto-routes");
+        const settled = listed.result.routes.find(item => item.fingerprint === route.fingerprint);
+        ok(settled.status === "handed-back" && settled.timeline.detectedAt && settled.timeline.admittedAt &&
+            settled.timeline.acknowledgedAt && !settled.timeline.integratedAt, JSON.stringify(settled));
+        // An owner awaiting integration is not admissible: a new route to it stays held with no follow-up.
+        const spare = await call(dispatchTool, packet("spare"), "auto-spare");
+        const [held] = spare.result?.ownership?.blockers ?? [];
+        ok(held?.route === "coordinator" && held.responsibleStatus === "WAITING_RESOURCE" &&
+            !spare.routedFollowUp && routedStarts === 1, JSON.stringify(spare));
+    });
     if (failures.length) {
         console.error(`FAIL native dispatch fixtures (${failures.length}); fixture root: ${root}\n${failures.join("\n")}`);
         process.exit(1);

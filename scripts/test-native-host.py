@@ -26,7 +26,7 @@ RunStore.add_task = lambda self, run_id, task, actor="coordinator": _fixture_add
 from worker_adapters import command_for, execute_work_packet
 from workspaces import WorkspaceManager
 from architrave_runtime import find_task
-from native_host import (blocker_routes, ownership_report, routing_observation, requirements_kickoff,
+from native_host import (_owner_hold, blocker_routes, ownership_report, routing_observation, requirements_kickoff,
                          refuse_unreconciled_native_workers)
 
 
@@ -1111,6 +1111,12 @@ class NativeHostTests(unittest.TestCase):
         self.store.complete_task(run_id, "component-a", evidence_refs=[gate["gateRef"]])
         [integrated] = self.native_routes(run_id)
         self.assertEqual(("integrated", [gate["gateRef"]]), (integrated["status"], integrated["acceptance"]["gateRefs"]))
+        timeline = integrated["timeline"]
+        self.assertEqual(["acknowledgedAt", "admittedAt", "detectedAt", "integratedAt"], sorted(timeline))
+        # Existing worker/artifact timestamps are second-precision; lease timestamps keep fractions.
+        ordered = [parse_iso(timeline[key]).replace(microsecond=0)
+                   for key in ("detectedAt", "admittedAt", "acknowledgedAt", "integratedAt")]
+        self.assertEqual(sorted(ordered), ordered)
         self.assertIn("redispatch origin task integrate-b", integrated["next"])
 
     def test_routed_acknowledgement_requires_host_assigned_attempt_and_never_redispatches(self):
@@ -1174,6 +1180,40 @@ class NativeHostTests(unittest.TestCase):
         self.assertEqual(("unacknowledged", "conflicting", 2),
                          (conflict["status"], conflict["acknowledgement"]["outcome"], len(conflict["assignedAttempts"])))
 
+    def test_ready_owner_holds_are_precise_and_never_actionable(self):
+        # Missing repository edit grant: the route is held with the policy reason; the origin still finishes.
+        state = self.store.create(
+            run_id="no-grant", goal="g", outcome="o",
+            criteria=[{"id": "FIX", "description": "d", "scope": "fixture", "risk": "R0",
+                       "verificationType": "deterministic", "status": "UNTESTED", "evidenceRefs": [], "blocking": True}])
+        for task_id, paths in (("reader", []), ("owner", ["a/**"])):
+            self.store.add_task(state["runId"], {
+                "id": task_id, "objective": "o", "workerProfile": "native", "acceptanceCriteria": ["FIX"],
+                "risk": "R0", "mutablePaths": paths, "maxAttempts": 2, "workPacket": {"execution": None}})
+        code, frames = self.native_dispatch("no-grant", "reader", "ARCHITRAVE-BLOCKER " + json.dumps(
+            {"path": "a/x.py", "requirement": "r", "evidence": "e", "remedy": "m"}))
+        self.assertEqual(0, code, frames)
+        ownership = frames[-1]["result"]["ownership"]
+        self.assertEqual([], ownership["actionableRoutes"])
+        [held] = ownership["heldRoutes"]
+        self.assertEqual("owner-held", held["route"])
+        self.assertTrue(held["holdReason"].startswith("grant-missing"), held)
+        code, frames = self.native_dispatch("no-grant", "owner", "x", routedBlocker=ownership["blockers"][0]["fingerprint"])
+        self.assertEqual(("ROUTE_HELD", held["holdReason"]),
+                         (frames[-1]["error"]["code"], frames[-1]["error"]["details"]["holdReason"]))
+        self.assertEqual([], [w for w in self.store.load("no-grant")["workers"] if w["taskId"] == "owner"])
+        # Stopped, superseded and deferred owners are held by the same pure precondition check.
+        state = self.store.load(self.ownership_run())
+        owner = find_task(state, "component-a")
+        self.assertIsNone(_owner_hold(state, owner))
+        for change, reason in ((lambda t: t.update(loop={"stopped": True}), "repeated-failure-stop"),
+                               (lambda t: t.update(objectiveVersion=99), "objective-superseded"),
+                               (lambda t: t.update(lane="later"), "lane-deferred"),
+                               (lambda t: t.update(attempts=t["retryPolicy"]["maxAttempts"]), "attempts-exhausted")):
+            changed = json.loads(json.dumps(owner))
+            change(changed)
+            self.assertEqual(reason, _owner_hold(state, changed))
+
     def test_owner_terminal_transition_surfaces_held_route_without_dispatching(self):
         run_id = self.ownership_run()
         busy = self.store.begin_native_worker(run_id, "component-a", host_owner="host")
@@ -1188,8 +1228,9 @@ class NativeHostTests(unittest.TestCase):
         self.assertEqual(workers, len(self.store.load(run_id)["workers"]))
         state = self.store.load(run_id)
         report = ownership_report(self.store, run_id, "component-a", busy.binding["workerId"], "unrelated", None)
-        self.assertEqual([{"fingerprint": route["fingerprint"], "responsibleTaskId": "component-a"}],
-                         report["actionableRoutes"])
+        self.assertEqual([(route["fingerprint"], "component-a", [])],
+                         [(item["fingerprint"], item["responsibleTaskId"], item["reqs"])
+                          for item in report["actionableRoutes"]])
         self.assertEqual("READY", find_task(state, "observer-c")["status"])
 
     def test_blocker_routes_hold_busy_owner_and_classify_without_guessing(self):

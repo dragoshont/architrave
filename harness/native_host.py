@@ -14,6 +14,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from architrave_runtime import (ROUTED_ACK_RE, TERMINAL_TASK_STATUSES, RunStore, RuntimeFailure, find_task, map_effort,
+                                require_mutation_allowed,
                                 primary_criterion_status, redact, requested_effort, safe_relative_path,
                                 sha256_file, sha256_value, state_summary)
 from worker_adapters import path_allowed, render_prompt
@@ -92,10 +93,29 @@ def _retained_results(store: RunStore, state: dict) -> list[dict]:
         value = json.loads(path.read_text(encoding="utf-8"))
         if value.get("schema") != "architrave.native-candidate.v1":
             continue
-        results.append({"artifactRef": f"artifact:{artifact['id']}", "taskId": value["binding"]["taskId"],
+        results.append({"artifactRef": f"artifact:{artifact['id']}", "createdAt": artifact["createdAt"],
+                        "taskId": value["binding"]["taskId"],
                         "attemptId": value["binding"]["workerId"], "status": value["status"],
                         "summary": value.get("summary") or ""})
     return results
+
+
+def _owner_hold(state: dict, owner: dict) -> str | None:
+    """Admission preconditions checked without starting anything; the start transaction re-checks them."""
+    if (owner.get("loop") or {}).get("stopped"):
+        return "repeated-failure-stop"
+    if owner.get("objectiveVersion", state["objective"]["version"]) != state["objective"]["version"]:
+        return "objective-superseded"
+    if owner.get("lane", "product") not in {item["id"] for item in state["lanes"]["active"]}:
+        return "lane-deferred"
+    if owner["attempts"] >= owner["retryPolicy"]["maxAttempts"]:
+        return "attempts-exhausted"
+    if owner["mutablePaths"]:
+        try:
+            require_mutation_allowed(state, "repository", "edit", confirmed=False)
+        except RuntimeFailure as error:
+            return f"grant-missing: {error.details.get('reason', error.code) if error.details else error.code}"
+    return None
 
 
 def _responsible(state: dict, origin_task: dict, blocker: dict) -> dict:
@@ -114,6 +134,10 @@ def _responsible(state: dict, origin_task: dict, blocker: dict) -> dict:
                 "action": "Multiple tasks claim this path; the coordinator resolves ownership before routing."}
     owner = owners[0]
     routed = {"responsibleTaskId": owner["id"], "responsibleStatus": owner["status"]}
+    hold = _owner_hold(state, owner) if owner["status"] == "READY" else None
+    if hold:
+        return {**routed, "route": "owner-held", "holdReason": hold,
+                "action": f"Responsible task is READY but cannot be admitted ({hold}); the coordinator settles it."}
     if owner["status"] == "READY":
         return {**routed, "route": "dispatch-owner",
                 "action": "Dispatch the responsible task once with routed_blocker; the origin continues independent work."}
@@ -136,8 +160,11 @@ def _apply_assignments(state: dict, routes: dict[str, dict]) -> None:
         route = routes.get(worker.get("routedBlocker") or "")
         if route is None:
             continue
-        assignment = {"attemptId": worker["id"], "taskId": worker.get("taskId"), "workerStatus": worker["status"]}
+        assignment = {"attemptId": worker["id"], "taskId": worker.get("taskId"), "workerStatus": worker["status"],
+                      "admittedAt": (worker.get("nativeBinding") or {}).get("acquiredAt")}
         route.setdefault("assignedAttempts", []).append(assignment)
+        route["timeline"]["admittedAt"] = assignment["admittedAt"]
+        route["timeline"].pop("acknowledgedAt", None)
         if worker["status"] == "RUNNING":
             # Live or host-unconfirmed: recovery reconciles it; never deliver the correction twice.
             route.update(status="assigned", route="owner-busy", liveAttemptId=worker["id"],
@@ -153,6 +180,7 @@ def _apply_assignments(state: dict, routes: dict[str, dict]) -> None:
             raise RuntimeFailure("ROUTE_EVIDENCE_INVALID", "routed acknowledgement does not match its retained candidate",
                                  details={"attemptId": worker["id"]})
         reference = f"artifact:{artifact['id']}"
+        route["timeline"]["acknowledgedAt"] = worker.get("finishedAt")
         route["acknowledgement"] = {"attemptId": worker["id"], "artifactRef": reference,
                                     "outcome": ack["outcome"], "provenance": ack["provenance"]}
         if ack["outcome"] in {"missing", "conflicting"}:
@@ -167,10 +195,12 @@ def _apply_assignments(state: dict, routes: dict[str, dict]) -> None:
         owner = tasks.get(worker.get("taskId"))
         later = [item for item in state["workers"] if item.get("taskId") == worker.get("taskId")
                  and state["workers"].index(item) > state["workers"].index(worker)]
-        gates = [f"gate:{gate['id']}" for gate in state["gateResults"]
-                 if owner and gate["taskId"] == owner["id"] and gate["status"] == "PASS"
-                 and gate["objectiveVersion"] == state["objective"]["version"]]
+        passed = [gate for gate in state["gateResults"]
+                  if owner and gate["taskId"] == owner["id"] and gate["status"] == "PASS"
+                  and gate["objectiveVersion"] == state["objective"]["version"]]
+        gates = [f"gate:{gate['id']}" for gate in passed]
         if owner and owner["status"] == "COMPLETED" and gates and not later:
+            route["timeline"]["integratedAt"] = max(gate["finishedAt"] for gate in passed)
             route.update(status="integrated", route="redispatch-origin", acceptance={
                 "taskId": owner["id"], "taskStatus": owner["status"], "gateRefs": gates},
                 next=f"Owner fix accepted by an independent gate; redispatch origin task {route['origin']['taskId']}.")
@@ -196,7 +226,8 @@ def blocker_routes(store: RunStore, state: dict) -> list[dict]:
                     routes[fingerprint]["reports"].append(origin)
                 continue
             route = {"fingerprint": fingerprint, "blocker": blocker, "origin": origin, "reports": [origin],
-                     "status": "pending", **_responsible(state, task, blocker)}
+                     "status": "pending", "timeline": {"detectedAt": result["createdAt"]},
+                     **_responsible(state, task, blocker)}
             if route["route"] == "self":
                 route["status"] = "not-misowned"
             routes[fingerprint] = route
@@ -226,7 +257,8 @@ def routed_dispatch(store: RunStore, state: dict, task_id: str, fingerprint: obj
                              details={"status": route["status"], "acknowledgement": route.get("acknowledgement")})
     if route["route"] != "dispatch-owner":
         raise RuntimeFailure("ROUTE_HELD", route["action"],
-                             details={"route": route["route"], "liveAttemptId": route.get("liveAttemptId")})
+                             details={"route": route["route"], "liveAttemptId": route.get("liveAttemptId"),
+                                      "holdReason": route.get("holdReason")})
     return route
 
 
@@ -267,8 +299,14 @@ def ownership_report(store: RunStore, run_id: str, task_id: str, attempt_id: str
     if unexpected:
         report["unassignedAcknowledgements"] = unexpected
     # Event-driven, not timed: this terminal transition may have freed an owner for a held route.
-    report["actionableRoutes"] = [{"fingerprint": route["fingerprint"], "responsibleTaskId": route["responsibleTaskId"]}
+    tasks = {task["id"]: task for task in state["tasks"]}
+    report["actionableRoutes"] = [{"fingerprint": route["fingerprint"], "responsibleTaskId": route["responsibleTaskId"],
+                                   "reqs": tasks[route["responsibleTaskId"]].get("reqs", []),
+                                   "detectedAt": route["timeline"]["detectedAt"]}
                                   for route in routes if route["status"] == "pending" and route["route"] == "dispatch-owner"]
+    report["heldRoutes"] = [{"fingerprint": route["fingerprint"], "route": route["route"],
+                             **({"holdReason": route["holdReason"]} if "holdReason" in route else {})}
+                            for route in routes if route["status"] == "pending" and route["route"] != "dispatch-owner"]
     return report
 
 
