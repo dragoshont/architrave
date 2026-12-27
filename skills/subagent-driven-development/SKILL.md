@@ -11,6 +11,24 @@ Execute plan by dispatching a fresh implementer subagent per task, a task review
 
 **Core principle:** Fresh subagent per task + task review (spec + quality) + broad final review = high quality, fast iteration
 
+## Architrave assignments
+
+When Architrave lifecycle state is selected, follow its development loop and
+delegation policy, not the standalone workflow below (including its ledger,
+model, per-task review and workspace cleanup rules). Compare behavior-sized
+outcomes before splitting: parallelize only when each can be implemented and
+checked on a frozen base without overlapping writes or depending on another
+lane's unintegrated output. Keep coupled behavior in one lane or sequence
+producer and consumer against the selected integrated output. Reuse the parent
+scope; do not create a competing ledger.
+
+Give each child its task/attempt, outcome, baseline revision, governing source
+refs and contracts, exclusive paths, exclusions, existing permission limits
+and acceptance. Children report candidate-specific evidence without writing
+canonical state. The coordinator alone writes shared authority, reconciles
+terminal ownership and integrates candidates on the frozen base under the
+governing policy. Prior evidence stays with the candidate and inputs it checked.
+
 **Narration:** between tool calls, narrate at most one short line — the
 ledger and the tool results carry the record.
 
