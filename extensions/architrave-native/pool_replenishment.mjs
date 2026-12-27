@@ -12,8 +12,10 @@ export function normalizeDispatchOutcome(outcome) {
     return { status: "failed", error: { code: "NATIVE_HOST_FAILED",
       message: "Native dispatch returned no structured outcome; retain scoped holds",
       details: outcome ?? null } };
+  const hasResult = Object.prototype.hasOwnProperty.call(outcome, "result");
   if (outcome.error || (["ok", "candidate"].includes(outcome.status) &&
-      !["failed", "FAIL", "BLOCKED"].includes(outcome.result?.status))) return outcome;
+      (!hasResult || (outcome.result && typeof outcome.result === "object" &&
+        !Array.isArray(outcome.result) && outcome.result.status === "candidate")))) return outcome;
   return { ...outcome, error: { code: "NATIVE_HOST_FAILED",
     message: "Native dispatch returned an unclassified failed or unknown outcome; retain scoped holds",
     details: outcome.result ?? outcome } };

@@ -29,9 +29,9 @@ async function reviewCorrectionControls() {
     const incremental = vm.runInNewContext(core + "; incrementalDispatch",
         { ...poolHelpers, thrownFailure: failure });
     const selected = process.argv.includes("--case") ? process.argv[process.argv.indexOf("--case") + 1] : "all";
-    assert.ok(["all", "capacity", "failure"].includes(selected));
+    assert.ok(["all", "capacity", "failure", "unknown-result"].includes(selected));
     const controls = [];
-    if (selected !== "failure") for (const code of [
+    if (["all", "capacity"].includes(selected)) for (const code of [
         "CHILD_LIMIT", "MUTATION_DENIED", "TASK_NOT_READY",
         "NATIVE_HOST_FAILED", "NATIVE_TRANSPORT_INVALID", "RECONCILIATION_REQUIRED",
     ]) for (const rejected of [false, true]) {
@@ -60,13 +60,21 @@ async function reviewCorrectionControls() {
         assert.deepEqual(Array.from(state.remainingTaskIds), local ? [] : ["B"]);
         controls.push({ code, rejected, reads, requests, refusedARetries: 0 });
     }
-    if (selected !== "capacity") for (const frame of [
+    const failedFrames = [
         { status: "failed", result: { status: "failed", observedHostStatus: "failed",
             errors: ["host worker failed"] } },
         { status: "ok", result: { status: "failed", errors: ["host worker failed"] } },
         { status: "unknown" },
         null,
-    ]) {
+    ];
+    const unknownFrames = [
+        { status: "ok", result: { status: "unknown", detail: "not a native candidate" } },
+        { status: "ok", result: {} },
+        { status: "ok", result: null },
+        { status: "ok", result: "candidate" },
+    ];
+    if (selected !== "capacity") for (const frame of selected === "unknown-result" ? unknownFrames :
+        selected === "all" ? [...failedFrames, ...unknownFrames] : failedFrames) {
         const requests = [];
         const state = await incremental(["A", "B"], async ids => ({
             slots: 1, ready: ids.map(taskId => ({ taskId })), held: [],
@@ -80,6 +88,18 @@ async function reviewCorrectionControls() {
         assert.equal(state.outcomes.length, 1);
         if (frame?.result) assert.deepEqual(state.outcomes[0].outcome.result, frame.result);
         controls.push({ frame, requests, failure: state.error.code });
+    }
+    if (selected === "unknown-result") for (const frame of [
+        { status: "ok", result: { status: "candidate" } },
+        { status: "failed", error: { code: "TASK_NOT_READY", message: "Explicit task-local refusal" } },
+    ]) {
+        const requests = [];
+        const state = await incremental(["A", "B"], async ids => ({
+            slots: 1, ready: ids.map(taskId => ({ taskId })), held: [],
+        }), packet => { requests.push(packet.taskId); return Promise.resolve(packet.taskId === "A" ? frame : { status: "ok" }); });
+        assert.deepEqual(requests, ["A", "B"]);
+        assert.equal(state.error, undefined);
+        controls.push({ frame, requests });
     }
     console.log(JSON.stringify({ evidence: "actual finite core; contract inputs, not live host behavior", controls }, null, 2));
 }
