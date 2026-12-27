@@ -7,7 +7,11 @@ The final whole-branch review gets a package too: run
 `bash scripts/review-package PLAN_FILE MERGE_BASE HEAD` (MERGE_BASE = the commit the
 branch started from, e.g. `git merge-base main HEAD`) and include the
 printed path in the final review dispatch, so the final reviewer reads
-one file instead of re-deriving the branch diff with git commands. Dispatch
+one file instead of re-deriving the branch diff with git commands. The
+package's file list comes from the commit range, so it is complete even when
+the checkout is clean. Under Architrave, state the full BASE and HEAD SHAs and
+HEAD's tree (`git rev-parse HEAD^{tree}`) in the dispatch, and apply
+`gates/rubric.md` **Review binding** and **Final review charges**. Dispatch
 on the most capable available model (see SKILL.md's Model Selection), using
 superpowers:requesting-code-review's
 [code-reviewer.md](../../requesting-code-review/code-reviewer.md). Point it at

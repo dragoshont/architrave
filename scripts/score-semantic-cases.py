@@ -3,12 +3,17 @@
 
 Usage: python scripts/score-semantic-cases.py [--hard|--analysis|--domain] <output.json>
 --blind prints the cases without expected outcomes, for the judge prompt.
+--self-test checks offline that every suite holds seeded defects and correct
+controls, and that approve-all and reject-all reviewers fail while the expected
+answers pass. No model call is made.
 Judge output: [{"case": "C1", "verdict": "REVISE", "responsibilities": {"R1": "preserved", ...}}, ...]
 Analysis output: [{"case": "A1", "result": {...}, "rationale": "..."}]
 Analysis exit 0 means mechanical match only; rationale needs semantic review.
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 from pathlib import Path
 import sys
@@ -103,11 +108,11 @@ def read_answers(cases: list[dict]) -> dict[str, dict]:
     return answers
 
 
-def analysis(cases: list[dict]) -> int:
-    if "--blind" in sys.argv:
+def analysis(cases: list[dict], answers: dict[str, dict] | None = None) -> int:
+    if answers is None and "--blind" in sys.argv:
         print(json.dumps([{k: v for k, v in case.items() if k != "expected"} for case in cases], indent=1))
         return 0
-    answers = read_answers(cases)
+    answers = read_answers(cases) if answers is None else answers
     matched = 0
     for case in cases:
         got = answers.get(case["id"], {})
@@ -140,11 +145,16 @@ def main() -> int:
         return analysis(data["analysis_cases"])
     if "--hard" in sys.argv:
         return hard(data["hard_cases"])
+    if "--self-test" in sys.argv:
+        return self_test(data)
     cases = data["cases"]
     if "--blind" in sys.argv:
         print(json.dumps([{k: v for k, v in case.items() if k != "expected"} for case in cases], indent=1))
         return 0
-    answers = read_answers(cases)
+    return regular(cases, read_answers(cases))
+
+
+def regular(cases: list[dict], answers: dict[str, dict]) -> int:
     verdicts = lost_hit = lost_total = false_lost = preserved_total = unverified_hit = unverified_total = 0
     responsibilities_ok = True
     for case in cases:
@@ -176,12 +186,12 @@ def main() -> int:
     return 0 if verdicts == len(cases) and responsibilities_ok else 1
 
 
-def hard(cases: list[dict]) -> int:
+def hard(cases: list[dict], answers: dict[str, dict] | None = None) -> int:
     """--hard [--blind] or --hard <output>: judge returns {"case","verdict","lost":[S..],"unverified":[S..]}."""
-    if "--blind" in sys.argv:
+    if answers is None and "--blind" in sys.argv:
         print(json.dumps([{k: v for k, v in case.items() if k != "expected"} for case in cases], indent=1))
         return 0
-    answers = read_answers(cases)
+    answers = read_answers(cases) if answers is None else answers
     verdicts = hit = total = false = flagged = flag_total = 0
     responsibilities_ok = True
     for case in cases:
@@ -203,6 +213,62 @@ def hard(cases: list[dict]) -> int:
     print(f"hard: verdict accuracy {verdicts}/{len(cases)}; lost found {hit}/{total}; false lost {false}; "
           f"insufficient evidence flagged {flagged}/{flag_total}")
     return 0 if verdicts == len(cases) and responsibilities_ok else 1
+
+
+def self_test(data: dict) -> int:
+    """Offline discrimination check: a reviewer that approves or rejects everything must fail."""
+    def quiet(score, cases, answers) -> int:
+        with contextlib.redirect_stdout(io.StringIO()):
+            return score(cases, answers)
+
+    def regular_answer(case, verdict=None, status=None):
+        rids = case["responsibilities"]
+        return {"case": case["id"], "verdict": verdict or case["expected"]["verdict"],
+                "responsibilities": {rid: status or case["expected"][rid] for rid in rids}}
+
+    def hard_answer(case, verdict=None, lost=None):
+        expected = case["expected"]
+        return {"case": case["id"], "verdict": verdict or expected["verdict"],
+                "lost": expected["lost"] if lost is None else lost,
+                "unverified": expected["unverified"] if lost is None else []}
+
+    failures = []
+    for key, score, answer in (("cases", regular, regular_answer), ("hard_cases", hard, hard_answer)):
+        cases = data[key]
+        kinds = {case["expected"]["verdict"] == "PASS" for case in cases}
+        if kinds != {True, False}:
+            failures.append(f"{key}: needs a PASS control and a non-PASS seeded defect")
+        everything_lost = (lambda c: list(c["source"])) if key == "hard_cases" else None
+        runs = {
+            "expected": {c["id"]: answer(c) for c in cases},
+            "approve-all": {c["id"]: (answer(c, "PASS", "preserved") if key == "cases" else answer(c, "PASS", []))
+                            for c in cases},
+            "reject-all": {c["id"]: (answer(c, "REVISE", "lost") if key == "cases" else answer(c, "REVISE", everything_lost(c)))
+                           for c in cases},
+        }
+        for name, answers in runs.items():
+            code = quiet(score, cases, answers)
+            if (code == 0) != (name == "expected"):
+                failures.append(f"{key}: {name} reviewer exit {code}")
+    for key in ("analysis_cases", "domain_cases"):
+        cases = data[key]
+        expected = {c["id"]: {"case": c["id"], "result": c["expected"], "rationale": "self-test"} for c in cases}
+        if quiet(analysis, cases, expected) != 0:
+            failures.append(f"{key}: expected answers do not score")
+        if quiet(analysis, cases, {}) == 0:
+            failures.append(f"{key}: missing answers scored")
+    review = [c for c in data["analysis_cases"] if "review_admissible" in c["expected"]]
+    if {c["expected"]["review_admissible"] for c in review} != {True, False}:
+        failures.append("analysis_cases: review-integrity cases need a correct control and seeded defects")
+    for flat in (True, False):
+        answers = {c["id"]: {"case": c["id"], "result": {**c["expected"], "review_admissible": flat}, "rationale": "self-test"}
+                   for c in review}
+        if quiet(analysis, review, answers) == 0:
+            failures.append(f"analysis_cases: {'approve' if flat else 'reject'}-all review-integrity reviewer scored")
+    for failure in failures:
+        print(f"FAIL: {failure}")
+    print(f"self-test: {'PASS' if not failures else 'FAIL'}; expected answers score, approve-all and reject-all fail")
+    return 0 if not failures else 1
 
 
 if __name__ == "__main__":

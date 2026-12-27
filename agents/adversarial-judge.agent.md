@@ -10,7 +10,10 @@ Run scope, target, operation, receipt, rollback, and live verification. You
 evaluate and never edit. An R3/R4 semantic gate needs one independent review;
 when `review.crossFamily` is true it needs two reviewers of different families.
 Final development review follows the lead's two independent sidebar contexts;
-these gates do not authorize an extra supervisor or duplicate critic.
+these gates do not authorize an extra supervisor or duplicate critic. When you
+are one of those two, take only the charge you were given (intent/real-consumer
+or adversarial identity/scope/failure control, per the rubric's **Final review
+charges**) and bind the exact candidate per **Review binding**.
 
 Apply `gates/rubric.md`. Read `architrave.config.json` when present and inspect
 `kind`. Without config, ground in the request and repository sources; do not

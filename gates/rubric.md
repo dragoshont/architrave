@@ -80,6 +80,28 @@ The owner's report recorded real returns but no frozen-base wave, resume,
 integration, or duplicate return. The check would therefore keep end-to-end
 continuation unverified, not treat those unobserved branches as proven failures.
 
+**Review binding.** A review names the exact candidate commit and tree, base,
+criteria/spec source, config and checker identities it graded. Enumerate changed
+files from `git diff --name-status <base> <candidate>`, never from working-tree
+status: a clean checkout still has a diff. A review of another candidate, an
+unlisted changed file or a later governing config/contract/checker change leaves
+the affected result stale, not current PASS.
+
+**Final review charges.** Where two final reviews are required, they run in
+separate contexts with distinct charges: an **intent/real-consumer** review
+(original owner statements, the actual consumer path and outcome) and an
+**adversarial control** (candidate identity, scope against changed files,
+failure/stale/partial paths). One context covering both counts once. Calibrate
+either reviewer against held-out seeded defects plus a correct control
+(`python scripts/score-semantic-cases.py --self-test`); approving or rejecting
+everything fails. Routine interim review needs neither split nor calibration.
+
+**Delivery vocabulary.** Keep these distinct and never infer one from another:
+*written* (committed source), *verified* (named checks observed on that exact
+candidate), *accepted* (owner or authorized reviewer accepted the outcome),
+*merged* (on the target branch), *deployed* (the observed running digest matches),
+and *stale/unknown* (bound evidence no longer matches, or was never observed).
+
 Reconcile source rules, derived contract/code and the exact current authoritative
 acceptance in both directions, including original state transitions, external
 ownership and conditional branches. Apply the Specifications policy and, for
@@ -279,7 +301,10 @@ another micro-delta.
 ## Required judge output
 Start the report with a line `Verdict: PASS | REVISE | FAIL` and a one-line
 rationale (the `requirements` gate reads this line from the reviewer session's
-report; quoted or mid-sentence verdicts are ignored), then only actionable
+report; quoted or mid-sentence verdicts are ignored). That structured status,
+or a machine `verdict` field, is authoritative: contradictory prose ("looks
+good, merge") never upgrades REVISE/FAIL, a later status line never overrides
+the first, and a missing status is not PASS. Then list only actionable
 findings (severity, path/line evidence, consequence and required fix) and any
 uncovered requested criteria. A clean review needs no dimension-score table,
 restated contract, exhaustive N/A list or separate report file.
