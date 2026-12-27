@@ -1333,6 +1333,12 @@ class RuntimeV2Tests(unittest.TestCase):
         task = next(task for task in resumed["tasks"] if task["id"] == "deploy")
         self.assertEqual("WAITING_RESOURCE", task["status"])
         self.assertEqual("UNCERTAIN", task["sideEffect"]["state"])
+        # An unknown external outcome is held: no retry, and repeated recovery cannot release it by silence.
+        with self.assertRaises(RuntimeFailure):
+            self.store.start_task(run_id, "deploy", worker_id="worker-deploy-retry", retry_hypothesis="try again")
+        for held in (self.store.recover_workers(run_id), self.store.resume(run_id)):
+            task = next(task for task in held["tasks"] if task["id"] == "deploy")
+            self.assertEqual(("WAITING_RESOURCE", "UNCERTAIN"), (task["status"], task["sideEffect"]["state"]))
         receipt = self.evidence(run_id, "deployment-reconciliation", task_id="deploy", producer="mutation")
         reconciled = self.store.reconcile_side_effect(
             run_id,

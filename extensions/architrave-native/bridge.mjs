@@ -248,6 +248,18 @@ function bounded(work, stage, until, { signal, clock = Date.now } = {}) {
   });
 }
 
+// A cancel acknowledgement is a request receipt, not a terminal state. Without a confirmed removal, ownership is
+// released only after the joined host lists the owner as no longer running, re-read within the same bound.
+async function observedStopped(id, until) {
+  for (;;) {
+    const listed = (await bounded(hostTasks(), "cleanup", until)).find(task => task.id === id);
+    if (!listed || listed.status !== "running") return true;
+    if (Date.now() + 50 >= until) return false;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+}
+const NOT_TERMINAL = "Host acknowledged cancellation but still lists the owner running; not terminal";
+
 // Cancel/remove the dispatch host owner. Confirmation is only what the host returned within the bound.
 async function settleDispatch(entry, until, { stop, remove, closeBridge = true }) {
   const errors = [];
@@ -258,6 +270,7 @@ async function settleDispatch(entry, until, { stop, remove, closeBridge = true }
       if (stop && !entry.stopped) {
         const outcome = await bounded(session.rpc.tasks.cancel({ id: entry.hostTaskId }), "cleanup", until);
         if (!outcome?.cancelled) throw staged("cleanup", "Host cancellation was not confirmed");
+        if (!remove && !await observedStopped(entry.hostTaskId, until)) throw staged("cleanup", NOT_TERMINAL);
         entry.cancelled = entry.stopped = true;
       }
       if (remove && !entry.hostRemoved) {
@@ -512,12 +525,17 @@ async function reconcileNativeRequest(args, action, invocation, extra = {}) {
       try {
         const cancelled = await bounded(session.rpc.tasks.cancel({ id: target.hostTaskId }), "cleanup", cleanupUntil);
         owner.cancellationConfirmed = cancelled?.cancelled === true;
+        if (owner.cancellationConfirmed && !target.removeRequired
+            && !await observedStopped(target.hostTaskId, cleanupUntil)) {
+          owner.cancellationConfirmed = false;
+          owner.error = NOT_TERMINAL;
+        }
         if (owner.cancellationConfirmed && target.removeRequired) {
           const removed = await bounded(session.rpc.tasks.remove({ id: target.hostTaskId }), "cleanup", cleanupUntil);
           owner.removalConfirmed = removed?.removed === true;
           if (!owner.removalConfirmed) owner.error = removed?.error || "Host removal was not confirmed";
         }
-        if (!owner.cancellationConfirmed) owner.error = cancelled?.error || "Host cancellation was not confirmed";
+        if (!owner.cancellationConfirmed) owner.error ||= cancelled?.error || "Host cancellation was not confirmed";
       } catch (error) { owner.error = String(error.message ?? error); }
       owners.push(owner);
     }
@@ -594,7 +612,7 @@ const tools = [
         throw new Error("Existing owner must be an idle native agent in the current joined host session");
       }
       const connection = pipe({ ...input, reqs: args.reqs, retryHypothesis: args.retry_hypothesis,
-        ownerHandle: args.owner_handle, routedBlocker: args.routed_blocker });
+        ownerHandle: args.owner_handle, routedBlocker: args.routed_blocker, hostTasks: hostTaskInventory(tasks) });
       // REQ-97: the entry (recovery identity) is registered before preflight and kept until reconciled
       // whenever admission was attempted, so a late or lost host result is adopted rather than redispatched.
       const entry = { key, dispatch: true, connection, repo: input.repo, ownerHandle: args.owner_handle,
@@ -807,8 +825,12 @@ const tools = [
         return result({ status: "ok", cancelled: true, hostTaskId: entry.hostTaskId });
       }
       let outcome;
-      try { outcome = await bounded(session.rpc.tasks.cancel({ id: entry.hostTaskId }), "cleanup", Date.now() + RECOVERY_MS); }
-      catch (error) { outcome = { error: error.message }; }
+      try {
+        const until = Date.now() + RECOVERY_MS;
+        outcome = await bounded(session.rpc.tasks.cancel({ id: entry.hostTaskId }), "cleanup", until);
+        if (outcome?.cancelled && entry.ownerHandle && !await observedStopped(entry.hostTaskId, until))
+          outcome = { error: NOT_TERMINAL };
+      } catch (error) { outcome = { error: error.message }; }
       if (!outcome?.cancelled) return result({ status: "failed", cancelled: false, hostCancellationConfirmed: false,
         hostRemovalConfirmed: Boolean(entry.hostRemoved),
         hostTaskId: entry.hostTaskId, recoveryOwner: entry.hostTaskId,
@@ -855,6 +877,7 @@ tools.push({
   description: "Execute one fresh source-bound semantic review through the joined host and admit only its observed result/model receipt. No verdict import or model pin.",
   parameters: { type: "object", properties: { ...identitySchema,
     reviewer: { type: "string", enum: ["code-review", "rubber-duck"] },
+    charge: { type: "string", enum: ["intent", "control"], description: "Optional final-review charge bound into the prompt and receipt; intent and control are the two distinct charges" },
   }, required: ["repo", "run_id", "task_id"], additionalProperties: false },
   handler: async (args, invocation) => withAdmission(async () => {
     if (invocation.signal?.aborted) return result({ status: "failed",
@@ -872,7 +895,8 @@ tools.push({
       throw new Error("SEMANTIC_REVIEW_BUSY: frozen-source reviews run alone in this joined session");
     }
     const input = { ...request(args, "semantic-review", invocation),
-      invocationId: invocation.toolCallId, reviewer: args.reviewer || "rubber-duck" };
+      invocationId: invocation.toolCallId, reviewer: args.reviewer || "rubber-duck",
+      ...(args.charge ? { charge: args.charge } : {}) };
     const connection = pipe(input);
     semanticScope = input.repo;
     const scopeKey = workKey(input);

@@ -1149,6 +1149,57 @@ class NativeHostTests(unittest.TestCase):
                          (frames[-1]["error"]["code"], frames[-1]["error"]["details"]["route"]))
         self.assertEqual(workers, len(self.store.load(run_id)["workers"]))
 
+    def test_native_semantic_review_binds_an_optional_distinct_charge(self):
+        run_id, task_id = self.task()
+        with self.assertRaises(RuntimeFailure) as error:
+            self.store.prepare_native_semantic_review(run_id, task_id, host_owner="owner", invocation_id="call-x",
+                                                      reviewer="code-review", charge="style")
+        self.assertEqual("SEMANTIC_CHARGE_INVALID", error.exception.code)
+        receipts = {}
+        for number, charge in enumerate(("intent", "control")):
+            ticket, prompt = self.store.prepare_native_semantic_review(
+                run_id, task_id, host_owner="owner", invocation_id=f"call-{number}", reviewer="code-review", charge=charge)
+            self.assertTrue(prompt.startswith(f"Review charge: {charge.upper()}."))
+            self.assertEqual(charge, ticket.binding["charge"])
+            self.store.bind_native_semantic_owner(ticket, f"agent-{number}")
+            report = {"verdict": "PASS", "criteria": ["FIX"], "sourceCommit": ticket.binding["source"]["commit"],
+                      "sourceSha256": ticket.binding["source"]["sha256"], "challenge": ticket.challenge,
+                      "summary": "Synthetic fixture only.", "findings": []}
+            result = self.store.accept_native_semantic_review(
+                ticket, host_task_id=f"agent-{number}", host_status="idle", text=json.dumps(report),
+                completion={"id": f"event-{number}", "type": "subagent.completed", "agentId": f"agent-{number}",
+                            "toolCallId": f"agent-{number}", "agentName": "code-review",
+                            "firstDispatchedModel": "gpt-fixture", "modelSelectionSource": "fixture",
+                            "timestamp": dt.datetime.now(dt.timezone.utc).isoformat(),
+                            "ephemeral": False, "cancelled": False})
+            artifact = next(item for item in self.store.load(run_id)["artifacts"]
+                            if f"artifact:{item['id']}" == result["artifactRef"])
+            receipts[charge] = json.loads((self.repo / artifact["path"]).read_text())["charge"]
+        self.assertEqual({"intent": "intent", "control": "control"}, receipts)
+        # The same role and charge on the same frozen source is still a duplicate observation.
+        with self.assertRaises(RuntimeFailure) as error:
+            self.store.prepare_native_semantic_review(run_id, task_id, host_owner="owner", invocation_id="call-9",
+                                                      reviewer="code-review", charge="intent")
+        self.assertEqual("SEMANTIC_ALREADY_OBSERVED", error.exception.code)
+
+    def test_dispatch_prompt_binds_the_admitted_baseline_revision(self):
+        import inspect
+        import native_host
+        from worker_adapters import render_prompt
+        with mock.patch.object(native_host, "render_prompt", lambda packet, *, baseline_revision=None: ""):
+            self.assertEqual({"baseline_revision": "abc"}, native_host.baseline_argument("abc"))
+        with mock.patch.object(native_host, "render_prompt", lambda packet: ""):
+            self.assertEqual({}, native_host.baseline_argument("abc"))
+        if "baseline_revision" not in inspect.signature(render_prompt).parameters:
+            self.skipTest("render_prompt(baseline_revision=...) lands with worker_adapters at integration")
+        run_id = self.ownership_run()
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.repo, capture_output=True, text=True,
+                              check=True).stdout.strip()
+        code, frames = self.native_dispatch(run_id, "component-a", "done")
+        self.assertEqual(0, code, frames)
+        self.assertIn(head, frames[0]["prompt"])
+        self.assertNotIn("unknown", frames[0]["prompt"])
+
     def test_routed_attempt_lifecycle_holds_cancelled_conflicting_and_frees_owner(self):
         run_id = self.ownership_run()
         blocker = {"path": "a/start.py", "requirement": "r", "evidence": "e", "remedy": "m"}

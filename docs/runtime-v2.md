@@ -146,6 +146,14 @@ conflicting binding, empty listing or unknown cancellation/removal cannot
 release capacity. This is a bounded recovery path, not a guarantee about an
 unobservable host.
 
+A cancel acknowledgement is a receipt for the request, not proof the owner stopped. When there is no
+confirmed removal (a retained owner), cancellation counts only once the joined host lists the owner as
+no longer running, re-read within the same cleanup bound. Otherwise the attempt stays
+`NATIVE_RECOVERY_PENDING`. A host session still running for an attempt the Run already closed holds
+redispatch of that task as `live-late-session`. `architrave_native_cancel` or `architrave_native_recover`
+cancels and removes it (`lateHostOwnerClosed`). A late session owned by another joined host stays held
+until that host reconciles it.
+
 Failure, objective replacement, review-batch reset and external waits cannot
 release a running native owner without authenticated host cleanup. Pre-admission
 rollback uses the original process-local ticket; unknown or possibly started
@@ -234,6 +242,10 @@ obsolete `native-adapter-required` integration wait. It cancels that tooling
 wait, never resolves human product/sign-in/target/policy authority, and leaves
 unverified criteria open. Neither recovery path executes a command or replays a
 side effect; uncertain side effects still need their existing reconciliation.
+
+`architrave_native_review` takes an optional `charge` (`intent` or `control`). The charge opens the
+prompt and is recorded in the binding and receipt. The same role may review the same frozen source once
+per charge, so one native receipt can supply one of the two distinct final-review charges.
 
 The trust/capability boundary and same-user limitations are explicit in
 [`knowledge/runtime-v2.md`](../knowledge/runtime-v2.md#worker-adapters).

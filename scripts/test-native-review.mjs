@@ -880,6 +880,70 @@ except RuntimeFailure as error:
 `, ROOT, repo, fingerprint], { encoding: "utf8" });
         ok(race.stdout.trim() === "ROUTE_SETTLED", race.stdout + race.stderr);
     });
+    const seedRecovery = (run, lines) => {
+        const seeded = spawnSync(python, ["-c", `
+import sys
+sys.path.insert(0,sys.argv[1]+'/harness')
+from architrave_runtime import RunStore
+s=RunStore(sys.argv[2]);run=sys.argv[3]
+s.create(run_id=run,goal='Recovery',outcome='Recovered',
+ criteria=[{'id':'FIX','description':'d','scope':'fixture','risk':'R0','verificationType':'deterministic','blocking':True}])
+s.add_task(run,{'id':'work','objective':'Read README','acceptanceCriteria':['FIX'],'workerProfile':'native',
+ 'risk':'R0','pushback':'KEEP:fixture','maxAttempts':3,
+ 'workPacket':{'budget':{'timeoutSeconds':20,'maxOutputBytes':800,'maxTurns':4}}})
+` + lines, ROOT, repo, run], { encoding: "utf8" });
+        assert.equal(seeded.status, 0, seeded.stderr);
+        return seeded.stdout.trim();
+    };
+    await scenario("fixture: a cancel acknowledgement without a terminal listing never releases a retained owner", async () => {
+        seedRecovery("ackonly", `
+first=s.begin_native_worker(run,'work',host_owner='owner-one')
+s.bind_native_owner(first,'keep-host')
+s.accept_native_candidate(first,host_task_id='keep-host',host_status='cancelled',text='cancelled')
+second=s.begin_native_worker(run,'work',host_owner='owner-one',owner_handle='keep-host',retry_hypothesis='reuse the retained owner')
+s.bind_native_owner(second,'keep-host')
+`);
+        tasks.set("keep-host", { id: "keep-host", type: "agent", status: "running", description: "retained" });
+        let cancels = 0;
+        taskRpc.cancel = async () => { cancels++; return { cancelled: true }; };
+        const held = await call(cancelDefinition, { repo, run_id: "ackonly", task_id: "work" }, "ack-only");
+        ok(held.status === "failed" && held.error?.code === "NATIVE_RECOVERY_PENDING" &&
+            held.error.message.includes("not terminal") && cancels === 1 && tasks.get("keep-host").status === "running",
+            JSON.stringify(held));
+        const still = spawnSync(python, ["-c", `
+import sys
+sys.path.insert(0,sys.argv[1]+'/harness')
+from architrave_runtime import RunStore
+s=RunStore(sys.argv[2]).load('ackonly')
+assert s['tasks'][0]['status']=='RUNNING' and s['workers'][-1]['status']=='RUNNING', s['workers']
+`, ROOT, repo], { encoding: "utf8" });
+        assert.equal(still.status, 0, still.stderr); assertions++;
+        taskRpc.cancel = original.cancel;
+        const settled = await call(cancelDefinition, { repo, run_id: "ackonly", task_id: "work" }, "ack-terminal");
+        ok(settled.status === "ok" && tasks.get("keep-host")?.status === "cancelled" &&
+            settled.result?.recovered?.[0]?.hostRemovalConfirmed === false, JSON.stringify(settled));
+        tasks.delete("keep-host");
+    });
+    await scenario("fixture: a late host session of a closed attempt holds redispatch until reconciled", async () => {
+        const attempt = seedRecovery("latesession", `
+closed=s.begin_native_worker(run,'work',host_owner='owner-one')
+s.bind_native_owner(closed,'late-host')
+s.accept_native_candidate(closed,host_task_id='late-host',host_status='cancelled',text='cancelled')
+print(closed.binding['workerId'])
+`);
+        tasks.set("late-host", { id: "late-host", type: "agent", status: "running",
+            description: `Architrave native attempt:${attempt}` });
+        let starts = 0;
+        taskRpc.startAgent = async args => { starts++; return completing(args); };
+        const blockedDispatch = await call(dispatchTool, { repo, run_id: "latesession", task_id: "work", ...retry }, "late-held");
+        ok(blockedDispatch.status === "failed" && blockedDispatch.error?.code === "NATIVE_RECOVERY_PENDING" &&
+            blockedDispatch.error.message.includes("closed attempt") && starts === 0, JSON.stringify(blockedDispatch));
+        const reconciled = await call(cancelDefinition, { repo, run_id: "latesession", task_id: "work" }, "late-cancel");
+        ok(reconciled.status === "ok" && reconciled.result?.recovered?.[0]?.lateHostOwnerClosed === true &&
+            !tasks.has("late-host"), JSON.stringify(reconciled));
+        const resumed = await call(dispatchTool, { repo, run_id: "latesession", task_id: "work", ...retry }, "late-resumed");
+        ok(resumed.status === "ok" && starts === 1, JSON.stringify(resumed));
+    });
     if (failures.length) {
         console.error(`FAIL native dispatch fixtures (${failures.length}); fixture root: ${root}\n${failures.join("\n")}`);
         process.exit(1);
