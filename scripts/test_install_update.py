@@ -274,6 +274,34 @@ class InstallUpdateTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "adoption baseline SHA256 mismatch"):
                 adoption_baseline(relative)
 
+    def test_native_host_bundle_hashes_architecture_helper_with_adapter(self) -> None:
+        kit = self.workspace / "kit"
+        for relative in ["plugin.json", "extensions/architrave-native/bridge.mjs", "harness/StructurizrIndex.java",
+                         *(f"gates/{name}" for name in ("gate_runner.py", "delivery_audit.py", "delivery_check.py")),
+                         *(path.relative_to(ROOT).as_posix() for path in (ROOT / "harness").glob("*.py"))]:
+            (kit / relative).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / relative, kit / relative)
+        state = self.workspace / "user" / ".architrave"
+        state.parent.mkdir()
+
+        def install() -> dict:
+            with mock.patch.object(self.module, "trusted_user_state_root", return_value=state), \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(0, self.module.install_native_host(kit))
+            return json.loads((self.workspace / "user" / ".copilot" / "extensions" / "architrave-native" /
+                               "installation.json").read_text(encoding="utf-8"))
+
+        manifest = install()
+        helper = Path(manifest["root"]) / "harness" / "StructurizrIndex.java"
+        self.assertEqual(digest(ROOT / "harness" / "StructurizrIndex.java"), manifest["files"][str(helper)])
+        self.assertEqual(digest(helper), manifest["files"][str(helper)])
+        (kit / "harness" / "StructurizrIndex.java").unlink()
+        with mock.patch.object(self.module, "trusted_user_state_root", return_value=state), \
+                self.assertRaisesRegex(self.module.InstallerError, "StructurizrIndex.java"):
+            self.module.install_native_host(kit)
+        (kit / "harness" / "architecture_adapter.py").unlink()
+        self.assertFalse(any(path.endswith(".java") for path in install()["files"]))
+
     def test_executor_install_uses_private_user_state_and_pins_exact_target(self) -> None:
         state = self.workspace / "user state" / ".architrave"
         state.parent.mkdir()

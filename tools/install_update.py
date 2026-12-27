@@ -239,6 +239,9 @@ def install_native_host(kit: Path) -> int:
                      "harness/platform_launch.py", "gates/gate_runner.py"):
         require_source_file(kit / relative, "native-host-install")
     files = [(source, source.relative_to(kit).as_posix()) for source in sorted((kit / "harness").glob("*.py"))]
+    if (kit / "harness" / "architecture_adapter.py").exists():
+        # The optional architecture command source-launches this helper beside the adapter.
+        files.append((kit / "harness" / "StructurizrIndex.java", "harness/StructurizrIndex.java"))
     files.extend((kit / "gates" / name, f"gates/{name}") for name in
                  ("gate_runner.py", "delivery_audit.py", "delivery_check.py"))
     for source, _ in files:
