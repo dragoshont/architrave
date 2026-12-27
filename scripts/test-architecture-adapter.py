@@ -5,17 +5,19 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "harness"))
-from architecture_adapter import evaluate
+from architecture_adapter import dependency_check, evaluate, run
 from architrave_runtime import normalize_work_packet
 
 
@@ -240,11 +242,259 @@ class ArchitectureTests(unittest.TestCase):
         self.assertEqual(before, path.read_bytes())
         self.assertIn("input", result.stderr)
 
+    def test_output_preserves_config_and_all_canonical_store_paths(self):
+        for relative in (
+            "architrave.config.json", ".architrave/state.yaml",
+            ".architrave/runs/r1/run.json", ".architrave/runs/r1/recovery.json",
+            ".architrave/runs/r1/policy.json", ".architrave/runs/r1/checkpoints/c1.json",
+            ".architrave/runs/r1/events.jsonl", ".architrave/custom-store",
+        ):
+            with self.subTest(path=relative):
+                path = self.repo / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b'{"preserve":"authoritative bytes"}\n')
+                before = path.read_bytes()
+                result = subprocess.run(
+                    [sys.executable, str(ROOT / "harness/architecture_adapter.py"), "index",
+                     "--repo", str(self.repo), "--artifact", "architecture.json", "--output", str(path)],
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(2, result.returncode, result.stdout)
+                self.assertEqual(before, path.read_bytes())
+                self.assertIn("output cannot replace", result.stderr)
+
+    def test_output_aliases_preserve_inputs_and_store(self):
+        store = self.repo / ".architrave"
+        store.mkdir()
+        recovery = store / "recovery.json"
+        recovery.write_bytes(b'{"preserve":true}\n')
+        (self.repo / "store-alias").symlink_to(store, target_is_directory=True)
+        config = self.repo / "architrave.config.json"
+        config.write_bytes(b'{"preserve":true}\n')
+        (self.repo / "config-alias").symlink_to(config)
+        hardlink = self.repo / "hardlink-alias"
+        hardlink.hardlink_to(recovery)
+        for output, original in (
+            (self.repo / "store-alias/recovery.json", recovery),
+            (self.repo / "config-alias", config),
+            (hardlink, recovery),
+        ):
+            with self.subTest(output=output):
+                before = original.read_bytes()
+                result = subprocess.run(
+                    [sys.executable, str(ROOT / "harness/architecture_adapter.py"), "index",
+                     "--repo", str(self.repo), "--artifact", "architecture.json", "--output", str(output)],
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(2, result.returncode)
+                self.assertEqual(before, original.read_bytes())
+                self.assertIn("output cannot replace", result.stderr)
+
+    def test_unsafe_output_is_refused_before_behavior_execution(self):
+        artifact = self.artifact()
+        artifact["behaviorScript"] = "missing-behavior.py"
+        self.save(artifact)
+        output = self.repo / ".architrave/runs/new/recovery.json"
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "harness/architecture_adapter.py"), "verify",
+             "--repo", str(self.repo), "--artifact", "architecture.json",
+             "--java", TOOLS["java"], "--structurizr-lib", str(TOOLS["libraries"]),
+             "--execute-behavior", "--output", str(output)],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(2, result.returncode)
+        self.assertIn("output cannot replace", result.stderr)
+        self.assertNotIn("missing-behavior.py", result.stderr)
+        self.assertFalse(output.exists())
+
+    def test_output_allows_separate_evidence_file(self):
+        output = self.repo / "architecture-evidence.json"
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "harness/architecture_adapter.py"), "context",
+             "--repo", str(self.repo), "--artifact", "architecture.json", "--output", str(output)],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(2, result.returncode)
+        packet = json.loads(output.read_text())
+        self.assertEqual("synthetic-resource-behavior", packet["workPacket"]["taskId"])
+        self.assertEqual("not verified", packet["status"])
+        self.assertEqual("", result.stderr)
+
+    def test_output_preserves_case_aliases_on_insensitive_filesystems(self):
+        config = self.repo / "architrave.config.json"
+        config.write_bytes(b'{"preserve":true}\n')
+        if not (self.repo / "ARCHITRAVE.CONFIG.JSON").exists():
+            self.skipTest("case-sensitive filesystem has no case alias")
+        for original, alias in (
+            (config, self.repo / "ARCHITRAVE.CONFIG.JSON"),
+            (self.repo / "workspace.dsl", self.repo / "WORKSPACE.DSL"),
+            (self.repo / "architecture.json", self.repo / "ARCHITECTURE.JSON"),
+        ):
+            with self.subTest(output=alias):
+                before = original.read_bytes()
+                result = subprocess.run(
+                    [sys.executable, str(ROOT / "harness/architecture_adapter.py"), "index",
+                     "--repo", str(self.repo), "--artifact", "architecture.json", "--output", str(alias)],
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(2, result.returncode)
+                self.assertEqual(before, original.read_bytes())
+                self.assertIn("output cannot replace", result.stderr)
+
     def test_aliased_dynamic_builtin_import_is_not_verified(self):
         with (self.repo / "resource_app/api.py").open("a") as stream:
             stream.write("\nfrom builtins import __import__ as load\nload('resource_app.notifications')\n")
         result = self.check()
         self.assertEqual("not verified", self.status(result, "dependencyConformance"))
+
+    def test_dynamic_facilities_and_aliases_cannot_establish_static_conformance(self):
+        source = self.repo / "resource_app/api.py"
+        original = source.read_text()
+        declaration = self.artifact()["dependencyChecks"][0]
+        for snippet in (
+            "import runpy as loader\nloader.run_module('resource_app.notifications')",
+            "from runpy import run_path as load\nload('resource_app/notifications.py')",
+            "from pkgutil import resolve_name as load\nload('resource_app.notifications')",
+            "import pkgutil as loader\nloader.get_loader('resource_app.notifications').load_module()",
+            "from pkgutil import find_loader as load\nload('resource_app.notifications')",
+            "import zipimport as loader\nloader.zipimporter('app.zip').load_module('resource_app.notifications')",
+            "from zipimport import zipimporter as load\nload('app.zip')",
+            "import imp as loader\nloader.load_source('notifications', 'resource_app/notifications.py')",
+            "from imp import load_module as load\nload('notifications', None, 'resource_app/notifications.py', ())",
+            "globals()['__builtins__']['__import__']('resource_app.notifications')",
+            "__builtins__['__import__']('resource_app.notifications')",
+            "load = __import__\nload('resource_app.notifications')",
+            "key = '__import__'\nload = vars(__builtins__)[key]\nload('resource_app.notifications')",
+            "getattr(__builtins__, '__import__')('resource_app.notifications')",
+        ):
+            with self.subTest(source=snippet):
+                source.write_text(original + "\n" + snippet + "\n")
+                result = dependency_check(self.repo, declaration, TOOLS["checker"])
+                self.assertEqual("not verified", result["status"], result)
+                self.assertIn("dynamic import", result["reason"])
+                self.assertEqual(declaration["id"], result["id"])
+                self.assertIn("resource_app/api.py", result["scope"]["files"])
+                self.assertNotIn("exitCode", result)
+        source.write_text(original)
+        self.assertEqual("pass", dependency_check(self.repo, declaration, TOOLS["checker"])["status"])
+        source.write_text(original + "\nfrom . import notifications\n")
+        self.assertEqual("violation", dependency_check(self.repo, declaration, TOOLS["checker"])["status"])
+
+    def test_long_command_has_no_implicit_deadline(self):
+        workload = """
+import json
+import time
+from exercise import exercise
+start = time.monotonic()
+iterations = 0
+while time.monotonic() - start <= 61:
+    observed = exercise()
+    assert observed["status"] == "pass" and len(observed["checks"]) == 9, observed
+    iterations += 1
+print(json.dumps({"iterations": iterations, "seconds": time.monotonic() - start, "observed": observed}))
+"""
+        result = run([sys.executable, "-c", workload], self.repo)
+        self.assertEqual(0, result.returncode, result.stderr)
+        observed = json.loads(result.stdout)
+        self.assertGreater(observed["seconds"], 60)
+        self.assertGreater(observed["iterations"], 1)
+        self.assertEqual("pass", observed["observed"]["status"])
+
+    def test_checker_command_error_retains_packet_and_independent_claims(self):
+        checker = str(self.repo / "missing-lint-imports")
+        result = self.check(checker=checker, execute_behavior=True)
+        self.assertEqual("not verified", self.status(result, "dependencyConformance"))
+        detail = result["claims"]["dependencyConformance"]["checks"][0]
+        self.assertEqual(checker, detail["checker"]["executable"])
+        self.assertEqual("api-boundary", detail["checker"]["contract"])
+        self.assertTrue(detail["checker"]["configDigest"])
+        self.assertIn("resource_app/api.py", detail["scope"]["files"])
+        self.assertEqual([checker, "--version"], detail["command"])
+        self.assertEqual("synthetic-resource-behavior", result["workPacket"]["taskId"])
+        self.assertTrue(result["identity"]["manifest"]["workspace.dsl"])
+        for name in ("modelValidity", "bindings", "contractCompatibility", "integratedBehavior"):
+            self.assertEqual("pass", self.status(result, name), result["claims"][name])
+
+    def test_denied_checker_identity_does_not_discard_packet(self):
+        checker = self.repo / "denied-checker"
+        checker.write_bytes(b"not an executable")
+        checker.chmod(0)
+        try:
+            if os.access(checker, os.R_OK):
+                self.skipTest("filesystem does not enforce the denied-read negative input")
+            result = self.check(checker=str(checker), execute_behavior=True)
+        finally:
+            checker.chmod(0o600)
+        self.assertEqual("not verified", result["status"])
+        self.assertEqual("not verified", self.status(result, "dependencyConformance"))
+        self.assertIsNone(result["toolIdentity"]["checkerDigest"])
+        self.assertEqual("not verified", result["toolIdentity"]["checkerDigestObservation"]["status"])
+        self.assertTrue(result["identity"]["manifest"])
+        self.assertEqual("synthetic-resource-behavior", result["workPacket"]["taskId"])
+        for name in ("modelValidity", "bindings", "contractCompatibility", "integratedBehavior"):
+            self.assertEqual("pass", self.status(result, name))
+
+    def test_parser_command_error_retains_known_parser_identity(self):
+        java = str(self.repo / "missing-java")
+        result = self.check(java=java)
+        self.assertEqual("not verified", self.status(result, "modelValidity"))
+        parser = result["claims"]["modelValidity"]["checker"]
+        self.assertEqual(java, parser["java"])
+        self.assertTrue(parser["helper"])
+        self.assertIn("structurizr-dsl-5.0.2.jar", parser["libraries"])
+        self.assertEqual([java, "-version"], result["claims"]["modelValidity"]["command"])
+        self.assertTrue(result["identity"]["manifest"]["workspace.dsl"])
+        observation = result["claims"]["contractCompatibility"]["observations"]
+        self.assertEqual("pass", observation["status"])
+
+    def test_unavailable_git_retains_content_identity_and_check_results(self):
+        environment = dict(os.environ, PATH="")
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "harness/architecture_adapter.py"), "verify",
+             "--repo", str(self.repo), "--artifact", "architecture.json",
+             "--java", TOOLS["java"], "--structurizr-lib", str(TOOLS["libraries"]),
+             "--import-linter", TOOLS["checker"], "--execute-behavior"],
+            env=environment, capture_output=True, text=True,
+        )
+        self.assertEqual(0, result.returncode, result.stderr)
+        packet = json.loads(result.stdout)
+        self.assertIsNone(packet["identity"]["base"])
+        self.assertEqual("not verified", packet["identity"]["baseObservation"]["status"])
+        self.assertTrue(packet["identity"]["candidate"])
+        self.assertEqual("pass", packet["claims"]["integratedBehavior"]["status"])
+
+    def test_complete_parser_classpath_rejects_extras_changes_and_absence(self):
+        libraries = Path(self.temporary) / "structurizr-lib"
+        shutil.copytree(TOOLS["libraries"], libraries)
+        control = self.check(libraries=libraries, action="index")
+        self.assertEqual("pass", control["status"])
+        extra = libraries / "000-shadow.jar"
+        shutil.copyfile(libraries / "structurizr-core-5.0.2.jar", extra)
+        changed = libraries / "jackson-annotations-2.20.jar"
+        changed_bytes = changed.read_bytes()
+        missing = libraries / "groovy-jsr223-3.0.25.jar"
+        missing_bytes = missing.read_bytes()
+        for modification in ("extra", "modified", "missing"):
+            with self.subTest(modification=modification):
+                if modification == "modified":
+                    extra.unlink()
+                    with zipfile.ZipFile(changed, "a") as archive:
+                        archive.comment = b"unqualified distribution identity"
+                elif modification == "missing":
+                    changed.write_bytes(changed_bytes)
+                    missing.unlink()
+                result = self.check(libraries=libraries, action="index")
+                validity = result["claims"]["modelValidity"]
+                self.assertEqual("not verified", validity["status"])
+                self.assertIn("classpath", validity["reason"])
+                self.assertNotEqual(
+                    validity["checker"]["qualifiedLibrariesDigest"], validity["checker"]["librariesDigest"])
+                self.assertEqual({}, result["index"])
+        missing.write_bytes(missing_bytes)
+        restored = self.check(libraries=libraries, action="index")
+        self.assertEqual("pass", restored["status"])
+        self.assertEqual(control["index"], restored["index"])
+        self.assertEqual(control["toolIdentity"], restored["toolIdentity"])
 
     def test_malformed_artifact_fails_explicitly_before_tools(self):
         artifact = self.artifact()

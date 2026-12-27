@@ -42,8 +42,14 @@ Pinned parser/model API: **Structurizr DSL/core 5.0.2**, obtained from the offic
 `https://github.com/structurizr/cli/releases/download/v2025.11.09/structurizr-cli.zip`.
 The archive SHA-256 is
 `f5365a463fc44d539ed19bec00c48ba1e1ecda0ccfd1ba40d2e7472d264eb79a`.
-Parser/core bytes are checked against the pinned SHA-256 values in the adapter;
-the exact classpath jar digests, Java runtime and helper digest are recorded.
+The complete qualified classpath is pinned, not just DSL/core: all **54** jar
+filenames and their SHA-256 values must match the distribution's manifest.
+Its SHA-256 is
+`9968e8c97bd73c0d51f7eb1929c5f7b14f2948753ea54b64515fb2fc10ffff3a`
+(UTF-8 JSON filename-to-digest object, sorted keys, compact `,`/`:` separators).
+Missing, additional/renamed or changed jars are refused before Java execution.
+Both expected and observed manifest digests, individual jar digests, the Java
+runtime and helper digest are recorded.
 This is a qualified version pin, not a claim to use the latest release.
 
 Supply a trusted **local Java 21+** executable and extracted `lib` directory.
@@ -73,6 +79,16 @@ compatibility** and **integrated behavior** remain separate. `index` / `context`
 do not execute checkers or behavior; their status concerns parsing and bindings
 only, with unexecuted claims explicitly not verified.
 
+Commands have no adapter-imposed elapsed deadline. Host/user cancellation and
+explicitly scoped execution limits remain external controls; cancellation is not
+converted into a passing packet. A command launch error or reported timeout is
+retained on the affected claim with its known tool/config/source identity,
+command and available partial output. Independent claims still run. A missing
+Git executable/base is reported separately from the retained content identity;
+it does not discard the work packet. An unreadable checker fingerprint similarly
+retains the packet and marks dependency conformance not verified. This does not
+add a timer or Run policy.
+
 The first language is Python using the real **Import Linter 2.18** CLI, installed
 in a task-local virtual environment, never silently replaced by the bounded
 invariant scanner. Only explicit root packages and explicit `forbidden` module
@@ -82,6 +98,12 @@ exactly one kept or broken contract. Required source patterns must all match.
 Mapped/module source absence, empty matches, unavailable/mismatched tools,
 unsupported contract types, dynamic imports, star imports and unevaluated checks
 are not verified. Import Linter's explicit allowed/ignored imports remain visible.
+The bounded preflight rejects imports of `importlib`, `builtins`, `runpy`,
+`pkgutil`, `zipimport` and legacy `imp`, including aliases, and explicit
+`__builtins__`/`__import__` names, attributes or literal lookup keys. It does not
+execute those facilities to discover dependencies; their presence cannot establish
+a static pass. This intentionally conservative screen can also reject unused
+facility imports or literal keys.
 This is bounded static import coverage, not detection of arbitrary runtime
 metaprogramming, reflection or all possible dependency mechanisms.
 
@@ -122,7 +144,11 @@ Windows qualification is claimed by these commands.
 
 `--execute-behavior` is an explicit request to execute the artifact's local Python
 script; an untrusted artifact alone does not trigger code execution. Output cannot
-replace checked inputs or canonical lifecycle/Run stores. The script
+replace checked inputs, the previous packet, `architrave.config.json` or anything
+under `.architrave/` (including recovery, policy and checkpoint files).
+Unsafe store/config targets are refused before evaluating tools or behavior;
+resolved symlink/case aliases and existing hard-linked outputs are also refused.
+Use a separate evidence file outside these protected paths. The script
 uses a real local HTTP endpoint, SQLite resource/outbox transactions and a separate
 notification thread. It checks creation, matching/conflicting duplicates,
 reopening persistence, successful notification, no resend, visible delivery

@@ -11,6 +11,17 @@
       "type": "object",
       "required": ["cases"],
       "properties": {
+        "current_architrave": {
+          "type": "object",
+          "required": ["source_commit", "plugin", "load_method", "installed_plugin"],
+          "additionalProperties": false,
+          "properties": {
+            "source_commit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+            "plugin": { "type": "string", "minLength": 1 },
+            "load_method": { "type": "string", "minLength": 1 },
+            "installed_plugin": { "type": ["string", "null"] }
+          }
+        },
         "cases": {
           "type": "array", "minItems": 16,
           "items": {
