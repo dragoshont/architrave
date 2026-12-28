@@ -1340,7 +1340,7 @@ function currentAppOutput(value, call) {
   }
 }
 
-async function appTool(name, args, consume) {
+async function appTool(name, args, consume, issued) {
   const metadata = await appToolBindings(name);
   const matches = metadata.bindings.filter(row => !row.mcp &&
     (row.name === name || row.namespacedName === name));
@@ -1364,10 +1364,13 @@ async function appTool(name, args, consume) {
   if (consume && !readOnlyOperation)
     throw appRouteFailure("APP_TOOL_READ_OPERATION_INVALID", method, name,
       { code: "UNVERIFIED_READ_ARGUMENTS" }, { resolvedName, toolExecution: "not_requested" });
-  const toolCallId = `app-tool-${randomUUID()}`;
+  const toolCallId = issued?.id || `app-tool-${randomUUID()}`;
   const startedAt = Date.now();
   let value;
-  try { value = await session.rpc.tools.execute({ name: resolvedName, arguments: requestArguments, toolCallId }); }
+  try {
+    issued?.onInvoke?.();
+    value = await session.rpc.tools.execute({ name: resolvedName, arguments: requestArguments, toolCallId });
+  }
   catch (cause) {
     throw appRouteFailure("APP_TOOL_EXECUTION_FAILED", method, name, cause,
       { resolvedName, toolCallId, toolExecution: "unknown" });
@@ -1478,10 +1481,56 @@ function appOutsideCapacity(status, current, rootId) {
     owner.activity?.status !== "idle").length;
 }
 
+function appOwnerBinding(owner) {
+  return Object.fromEntries(["id", "active_session_id", "coordinating_creator_session_id",
+    "path", "project_repo", "project_id", "archived_at"].filter(key => owner[key] !== undefined)
+    .map(key => [key, owner[key]]));
+}
+
 async function appState(args, invocation, action, extra) {
-  const connection = pipe({ ...request(args, action, invocation), ...extra });
-  try { return await connection.next(); }
-  finally { await connection.close(); }
+  for (let read = 0; read < 2; read++) {
+    const connection = pipe({ ...request(args, action, invocation), ...extra });
+    let response;
+    try { response = await connection.next(); }
+    finally { await connection.close(); }
+    if (response.error?.code !== "STALE_REVISION" || read ||
+        !["app-bind-request", "app-observe-request", "app-terminal"].includes(action)) return response;
+  }
+}
+
+async function appReconcile(args, invocation, scope, progress, claim) {
+  const settled = [], held = [];
+  if (semanticScope || pendingDispatches || active.size) return { settled, held };
+  const host = await appRoot(args, invocation);
+  if (host.root.id !== scope.rootClientId)
+    throw new Error("APP_ROOT_CHANGED: registered Root identity changed");
+  if (host.root.was_interrupted) throw new Error("APP_ROOT_INTERRUPTED: Root execution is interrupted");
+  for (const reservation of progress.reservations) {
+    if (!reservation.attemptId || !reservation.requestMade) continue;
+    let owner;
+    try { owner = await appMetadata("get_session", { project_session_id: reservation.ownerSessionId }); }
+    catch (error) {
+      if (error.details?.cause?.code === "DENIED" ||
+          /^(Operation denied|Permission denied)/.test(error.details?.cause?.message || "")) throw error;
+      held.push({ taskId: reservation.taskId, attemptId: reservation.attemptId,
+        code: error.code || "APP_OWNER_OBSERVATION_UNAVAILABLE" });
+      continue;
+    }
+    const observed = await claim(() => appState(args, invocation, "app-terminal", {
+      appRoot: host.binding, projectId: scope.projectId, attemptId: reservation.attemptId,
+      ownerMetadata: appOwnerBinding(owner),
+      queueReceipt: progress.outcomes.find(row => row.taskId === reservation.taskId &&
+        row.outcome?.attemptId === reservation.attemptId)?.outcome.nativeQueueReceipt ?? null,
+    }));
+    if (observed.status === "ok" && observed.result?.verified) settled.push(observed.result);
+    else {
+      if (observed.error?.code === "APP_HOST_PROOF_DENIED")
+        throw new Error(`${observed.error.code}: ${observed.error.message}`);
+      held.push({ taskId: reservation.taskId, attemptId: reservation.attemptId,
+        code: observed.error?.code || "APP_TERMINAL_UNCONFIRMED" });
+    }
+  }
+  return { settled, held };
 }
 
 async function appInspect(args, invocation, ids, scope, progress) {
@@ -1492,6 +1541,7 @@ async function appInspect(args, invocation, ids, scope, progress) {
   const host = await appRoot(args, invocation);
   if (host.root.id !== scope.rootClientId)
     throw new Error("APP_ROOT_CHANGED: registered Root identity changed");
+  if (host.root.was_interrupted) throw new Error("APP_ROOT_INTERRUPTED: Root execution is interrupted");
   const response = await appState(args, invocation, "app-ready", {
     appRoot: host.binding, projectId: scope.projectId, taskIds: ids, targetBinding: scope.targetBinding,
   });
@@ -1501,7 +1551,9 @@ async function appInspect(args, invocation, ids, scope, progress) {
   if (!Array.isArray(status.sessions))
     throw new Error("APP_METADATA_INVALID: native App status has no session array");
   const liveWorkers = new Set(current.liveWorkerIds);
-  const outside = appOutsideCapacity(status, current, host.root.id);
+  const outside = appOutsideCapacity(status, { ...current, liveWorkerIds: [...new Set([
+    ...current.liveWorkerIds, ...progress.activeTaskIds.map(id => args.app_owners[id]),
+  ])] }, host.root.id);
   const pending = progress.activeTaskIds.filter(id => !current.liveTaskIds.includes(id)).length;
   const slots = Math.max(0, childCap(scope.targetBinding.repository) - current.liveAttemptIds.length - outside - pending);
   if (!slots) return { slots: 0, ready: [], held: [
@@ -1594,6 +1646,7 @@ async function appDispatch(args, invocation, packet, scope, claim, armed, fail) 
       observationError: String(error.message ?? error) } : {}),
     limits: "No message requested; canonical reservation retained without release or retry" });
   if (!armed()) return reserve("Scope stopped after claim");
+  let verifiedOwner;
   try {
     const host = await appRoot(args, invocation);
     const owner = await appMetadata("get_session", { project_session_id: packet.ownerSessionId });
@@ -1620,6 +1673,7 @@ async function appDispatch(args, invocation, packet, scope, claim, armed, fail) 
         childCap(scope.targetBinding.repository))
       return reserve("Native/canonical capacity changed before request",
         { code: "CHILD_LIMIT", message: "Outside and canonical owners now exceed capacity; retain this reservation" });
+    verifiedOwner = appOwnerBinding(owner);
   } catch (error) { return reserve("Pre-request observation unavailable", error); }
   if (!armed()) return reserve("Scope stopped before request");
   const prompt = `Execute only selected lifecycle task ${packet.taskId}, attempt ${attemptId}.\n` +
@@ -1630,26 +1684,39 @@ async function appDispatch(args, invocation, packet, scope, claim, armed, fail) 
       "and other owners. Do not spawn children, switch models or use native Run dispatch for this selected store.\n" +
       JSON.stringify({ stateRepository: args.repo, verifiedAppWorkspace: packet.ownerWorkspace,
         reportedRepository: packet.ownerRepository, canonicalWorkerId: packet.ownerSessionId,
-        claimedAttemptId: attemptId, observedPreClaimContext: claimed.context });
+        claimedAttemptId: attemptId, claimedInputs: claimed.inputs, observedPreClaimContext: claimed.context });
   const requestedAt = new Date().toISOString();
+  const nativeToolCallId = `app-tool-${randomUUID()}`;
+  const bound = await claim(() => armed() ? appState(args, invocation, "app-bind-request", {
+    appRoot: { clientId: scope.rootClientId, runtimeOwner: scope.owner,
+      repository: scope.targetBinding.repository,
+      ...(scope.targetBinding.appTarget ? { appTarget: scope.targetBinding.appTarget } : {}) },
+    projectId: scope.projectId, attemptId, ownerMetadata: verifiedOwner,
+    targetBinding: scope.targetBinding, ownerWorkspace: packet.ownerWorkspace, workspaceBinding: packet.workspaceBinding,
+    nativeToolCallId, requestedAt, promptSha256: createHash("sha256").update(prompt).digest("hex"),
+  }) : { status: "failed", error: { code: "APP_DISARMED", message: "Scope stopped before request binding" } });
+  if (bound.status !== "ok" || !bound.result?.bound)
+    return reserve("Native request binding unavailable; no message requested", bound.error);
+  Object.assign(packet, { attemptId, inputs: claimed.inputs, requestMade: false });
   let receipt, queueError;
   try {
-    receipt = await appTool("send_session_message", { session_id: packet.ownerSessionId, message: prompt });
+    receipt = await appTool("send_session_message", { session_id: packet.ownerSessionId, message: prompt }, undefined,
+      { id: nativeToolCallId, onInvoke: () => { packet.requestMade = true; } });
     queueError = appQueueError(receipt);
   } catch (error) {
     receipt = { transportError: { name: error.name, message: String(error.message ?? error),
       ...(error.code ? { code: error.code } : {}), ...(error.details ? { route: error.details } : {}) } };
     queueError = appQueueError(receipt);
   }
-  if (queueError) fail(queueError);
+  if (queueError) fail({ ...queueError, attemptId, taskId: packet.taskId });
   const observedAt = new Date().toISOString();
   let observation;
   try {
-    observation = await appState(args, invocation, "app-observe-request", {
+    observation = await claim(() => appState(args, invocation, "app-observe-request", {
       appRoot: { clientId: scope.rootClientId, runtimeOwner: scope.owner }, projectId: scope.projectId,
       attemptId, ownerSessionId: packet.ownerSessionId, receipt, observedAt,
-      commandId: `request-${attemptId}`,
-    });
+      commandId: `request-${attemptId}`, nativeToolCallId,
+    }));
   } catch (error) {
     observation = { status: "failed", error: { code: "APP_REQUEST_OBSERVATION_UNKNOWN",
       message: String(error.message ?? error) } };
@@ -1660,8 +1727,9 @@ async function appDispatch(args, invocation, packet, scope, claim, armed, fail) 
   } : undefined);
   return { status: requestError ? "failed" : "requested", disposition: "unknown", attemptId,
     ownerSessionId: packet.ownerSessionId, observedModel: packet.observedModel,
+    inputs: claimed.inputs, requestSourceId: bound.result.requestSourceId,
     modelEvidence: packet.modelEvidence,
-    requestMade: true, requestedAt, queueReplyObservedAt: observedAt, nativeQueueReceipt: receipt,
+    requestMade: packet.requestMade, requestedAt, queueReplyObservedAt: observedAt, nativeQueueReceipt: receipt,
     ...(requestError ? { error: requestError } : {}),
     ...(observation.status !== "ok" ? { observationError: observation.error } : {}),
     limits: "Queue request is not acknowledgement, start, terminal result or acceptance. Reservation retained." };
@@ -1700,6 +1768,7 @@ async function armAppPool(args, invocation, key) {
     dispatch: packet => appDispatch(target, context, packet, scope, claim,
       () => pool.snapshot().status === "watching" && !semanticScope && !pendingDispatches && !active.size,
       error => pool.fail(error)),
+    reconcile: (binding, progress) => appReconcile(target, context, binding, progress, claim),
   });
   const decorate = reading => reading.error && routeFailure ? { ...reading,
     error: { ...reading.error, details: { boundary: "app-watch", caller: session.sessionId,
@@ -1884,6 +1953,7 @@ for (const tool of tools.filter(item => ["architrave_native_dispatch", "architra
 session = await joinSession({ tools });
 session.on(event => {
   if (["session.background_tasks_changed", "subagent.completed", "subagent.failed",
-      "pending_messages.modified"].includes(event.type))
+      "pending_messages.modified"].includes(event.type) ||
+      event.type === "user.message" && event.data?.source === "agent-coordinator-results")
     wakeRegisteredPools();
 });

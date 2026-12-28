@@ -47,7 +47,13 @@ function failure(error) {
   return { code, message };
 }
 
-export function createPoolReplenishment({ binding, taskIds, inspect, dispatch }) {
+function recoverableAppFailure(error) {
+  const cause = error?.details?.transportError?.route?.cause?.code ?? error?.details?.code;
+  return ["APP_QUEUE_OUTCOME_UNKNOWN", "APP_REQUEST_OBSERVATION_UNKNOWN"].includes(error?.code) &&
+    ![429, 403, "QUOTA_EXCEEDED", "RATE_LIMITED", "RESOURCE_EXHAUSTED", "PERMISSION_DENIED"].includes(cause);
+}
+
+export function createPoolReplenishment({ binding, taskIds, inspect, dispatch, reconcile }) {
   const app = binding?.provider === "app-lifecycle";
   if (!["native-tasks", "app-lifecycle"].includes(binding?.provider) ||
       ["owner", "repo", ...(app ? ["projectId", "rootClientId"] : ["runId"])]
@@ -59,6 +65,8 @@ export function createPoolReplenishment({ binding, taskIds, inspect, dispatch })
   const remaining = new Set(taskIds);
   const active = new Map();
   const outcomes = [];
+  const terminals = [], failures = new Map();
+  let terminalHolds = [], unscopedFailure = false;
   let held = [];
   let armed = true;
   let dirty = false;
@@ -72,13 +80,24 @@ export function createPoolReplenishment({ binding, taskIds, inspect, dispatch })
         remaining.size || active.size ? "watching" : "settled",
       remainingTaskIds: [...remaining], activeTaskIds: [...active.keys()],
       ...(app ? { unconfirmedTaskIds: [...active.keys()] } : {}),
+      ...(app ? { terminalReconciliations: [...terminals], terminalHolds: [...terminalHolds],
+        reservations: [...active].map(([taskId, entry]) => {
+          const issued = entry.outcome || entry;
+          return { taskId, attemptId: issued.attemptId, ownerSessionId: issued.ownerSessionId,
+            inputs: issued.inputs, requestMade: issued.requestMade === true };
+        }) } : {}),
       outcomes: [...outcomes], held: held.filter(row => remaining.has(row.taskId)),
       ...(stopped ? { error: stopped } : {}),
     };
   }
 
   function fail(error) {
-    if (error && !isLocalDispatchRefusal(error)) stopped ||= error;
+    if (error && !isLocalDispatchRefusal(error)) {
+      if (recoverableAppFailure(error) && terminals.some(proof => proof.attemptId === error.attemptId)) return;
+      if (!stopped || recoverableAppFailure(stopped) && !recoverableAppFailure(error)) stopped = error;
+      if (app && error.attemptId) failures.set(error.attemptId, error);
+      else if (app) unscopedFailure = true;
+    }
   }
 
   function settled(packet, outcome) {
@@ -92,13 +111,15 @@ export function createPoolReplenishment({ binding, taskIds, inspect, dispatch })
         { code: "APP_REQUEST_OBSERVATION_UNKNOWN", message: "App request observation is unavailable",
           details: outcome.observationError } :
         outcome?.requestMade ? appQueueError(outcome.nativeQueueReceipt) : undefined);
-      fail(error);
-      if (refused) active.delete(packet.taskId);
-      else if (!requested && !error) stopped ||= {
+      fail(error ? { ...error, attemptId: outcome?.attemptId, taskId: packet.taskId } : undefined);
+      if (!requested && !refused && !error) stopped ||= {
         code: "APP_ADMISSION_UNCLASSIFIED",
         message: "App admission has no classified claim/request receipt; retain its reservation",
         details: outcome ?? null,
       };
+      if (refused) active.delete(packet.taskId);
+      else if (active.has(packet.taskId))
+        active.set(packet.taskId, { ...packet, outcome });
       outcomes.push({ taskId: packet.taskId, outcome });
       void wake("app-request-returned");
       return;
@@ -113,8 +134,39 @@ export function createPoolReplenishment({ binding, taskIds, inspect, dispatch })
   }
 
   async function drain() {
-    while (dirty && armed && !stopped && remaining.size) {
+    while (dirty && armed && (remaining.size || app && active.size)) {
       dirty = false;
+      if (app && reconcile && active.size && (!stopped || recoverableAppFailure(stopped) && !unscopedFailure)) {
+        let observed;
+        try { observed = await reconcile(scope, snapshot()); }
+        catch (error) { fail(failure(error)); break; }
+        if (!armed) break;
+        if (!Array.isArray(observed?.settled) || !Array.isArray(observed?.held)) {
+          fail({ code: "APP_TERMINAL_RECEIPT_INVALID", message: "Invalid exact-attempt reconciliation result" });
+          break;
+        }
+        terminalHolds = [...observed.held];
+        for (const proof of observed.settled) {
+          if (!proof || typeof proof !== "object" || Array.isArray(proof)) {
+            terminalHolds.push({ code: "APP_TERMINAL_RECEIPT_INVALID" });
+            continue;
+          }
+          const entry = active.get(proof.taskId), issued = entry?.outcome || entry;
+          if (!issued || issued.requestMade !== true || proof.verified !== true ||
+              proof.attemptId !== issued.attemptId || proof.appOwnerId !== issued.ownerSessionId ||
+              proof.rootClientId !== scope.rootClientId || typeof issued.inputs !== "string" || !issued.inputs ||
+              proof.inputs !== issued.inputs ||
+              typeof proof.terminalEventId !== "string" || !proof.terminalEventId) {
+            terminalHolds.push({ taskId: proof.taskId, code: "APP_TERMINAL_RECEIPT_INVALID" });
+            continue;
+          }
+          active.delete(proof.taskId);
+          failures.delete(proof.attemptId);
+          terminals.push(proof);
+        }
+        if (stopped && recoverableAppFailure(stopped) && !unscopedFailure && !failures.size) stopped = undefined;
+      }
+      if (stopped || !remaining.size) break;
       let result;
       try { result = await inspect([...remaining], scope, snapshot()); }
       catch (error) { stopped ||= failure(error); break; }
@@ -146,12 +198,14 @@ export function createPoolReplenishment({ binding, taskIds, inspect, dispatch })
   }
 
   function wake() {
-    if (!armed || stopped || !remaining.size) return Promise.resolve(snapshot());
+    const canReconcile = app && reconcile && active.size &&
+      (!stopped || recoverableAppFailure(stopped) && !unscopedFailure);
+    if (!armed || stopped && !canReconcile || !remaining.size && !canReconcile) return Promise.resolve(snapshot());
     dirty = true;
     if (!reading) {
       reading = Promise.resolve().then(drain).finally(() => {
         reading = undefined;
-        if (dirty && armed && !stopped && remaining.size) void wake();
+        if (dirty && armed && (!stopped || canReconcile) && (remaining.size || canReconcile)) void wake();
       });
     }
     return reading.then(snapshot);

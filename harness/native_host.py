@@ -731,7 +731,8 @@ def selected_live_owners(state: dict, root_client_id: str) -> dict:
             "liveWorkerIds": [attempt["worker"] for attempt in live]}
 
 
-def settle_app_terminal(store: StateStore, state: dict, root: dict, owner: dict, binding: dict) -> dict:
+def settle_app_terminal(store: StateStore, state: dict, root: dict, owner: dict, binding: dict,
+                        queue_receipt: object = None) -> dict:
     if not isinstance(owner, dict) or not isinstance(binding, dict):
         raise RuntimeFailure("APP_TERMINAL_UNCONFIRMED", "native owner/request binding is unavailable")
     attempt = state["attempts"].get(binding.get("attemptId"))
@@ -748,13 +749,21 @@ def settle_app_terminal(store: StateStore, state: dict, root: dict, owner: dict,
     if (owner.get("id") != attempt["worker"]
             or owner.get("coordinating_creator_session_id") != root["clientId"]
             or not isinstance(owner.get("active_session_id"), str)
-            or owner["active_session_id"] != binding.get("runtimeSessionId")
+            or binding.get("runtimeSessionId") is not None
+            and binding["runtimeSessionId"] != owner["active_session_id"]
             or owner.get("path") != binding.get("workspace")
-            or owner.get("project_repo") != binding.get("repository") or owner.get("archived_at")):
+            or owner.get("project_repo") != binding.get("repository")
+            or binding.get("ownerProjectId") is not None and owner.get("project_id") != binding["ownerProjectId"]
+            or owner.get("archived_at")):
         raise RuntimeFailure("APP_TERMINAL_UNCONFIRMED", "explicit current public owner/runtime binding is required")
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gates"))
-    from delivery_check import app_host_terminal
+    from delivery_check import app_host_terminal, app_session_anchor
     try:
+        binding = dict(binding)
+        binding["runtimeSessionId"] = owner["active_session_id"]
+        if binding.get("journal") is None:
+            binding["journal"] = app_session_anchor(owner["active_session_id"], binding["workspace"], binding["repository"])
+            binding["journal"]["afterEventId"] = None
         proof = app_host_terminal(owner["active_session_id"], binding)
     except PermissionError as error:
         raise RuntimeFailure("APP_HOST_PROOF_DENIED", "host journal inspection was denied; no alternate reader") from error
@@ -767,13 +776,27 @@ def settle_app_terminal(store: StateStore, state: dict, root: dict, owner: dict,
         retained = {}
     if not isinstance(retained, dict):
         retained = {}
+    receipt_source = state["sources"].get(f"app-receipt-{attempt['id']}")
+    if receipt_source is not None:
+        if (receipt_source.get("kind") != "observation" or not receipt_source.get("available")
+                or receipt_source.get("reference") !=
+                f"native-app-receipt:{root['clientId']}:{attempt['id']}:{binding['nativeToolCallId']}"):
+            raise RuntimeFailure("APP_TERMINAL_UNCONFIRMED", "original native queue receipt binding differs")
+        try:
+            original_receipt = json.loads(receipt_source["excerpt"])
+        except (ValueError, KeyError) as error:
+            raise RuntimeFailure("APP_TERMINAL_UNCONFIRMED", "original native queue receipt is unavailable") from error
+        if queue_receipt is not None and queue_receipt != original_receipt:
+            raise RuntimeFailure("APP_TERMINAL_UNCONFIRMED", "reported native queue receipt differs")
+        queue_receipt = original_receipt
     already = (attempt["activity"] == "completed" and retained.get("kind") == "app-host-terminal"
                and retained.get("binding") == binding and retained.get("proof") == proof
                and retained.get("resultIdentity") == result["identity"])
     reference = json.dumps({"kind": "app-host-terminal", "binding": binding, "proof": proof,
-                            "resultIdentity": result["identity"], "requestObservation": previous}, sort_keys=True)
+                            "resultIdentity": result["identity"], "requestObservation": previous,
+                            "queueReceipt": queue_receipt}, sort_keys=True)
     command = {"project_id": state["project_id"], "expected_revision": state["revision"],
-               "command_id": f"app-terminal-{attempt['id']}-{proof['terminalEventId']}",
+               "command_id": f"app-terminal-{attempt['id']}-{proof['terminalEventId']}-{state['revision']}",
                "operation": "observe_attempt", "payload": {
                    "attempt_id": attempt["id"], "activity": "completed", "stop_acknowledged": False,
                    "reference": reference, "observed_at": proof["terminalAt"]}}
@@ -797,18 +820,78 @@ def selected_lifecycle_action(request: dict) -> dict:
         raise RuntimeFailure("LIFECYCLE_REPLACED", "registered lifecycle identity changed; rearm explicitly")
     action = request["action"]
     if action == "app-terminal":
+        supplied = request.get("binding")
+        if supplied is not None and not isinstance(supplied, dict):
+            raise RuntimeFailure("APP_TERMINAL_UNCONFIRMED", "request binding must be a scoped object")
+        attempt_id = request.get("attemptId") or (supplied or {}).get("attemptId")
+        source = state["sources"].get(f"app-request-{attempt_id}") or {}
+        if (source.get("kind") != "observation" or not source.get("available")
+                or source.get("reference") != f"native-app-request:{root['clientId']}:{attempt_id}"):
+            raise RuntimeFailure("APP_TERMINAL_UNCONFIRMED", "Root-issued immutable request binding is unavailable")
+        try:
+            binding = json.loads(source["excerpt"])
+        except (ValueError, KeyError) as error:
+            raise RuntimeFailure("APP_TERMINAL_UNCONFIRMED", "Root-issued request binding is invalid") from error
+        if supplied is not None and supplied != binding:
+            raise RuntimeFailure("APP_TERMINAL_UNCONFIRMED", "request binding differs from the issued source")
         return settle_app_terminal(store, state, root, request.get("ownerMetadata") or {},
-                                   request.get("binding") or {})
+                                   binding, request.get("queueReceipt"))
     if action != "app-observe-request":
         binding = app_target_binding(store, state, root, request.get("ownerWorkspace"))
         if action != "app-scope" and request.get("targetBinding") != binding["target"]:
             raise RuntimeFailure("APP_TARGET_BINDING_CHANGED", "native target source changed; retain any existing reservation")
-        if action in {"app-claim", "app-verify-claim"} and request.get("workspaceBinding") != binding.get("workspace"):
+        if action in {"app-claim", "app-verify-claim", "app-bind-request"} and request.get("workspaceBinding") != binding.get("workspace"):
             raise RuntimeFailure("APP_TARGET_WORKSPACE_CHANGED", "owner source binding changed before admission/request")
         if action == "app-bind-owner":
             if "workspace" not in binding:
                 raise RuntimeFailure("APP_TARGET_BINDING_REQUIRED", "verify the native owner workspace before claim")
             return binding
+    if action == "app-bind-request":
+        attempt = state["attempts"].get(request.get("attemptId"))
+        owner = request.get("ownerMetadata") or {}
+        if (not attempt or attempt["worker"] != owner.get("id")
+                or attempt["host"] != f"copilot-app-root:{root['clientId']}"
+                or attempt["activity"] in LIFECYCLE_TERMINAL or attempt["stop"] != "none"
+                or attempt_applicability(state, attempt) != "current"
+                or owner.get("coordinating_creator_session_id") != root["clientId"]
+                or owner.get("path") != request.get("ownerWorkspace")
+                or not re.fullmatch(r"app-tool-[0-9a-f-]{36}", str(request.get("nativeToolCallId", "")))
+                or not re.fullmatch(r"[0-9a-f]{64}", str(request.get("promptSha256", "")))
+                or not isinstance(request.get("requestedAt"), str) or not request["requestedAt"]):
+            raise RuntimeFailure("APP_REQUEST_BINDING_CHANGED", "current Root/claim/owner/request binding is required")
+        runtime = owner.get("active_session_id")
+        journal = None
+        journal_status = "runtime_unavailable"
+        if isinstance(runtime, str):
+            sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gates"))
+            from delivery_check import app_session_anchor
+            try:
+                journal = app_session_anchor(runtime, owner["path"], owner.get("project_repo"))
+                journal_status = "anchored"
+            except PermissionError as error:
+                raise RuntimeFailure("APP_HOST_PROOF_DENIED", "host journal inspection denied; no alternate reader") from error
+            except (ValueError, OSError):
+                journal_status = "journal_unavailable"
+        issued = {"rootClientId": root["clientId"], "workerClientId": attempt["worker"],
+                  "runtimeSessionId": runtime if isinstance(runtime, str) else None,
+                  "taskId": attempt["task_id"], "attemptId": attempt["id"], "inputs": attempt["inputs"],
+                  "stateRepository": str(store.root), "workspace": owner["path"],
+                  "repository": owner.get("project_repo"), "journal": journal,
+                  "ownerProjectId": owner.get("project_id"), "journalStatus": journal_status,
+                  "nativeToolCallId": request["nativeToolCallId"], "promptSha256": request["promptSha256"],
+                  "requestedAt": request["requestedAt"]}
+        source_id = f"app-request-{attempt['id']}"
+        payload = {"id": source_id, "kind": "observation",
+                   "reference": f"native-app-request:{root['clientId']}:{attempt['id']}",
+                   "excerpt": json.dumps(issued, sort_keys=True), "available": True}
+        existing = state["sources"].get(source_id)
+        if existing and any(existing.get(key) != payload[key] for key in ("kind", "reference", "excerpt")):
+            raise RuntimeFailure("APP_REQUEST_BINDING_CHANGED", "issued native request cannot be replaced or resent")
+        if not existing:
+            store.apply({"project_id": state["project_id"], "expected_revision": state["revision"],
+                         "command_id": f"bind-request-{attempt['id']}", "operation": "record_source", "payload": payload})
+        return {"bound": True, "attemptId": attempt["id"], "appOwnerId": attempt["worker"],
+                "inputs": attempt["inputs"], "requestSourceId": source_id, "proofReadiness": journal_status}
     if action == "app-verify-claim":
         attempt = state["attempts"].get(request["attemptId"])
         if (not attempt or attempt["worker"] != request["ownerSessionId"]
@@ -828,18 +911,50 @@ def selected_lifecycle_action(request: dict) -> dict:
         attempt_id = request["attemptId"]
         attempt = state["attempts"].get(attempt_id)
         if (not attempt or attempt["worker"] != request["ownerSessionId"]
-                or attempt["host"] != f"copilot-app-root:{root['clientId']}"
-                or attempt["activity"] in LIFECYCLE_TERMINAL):
+                or attempt["host"] != f"copilot-app-root:{root['clientId']}"):
             raise RuntimeFailure("APP_REQUEST_OWNER_CHANGED", "request receipt does not match a live canonical owner")
+        issued = state["sources"].get(f"app-request-{attempt_id}") or {}
+        try:
+            issued_binding = json.loads(issued.get("excerpt", ""))
+        except (ValueError, TypeError):
+            issued_binding = {}
+        if (not isinstance(issued_binding, dict) or not request.get("nativeToolCallId")
+                or issued_binding.get("nativeToolCallId") != request["nativeToolCallId"]
+                or issued.get("reference") != f"native-app-request:{root['clientId']}:{attempt_id}"):
+            raise RuntimeFailure("APP_REQUEST_OWNER_CHANGED", "queue receipt has no matching issued native request")
+        receipt_id = f"app-receipt-{attempt_id}"
+        payload = {"id": receipt_id, "kind": "observation", "available": True,
+                   "reference": f"native-app-receipt:{root['clientId']}:{attempt_id}:{request['nativeToolCallId']}",
+                   "excerpt": json.dumps(request["receipt"], sort_keys=True)}
+        existing = state["sources"].get(receipt_id)
+        if existing and any(existing.get(key) != payload[key] for key in ("kind", "reference", "excerpt")):
+            raise RuntimeFailure("APP_REQUEST_OWNER_CHANGED", "original queue receipt cannot be replaced")
+        if not existing:
+            store.apply({"project_id": state["project_id"], "expected_revision": state["revision"],
+                         "command_id": f"receipt-{attempt_id}", "operation": "record_source", "payload": payload})
+            state = store.read()
+            attempt = state["attempts"][attempt_id]
+        previous = attempt.get("observation") or {}
+        try:
+            terminal = json.loads(previous.get("reference", ""))
+        except (ValueError, TypeError):
+            terminal = {}
+        verified = (attempt["activity"] == "completed" and isinstance(terminal, dict)
+                    and terminal.get("kind") == "app-host-terminal"
+                    and (terminal.get("binding") or {}).get("nativeToolCallId") == request.get("nativeToolCallId"))
+        if attempt["activity"] in LIFECYCLE_TERMINAL and not verified:
+            raise RuntimeFailure("APP_REQUEST_OWNER_CHANGED", "request receipt does not match a live canonical owner")
+        reference = {"kind": "app-requested-unknown", "ownerSessionId": request["ownerSessionId"],
+                     "receipt": request["receipt"]}
+        if verified:
+            reference = {**terminal, "lateQueueReceipt": reference}
         command = {"project_id": state["project_id"], "expected_revision": state["revision"],
                    "command_id": request["commandId"], "operation": "observe_attempt",
-                   "payload": {"attempt_id": attempt_id, "activity": "unknown", "stop_acknowledged": False,
-                               "reference": json.dumps({"kind": "app-requested-unknown",
-                                                        "ownerSessionId": request["ownerSessionId"],
-                                                        "receipt": request["receipt"]}),
+                   "payload": {"attempt_id": attempt_id, "activity": "completed" if verified else "unknown",
+                               "stop_acknowledged": False, "reference": json.dumps(reference),
                                "observed_at": request["observedAt"]}}
         store.apply(command)
-        return {"attemptId": attempt_id, "disposition": "unknown"}
+        return {"attemptId": attempt_id, "disposition": "terminal-observed" if verified else "unknown"}
     task_ids = request.get("taskIds")
     if (not isinstance(task_ids, list) or not 1 <= len(task_ids) <= 50
             or any(not isinstance(tid, str) or not tid for tid in task_ids)
@@ -885,6 +1000,7 @@ def selected_lifecycle_action(request: dict) -> dict:
                "command_id": request["commandId"], "operation": "claim_task", "payload": payload}
     store.apply(command)
     return {"attemptId": request["attemptId"], "appOwnerId": request["ownerSessionId"],
+            "inputs": store.read()["attempts"][request["attemptId"]]["inputs"],
             "context": current, "claimRecorded": True}
 
 

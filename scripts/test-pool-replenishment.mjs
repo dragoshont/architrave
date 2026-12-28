@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile, mkdtemp, mkdir, writeFile, readdir, copyFile, rm, realpath } from "node:fs/promises";
+import { readFile, mkdtemp, mkdir, appendFile, writeFile, readdir, copyFile, rm, realpath } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { createHash, randomUUID } from "node:crypto";
 import * as outputFs from "node:fs";
@@ -19,6 +19,13 @@ const ticks = async () => { for (let i = 0; i < 8; i++) await Promise.resolve();
 const sha = value => createHash("sha256").update(value).digest("hex");
 
 async function joinedRpcCase(appOnly = false, stopBeforeQueue = false, correction = null) {
+  const baseline = process.argv.includes("--baseline") ? process.argv[process.argv.indexOf("--baseline") + 1] : null;
+  const sourceFile = async path => baseline ?
+    execFileSync("git", ["show", `${baseline}:${path}`], { cwd: ROOT }) : readFile(join(ROOT, path));
+  const terminalCase = correction?.startsWith("terminal-");
+  const pendingAck = correction === "terminal-pending-ack";
+  const lostAck = correction === "terminal-lost-ack";
+  const releaseAck = defer(), secondQueued = defer(), nativeRequestIds = new WeakMap(), journals = new Map();
   const metadataTransport = correction?.startsWith("metadata-transport-");
   const ownedOutput = correction?.startsWith("owned-output-");
   const ownedTarget = correction?.startsWith("owned-output-session-") ? "get_session" :
@@ -116,22 +123,37 @@ if sys.argv[3]=='app':
       if (correction === "root-files") process.env.COPILOT_HOME = profile;
       if (correction === "unknown-target") rootWorkspace = undefined;
     }
+    if (terminalCase) {
+      process.env.COPILOT_HOME = profile;
+      for (const owner of appOwners.values()) {
+        owner.runtime = randomUUID();
+        const path = join(profile, "session-state", owner.runtime, "events.jsonl");
+        await mkdir(join(profile, "session-state", owner.runtime), { recursive: true });
+        const header = randomUUID();
+        await writeFile(path, JSON.stringify({ id: header, parentId: null, type: "session.start",
+          timestamp: new Date().toISOString(), data: { sessionId: owner.runtime,
+            context: { cwd: ownerWorkspace, repository: "fixture/repository" } } }) + "\n");
+        journals.set(owner.id, { path, last: header });
+      }
+    }
     await mkdir(join(trust, "harness"), { recursive: true });
     const files = {};
     for (const name of await readdir(join(ROOT, "harness"))) if (name.endsWith(".py")) {
       const destination = join(trust, "harness", name);
-      await copyFile(join(ROOT, "harness", name), destination);
+      await writeFile(destination, await sourceFile(`harness/${name}`));
       files[destination] = sha(await readFile(destination));
     }
     await mkdir(join(trust, "gates"));
-    const gate = join(trust, "gates", "gate_runner.py");
-    await copyFile(join(ROOT, "gates", "gate_runner.py"), gate);
-    files[gate] = sha(await readFile(gate));
+    for (const name of ["gate_runner.py", "delivery_check.py", "delivery_audit.py"]) {
+      const gate = join(trust, "gates", name);
+      await writeFile(gate, await sourceFile(`gates/${name}`));
+      files[gate] = sha(await readFile(gate));
+    }
     const helper = join(trust, "extensions", "architrave-native", "pool_replenishment.mjs");
     await mkdir(join(trust, "extensions", "architrave-native"), { recursive: true });
-    await copyFile(join(ROOT, "extensions", "architrave-native", "pool_replenishment.mjs"), helper);
+    await writeFile(helper, await sourceFile("extensions/architrave-native/pool_replenishment.mjs"));
     files[helper] = sha(await readFile(helper));
-    const source = await readFile(join(ROOT, "extensions", "architrave-native", "bridge.mjs"), "utf8");
+    const source = String(await sourceFile("extensions/architrave-native/bridge.mjs"));
     const entry = join(trust, "extension.mjs");
     await writeFile(entry, source);
     await writeFile(join(trust, "installation.json"), JSON.stringify({ root: trust, version: "synthetic",
@@ -163,7 +185,7 @@ if sys.argv[3]=='app':
               { ...row, mcpServerName: "fixture-sensitive server", mcpToolName: "get_session" } : row);
           return { tools: [...metadata, { name: "unrelated-fixture-sensitive", description: "never project me" }] };
         },
-        execute: async ({ name, arguments: args }) => {
+        execute: async ({ name, arguments: args, toolCallId }) => {
         executedNames.push(name);
         if (name === "client_get_session") {
           assert.equal(correction, "tool-route-alias", "no guessed client prefix may execute");
@@ -270,6 +292,7 @@ st.apply({'project_id':state['project_id'],'expected_revision':state['revision']
           }
           const reread = metadataReads.filter(id => id === owner.id).length > 1;
           return result({ id: owner.id,
+            ...(owner.runtime ? { active_session_id: owner.runtime } : {}),
             coordinating_creator_session_id: correction === "coordinator-unknown" ? null :
               correction === "coordinator" || correction === "coordinator-changed" && reread ? "other-root" : "app-root",
             creator_session_id: "app-root",
@@ -325,6 +348,27 @@ st.apply({'project_id':state['project_id'],'expected_revision':state['revision']
           assert.equal(args.interrupt, undefined); assert.equal(args.mode, undefined);
           assert.ok(appOwners.has(args.session_id));
           messages.push(args);
+          nativeRequestIds.set(args, toolCallId);
+          if (terminalCase) {
+            const owner = appOwners.get(args.session_id), journal = journals.get(owner.id);
+            owner.status = "busy";
+            const message = randomUUID(), turn = randomUUID(), interaction = randomUUID();
+            await appendFile(journal.path, [
+              { id: message, parentId: journal.last, type: "user.message", timestamp: new Date().toISOString(),
+                data: { content: args.message, messageId: randomUUID(), source: "agent-app-root",
+                  turnId: turn, interactionId: interaction, transformedContent:
+                    `<cross_session_message>\nfrom_session_id: app-root\nsource_tool_call_id: ${toolCallId}\n</cross_session_message>\n${args.message}` } },
+              { id: turn, parentId: message, type: "assistant.turn_start", timestamp: new Date().toISOString(),
+                data: { turnId: turn, interactionId: interaction } },
+            ].map(row => JSON.stringify(row) + "\n").join(""));
+            journal.last = turn;
+            if (messages.length === 2) secondQueued.resolve();
+            if (pendingAck && messages.length === 1) await releaseAck.promise;
+            if (lostAck && messages[0] === args) {
+              await secondQueued.promise;
+              throw new Error("Controlled native queue ACK lost after the effect");
+            }
+          }
           if (delayedQueue) {
             timeline.push(`queue-${args.session_id}`);
             if (args.session_id === "app-owner-t2") {
@@ -423,8 +467,9 @@ st.apply({'project_id':state['project_id'],'expected_revision':state['revision']
       const args = { repo: stateRepo, root_session_id: "app-root", model_canvas_instance: "own-radar",
         app_owners: Object.fromEntries([...appOwners.keys()].map((id, i) => [`t${i}`, id])), model: "gpt-fixture",
         ...(agentRoot && correction !== "agent-root-missing" ? { target_session_id: "app-target" } : {}) };
+      if (terminalCase) Object.assign(args.app_owners, { t2: "app-owner-t0", t3: "app-owner-t1" });
       const call = action => tool.handler({ ...args, action,
-        ...(action === "arm" ? { task_ids: correction ? ["t2", "t3"] : ["t0", "t1", "t2", "t3"] } : {}) },
+        ...(action === "arm" ? { task_ids: correction && !terminalCase ? ["t2", "t3"] : ["t0", "t1", "t2", "t3"] } : {}) },
         { sessionId: joinedOwner, toolCallId: `fixture-app-${action}` })
         .then(result => {
           const value = JSON.parse(result.textResultForLlm);
@@ -448,6 +493,103 @@ from lifecycle import StateStore
 s=StateStore(sys.argv[2]).read()
 print(json.dumps({'attempts':list(s['attempts'].values())}))
 `, ROOT, stateRepo], { encoding: "utf8" }));
+        if (terminalCase) {
+          const scopedResult = request => {
+            const payload = JSON.parse(request.message.slice(request.message.indexOf('{"stateRepository":')));
+            execFileSync(python, ["-c", `
+import sys,json
+sys.path.insert(0,sys.argv[1]+'/harness')
+from lifecycle import StateStore
+st=StateStore(sys.argv[2]);state=st.read();p=json.loads(sys.argv[3])
+artifact='fixture:scoped-result:'+p['claimedAttemptId']
+st.apply({'project_id':state['project_id'],'expected_revision':state['revision'],'command_id':'result-'+p['claimedAttemptId'],
+ 'operation':'record_result','payload':{'attempt_id':p['claimedAttemptId'],'artifact':artifact,
+ 'summary':'Controlled scoped result; not acceptance','identity':{'candidate':artifact,'source':'fixture:source',
+ 'base':'fixture:base','check_inputs':p.get('claimedInputs') or state['attempts'][p['claimedAttemptId']]['inputs']}}},worker=p['canonicalWorkerId'])
+`, ROOT, stateRepo, JSON.stringify(payload)]);
+            return payload;
+          };
+          const notify = () => emit({ type: "user.message", data: { source: "agent-coordinator-results" } });
+          const finish = async (request, record = true) => {
+            if (record) scopedResult(request);
+            const journal = journals.get(request.session_id), terminal = randomUUID();
+            await appendFile(journal.path, JSON.stringify({ id: terminal, parentId: journal.last,
+              type: "session.task_complete", timestamp: new Date().toISOString(), data: { success: true } }) + "\n");
+            journal.last = terminal;
+            appOwners.get(request.session_id).status = "idle";
+            notify();
+          };
+          await call("arm");
+          await observe(() => messages.length === 2);
+          if (baseline) {
+            const first = messages[0], payload = scopedResult(first);
+            await finish(first, false);
+            execFileSync(python, ["-c", `
+import sys
+sys.path.insert(0,sys.argv[1]+'/harness')
+from lifecycle import StateStore
+st=StateStore(sys.argv[2]);s=st.read()
+st.apply({'project_id':s['project_id'],'expected_revision':s['revision'],'command_id':'baseline-canonical-only',
+ 'operation':'observe_attempt','payload':{'attempt_id':sys.argv[3],'activity':'completed',
+ 'stop_acknowledged':False,'reference':'Same controlled canonical completion',
+ 'observed_at':sys.argv[4]}})
+`, ROOT, stateRepo, payload.claimedAttemptId, new Date().toISOString()]);
+            const before = appStatusReads;
+            emit({ type: "pending_messages.modified" });
+            await observe(() => appStatusReads > before);
+            const state = await call("status");
+            assert.equal(messages.length, 2);
+            assert.equal(state.unconfirmedTaskIds.length, 2);
+            assert.equal(state.remainingTaskIds.length, 2);
+            await call("disarm");
+            return { correction, baseline, requests: 2, actualFixtureHostTerminals: 1,
+              readyUnrun: 2, retainedReservations: 2,
+              evidence: "Exact frozen bridge/helper/Python on the same controlled pipeline, not live App evidence" };
+          }
+          notify();
+          await observe(async () => (await call("status")).terminalHolds?.length === 2);
+          assert.equal(messages.length, 2, "notification text and busy/idle are not terminal proof");
+          const first = messages[0], second = messages[1];
+          const firstPayload = scopedResult(first);
+          if (!pendingAck) {
+            execFileSync(python, ["-c", `
+import sys
+sys.path.insert(0,sys.argv[1]+'/harness')
+from lifecycle import StateStore
+st=StateStore(sys.argv[2]);s=st.read()
+st.apply({'project_id':s['project_id'],'expected_revision':s['revision'],'command_id':'canonical-only',
+ 'operation':'observe_attempt','payload':{'attempt_id':sys.argv[3],'activity':'completed',
+ 'stop_acknowledged':False,'reference':'Controlled canonical-only completion','observed_at':sys.argv[4]}})
+`, ROOT, stateRepo, firstPayload.claimedAttemptId, new Date().toISOString()]);
+            appOwners.get(first.session_id).status = "idle"; notify();
+            await observe(async () => (await call("status")).terminalHolds?.length === 2);
+            assert.equal(messages.length, 2, "canonical completion alone cannot free the reservation");
+          }
+          await finish(first, false);
+          await observe(() => messages.length === 3);
+          assert.equal(messages[2].session_id, first.session_id, "reuse the genuinely finished idle owner");
+          assert.equal(canonical().attempts.find(row => row.worker === second.session_id).activity, "unknown");
+          if (pendingAck) releaseAck.resolve();
+          await finish(second);
+          await observe(() => messages.length === 4);
+          await finish(messages[2]); await finish(messages[3]);
+          await observe(async () => (await call("status")).status === "settled");
+          const state = await call("status");
+          notify(); notify();
+          assert.equal(messages.length, 4);
+          assert.equal(state.terminalReconciliations.length, 4);
+          assert.equal(state.activeTaskIds.length, 0);
+          const final = canonical().attempts;
+          assert.ok(final.every(row => row.activity === "completed" && !row.integrated));
+          assert.ok(final.every(row => JSON.parse(row.observation.reference).kind === "app-host-terminal"));
+          const retained = JSON.parse(final.find(row => row.id === firstPayload.claimedAttemptId).observation.reference);
+          assert.ok(retained.queueReceipt || retained.lateQueueReceipt, "preserve the actual original queue receipt");
+          assert.equal(new Set(messages.map(request => nativeRequestIds.get(request))).size, 4);
+          await call("disarm");
+          return { correction, evidence: "Controlled actual bridge/Python/journal contract; not live App workers",
+            requests: 4, completed: 4, accepted: 0, reusedOwners: 2, duplicates: 0,
+            canonicalOnlyAndNotificationDoNotRelease: true, finalActive: 0, rootBusy: true };
+        }
         if (ownedOutput) {
           if (readBoundary) {
             if (correction === "owned-output-canvas-provider") ownCanvases[0].extensionId = "foreign-provider";
@@ -1045,6 +1187,68 @@ async function appReceiptControls(outerOnly = false) {
   return { evidence: "same source-contract receipts on exact frozen/current pure App pool; not host outcome", controls };
 }
 
+async function appTerminalControls() {
+  const controls = [];
+  for (const changed of [{ appOwnerId: "foreign" }, { attemptId: "stale" }, { rootClientId: "foreign" },
+    { inputs: "stale" }, { verified: false }, { terminalEventId: "" }, null]) {
+    let proof, requests = 0;
+    const pool = createPoolReplenishment({ binding: { provider: "app-lifecycle", owner: "joined",
+      rootClientId: "root", repo: "/synthetic/repo", projectId: "project" }, taskIds: ["one"],
+      inspect: async () => ({ slots: 1, ready: [{ taskId: "one", ownerSessionId: "owner" }], held: [] }),
+      dispatch: async () => { requests++; return { status: "requested", disposition: "unknown",
+        attemptId: "attempt", ownerSessionId: "owner", inputs: "inputs", requestMade: true,
+        nativeQueueReceipt: { resultType: "success", textResultForLlm: "queued" } }; },
+      reconcile: async () => ({ settled: proof === undefined ? [] : [proof], held: [] }) });
+    await pool.wake(); await ticks();
+    const valid = { taskId: "one", attemptId: "attempt", appOwnerId: "owner", rootClientId: "root",
+      inputs: "inputs", verified: true, terminalEventId: "terminal" };
+    proof = changed === null ? null : { ...valid, ...changed };
+    await pool.wake("untrusted-or-wrong-terminal");
+    assert.equal(pool.snapshot().activeTaskIds.length, 1);
+    proof = valid;
+    await pool.wake("exact-terminal"); await pool.wake("duplicate");
+    assert.equal(pool.snapshot().status, "settled"); assert.equal(requests, 1);
+    assert.equal(pool.snapshot().terminalReconciliations.length, 1);
+    controls.push({ changed, wrongRelease: false, exactRelease: true, requests });
+  }
+  for (const error of [{ code: "APP_QUEUE_DENIED" }, { code: "APP_QUEUE_TIMEOUT" },
+    { code: "APP_QUEUE_OUTCOME_UNKNOWN", details: { transportError: { route: { cause: { code: 429 } } } } }]) {
+    let reads = 0, requests = 0;
+    const pool = createPoolReplenishment({ binding: { provider: "app-lifecycle", owner: "joined",
+      rootClientId: "root", repo: "/synthetic/repo", projectId: "project" }, taskIds: ["one", "two"],
+      inspect: async ids => ({ slots: 1, ready: ids.map(taskId => ({ taskId })), held: [] }),
+      dispatch: async () => { requests++; return { status: "failed", error, disposition: "unknown",
+        attemptId: "attempt", ownerSessionId: "owner", inputs: "inputs", requestMade: true }; },
+      reconcile: async () => { reads++; return { settled: [], held: [] }; } });
+    await pool.wake(); await ticks(); await pool.wake("later-host-event");
+    assert.equal(pool.snapshot().error.code, error.code);
+    assert.equal(requests, 1); assert.equal(reads, 0);
+    pool.disarm();
+    assert.equal(pool.snapshot().unconfirmedTaskIds.length, 1);
+    controls.push({ error: error.code, cause: error.details ? 429 : null, requests, proofReads: reads });
+  }
+  const read = defer();
+  let readingProof = false;
+  let requests = 0;
+  const stopped = createPoolReplenishment({ binding: { provider: "app-lifecycle", owner: "joined",
+    rootClientId: "root", repo: "/synthetic/repo", projectId: "project" }, taskIds: ["one"],
+    inspect: async () => ({ slots: 1, ready: [{ taskId: "one" }], held: [] }),
+    dispatch: async () => { requests++; return { status: "requested", disposition: "unknown",
+      attemptId: "attempt", ownerSessionId: "owner", inputs: "inputs", requestMade: true,
+      nativeQueueReceipt: { resultType: "success", textResultForLlm: "queued" } }; },
+    reconcile: () => readingProof ? read.promise : Promise.resolve({ settled: [], held: [] }) });
+  await stopped.wake(); await ticks();
+  readingProof = true;
+  const pending = stopped.wake();
+  await ticks();
+  stopped.disarm();
+  read.resolve({ settled: [{ taskId: "one", attemptId: "attempt", appOwnerId: "owner", rootClientId: "root",
+    inputs: "inputs", verified: true, terminalEventId: "terminal" }], held: [] });
+  await pending;
+  assert.equal(stopped.snapshot().unconfirmedTaskIds.length, 1); assert.equal(requests, 1);
+  return { controls, disarmDuringReaderRetainsReservation: true };
+}
+
 async function failureDuringReadiness(code) {
   const a = defer(), b = defer(), inspectAgain = defer(), startedRead = defer();
   const requests = [];
@@ -1356,7 +1560,14 @@ async function replay(arm, pattern) {
     needsInputActive: 0, traces, cost: null };
 }
 
-if (process.argv.includes("--safe-admission-corrections")) {
+if (process.argv.includes("--app-terminal")) {
+  const results = [];
+  for (const name of process.argv.includes("--baseline") ? ["terminal-refill"] :
+    ["terminal-refill", "terminal-pending-ack", "terminal-lost-ack"])
+    results.push(await joinedRpcCase(true, false, name));
+  console.log(JSON.stringify({ evidence: "Controlled source contracts; no live SDK/model effects", results,
+    ...(!process.argv.includes("--baseline") ? { controls: await appTerminalControls() } : {}) }, null, 2));
+} else if (process.argv.includes("--safe-admission-corrections")) {
   const selected = process.argv.includes("--case") ? process.argv[process.argv.indexOf("--case") + 1] : "all";
   assert.ok(["all", "target", "coordinator", "queue", "capacity", "pool-queue",
     "delayed-queue", "outer-queue", "agent-root", "agent-root-positive",

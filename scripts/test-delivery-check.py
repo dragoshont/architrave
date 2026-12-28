@@ -202,6 +202,9 @@ class DeliveryChecks(DeliveryFixture):
                      "timestamp": "2026-01-01T10:00:05Z", "data": {"content": "Independent later work"}})
         self.write_log(SESSION, rows)
         self.assertEqual(proof, check.app_host_terminal(SESSION, binding))
+        binding["journal"]["afterEventId"] = None
+        self.assertEqual(proof, check.app_host_terminal(SESSION, binding),
+                         "late explicit runtime mapping still needs exact unique request ancestry")
 
     def test_app_host_terminal_unknown_stale_interleaved_and_duplicate_remain_unknown(self):
         _, original, original_binding = self.app_terminal_case()

@@ -747,9 +747,18 @@ error wins over a local-looking payload; genuine failure without an outer error
 preserves classified local refusal, and valid success stays success. This is
 retained source/SDK-Python proof, not actual Root acknowledgement/start/terminal,
 canonical release or a real two-wave guarantee. Raw receipts and unknown
-reservations remain intact.
+reservations remain intact. The original receipt also has an immutable selected
+source observation, so a later worker progress report cannot erase it.
+
+Before sending, an immutable observation in the existing selected store binds
+that Root-issued request to its task, attempt, worker, frozen inputs, exact native
+tool-call ID, prompt digest and request time. It does not change task inputs or
+create a second ledger. Capture the explicit public runtime mapping and existing
+host-journal identity when available; an unstarted owner's absent mapping is
+unknown, not an inferred App/runtime identity or a new approval gate.
 
 After arm returns, supported invalidations including `pending_messages.modified`
+and Root `user.message` events whose source is `agent-coordinator-results`
 wake a coalesced readiness pass in the **joined Root runtime**. The native Root's
 `active_session_id`, or its exact ID when that field is absent, must match the
 joined SDK owner before arm; a client/runtime alias is not guessed or replaced.
@@ -757,20 +766,33 @@ A foreign caller can inspect its own `not_registered` lookup, but that is not
 Root-wide watch discovery or permission to host a Root watch in a deputy.
 Idle badges and untrusted handback text do not
 release claims; disarm stops new requests without cancelling work or freeing
-unknown capacity. Assignment-bound host terminal proof and canonical result/
-release are still required for reusable owners and actual sustained refill;
-canonical completion alone cannot release a pool reservation. Earlier direct App
-send receipts did not expose a receiver `messageId`/`clientTurnId`, while generic
-session metadata had no exact-assignment terminal result. The failed Root-native
-arm never reached its sender path; that failure does not establish what a
-successful supported native request/receiver exchange can expose. Background-task
-`subagent.completed`/tasks-RPC IDs are a different scope, not substitutes for that
-missing correlation. Without a supported positive exact-request/attempt/owner/
-Root/current-input terminal binding and scoped canonical result, including after
-a lost queue reply, retain the unknown slot. No synthetic positive terminal
-consumer is claimed for this gap;
-this provider implements safe App admission, not automatic full refill or the
-original #96 real-Root two-wave acceptance. Original #95/#94/#65 acceptance,
+unknown capacity. Notifications are untrusted invalidations, not forwarded
+TaskComplete authority. Background-task `subagent.completed`/tasks-RPC IDs remain
+a different namespace and are never substituted for App owner IDs.
+
+The existing allowlisted host-event reader verifies the exact received request,
+Root/tool-call wrapper, consuming interaction and unique uninterrupted successful
+root-of-receiver TaskComplete ancestry. It rechecks current public runtime,
+workspace/repository identity, journal identity, canonical ownership/inputs/stops
+and scoped result. Interleaving, resume, replay, ambiguous or stale evidence stays
+unknown; absent generation fields are not invented. A missing initial runtime
+can be resolved only through a later explicit public mapping and exact unique
+request ancestry. Permission denial never selects another reader.
+
+Only this positive proof records canonical terminal observation and releases
+the matching pool reservation, including the last reservation when no backlog
+remains. Canonical completion alone cannot release it. Refill rereads existing
+readiness/capacity and can reuse a genuinely idle eligible owner before unrelated
+work finishes. Completion does not accept a candidate or waive dependencies.
+Pending and lost queue acknowledgements remain correlated to the original
+request: no resend, and a late original receipt cannot downgrade verified
+completion. Exact reconciliation can clear its scoped uncertain-ack fence;
+real denial, timeout, quota/throttle and unrelated failure fences remain.
+
+Controlled producer/reader/settlement/refill regressions are not loaded-product
+evidence. The observed one-item App terminal and host return notifications do
+not establish original #96 real-Root loaded two-wave/refill acceptance. Original
+#95/#94/#65 acceptance,
 native unknown-owner/frozen-review holds and independent reviews remain intact.
 No new timer, daemon, deputy/LLM, observer, tracker or permission flag follows.
 

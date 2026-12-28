@@ -155,10 +155,10 @@ def app_host_terminal(session_id: str, binding: dict) -> dict:
     if (data.get("sessionId") != session_id or context.get("cwd") != binding["workspace"]
             or context.get("repository") != binding["repository"]):
         raise ValueError("host journal binding differs")
-    anchors = [i for i, row in enumerate(rows) if row["id"] == anchor["afterEventId"]]
-    if len(anchors) != 1:
+    anchors = [i for i, row in enumerate(rows) if row["id"] == anchor.get("afterEventId")]
+    if anchor.get("afterEventId") is not None and len(anchors) != 1:
         raise ValueError("host request journal anchor is unavailable or ambiguous")
-    window = rows[anchors[0]:]
+    window = rows[anchors[0]:] if anchors else rows
     by_id = {row["id"]: row for row in window}
     if len(by_id) != len(window):
         raise ValueError("host journal has duplicate identities")
@@ -171,6 +171,15 @@ def app_host_terminal(session_id: str, binding: dict) -> dict:
     if len(messages) != 1:
         raise ValueError("exact host request is unavailable or ambiguous")
     message = messages[0]
+    if message.get("checkpoint"):
+        raise ValueError("replayed host request is not current terminal proof")
+    if not anchors:
+        parent = message.get("parentId")
+        previous = [i for i, row in enumerate(rows) if row["id"] == parent]
+        if len(previous) != 1 or previous[0] >= rows.index(message):
+            raise ValueError("current request ancestry anchor is unavailable")
+        window = rows[previous[0]:]
+        by_id = {row["id"]: row for row in window}
     received = message["data"]
     content = received["content"]
     marker = content.find('{"stateRepository":')

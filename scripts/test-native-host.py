@@ -148,25 +148,27 @@ class NativeHostTests(unittest.TestCase):
                        "claimedAttemptId": "app-next", "claimedInputs": attempt["inputs"]}
             prompt = ("Execute only selected lifecycle task next, attempt app-next.\n" +
                       json.dumps(payload, separators=(",", ":")))
+            native_id = "app-tool-11111111-2222-4333-8444-555555555555"
+            owner = {"id": "owner-next", "active_session_id": runtime,
+                     "coordinating_creator_session_id": "app-root", "path": str(self.repo),
+                     "project_repo": "fixture/repository"}
+            bound = native("app-bind-request", attemptId="app-next", ownerMetadata=owner,
+                           nativeToolCallId=native_id, requestedAt="2026-01-01T10:00:01Z",
+                           promptSha256=hashlib.sha256(prompt.encode()).hexdigest())
+            self.assertEqual("anchored", bound["proofReadiness"])
+            binding = json.loads(store.read()["sources"][bound["requestSourceId"]]["excerpt"])
+            self.assertEqual(anchor, binding["journal"])
+            self.assertEqual(attempt["inputs"], store.read()["attempts"]["app-next"]["inputs"])
             rows.extend([
                 {"id": "received", "type": "user.message", "timestamp": "2026-01-01T10:00:02Z",
                  "parentId": "prior", "data": {"content": prompt, "messageId": "native-message",
                  "source": "agent-app-root", "turnId": "0", "interactionId": "interaction",
                  "transformedContent": "<cross_session_message>\nfrom_session_id: app-root\n"
-                 "source_tool_call_id: app-tool-fixture\n</cross_session_message>\n" + prompt}},
+                 f"source_tool_call_id: {native_id}\n</cross_session_message>\n" + prompt}},
                 {"id": "turn", "type": "assistant.turn_start", "timestamp": "2026-01-01T10:00:03Z",
                  "parentId": "received", "data": {"turnId": "0", "interactionId": "interaction"}},
             ])
             write_log()
-            binding = {"rootClientId": "app-root", "workerClientId": "owner-next", "runtimeSessionId": runtime,
-                       "taskId": "next", "attemptId": "app-next", "inputs": attempt["inputs"],
-                       "stateRepository": str(store.root), "workspace": str(self.repo),
-                       "repository": "fixture/repository", "nativeToolCallId": "app-tool-fixture",
-                       "requestedAt": "2026-01-01T10:00:01Z", "journal": anchor,
-                       "promptSha256": hashlib.sha256(prompt.encode()).hexdigest()}
-            owner = {"id": "owner-next", "active_session_id": runtime,
-                     "coordinating_creator_session_id": "app-root", "path": str(self.repo),
-                     "project_repo": "fixture/repository"}
             api("observe_attempt", {"attempt_id": "app-next", "activity": "completed",
                 "stop_acknowledged": False, "reference": "Canonical completion alone",
                 "observed_at": "2026-01-01T10:00:03Z"})
@@ -177,6 +179,12 @@ class NativeHostTests(unittest.TestCase):
             rows.append({"id": "terminal", "type": "session.task_complete",
                          "timestamp": "2026-01-01T10:00:04Z", "parentId": "turn", "data": {"success": True}})
             write_log()
+            for changed in [{**owner, "id": "foreign"}, {**owner, "active_session_id": "another-runtime"},
+                            {**owner, "coordinating_creator_session_id": "foreign"},
+                            {**owner, "path": "foreign"}, {**owner, "project_repo": "foreign"}]:
+                with self.assertRaises(RuntimeFailure):
+                    native("app-terminal", attemptId="app-next", ownerMetadata=changed)
+                self.assertEqual(before, store.read())
             for changed in [{**binding, "inputs": "stale"}, {**binding, "rootClientId": "other-root"}]:
                 with self.assertRaises(RuntimeFailure):
                     native("app-terminal", ownerMetadata=owner, binding=changed)
@@ -190,6 +198,28 @@ class NativeHostTests(unittest.TestCase):
             self.assertFalse(after["attempts"]["app-next"]["integrated"])
             self.assertEqual(settled, native("app-terminal", ownerMetadata=owner, binding=binding))
             self.assertEqual(after, store.read())
+            native("app-observe-request", attemptId="app-next", ownerSessionId=owner["id"],
+                   nativeToolCallId=native_id, receipt={"original": "late ACK"},
+                   observedAt="2026-01-01T10:00:05Z", commandId="late-request-receipt")
+            observed = store.read()["attempts"]["app-next"]
+            self.assertEqual("completed", observed["activity"])
+            self.assertEqual({"original": "late ACK"},
+                             json.loads(observed["observation"]["reference"])["lateQueueReceipt"]["receipt"])
+            self.assertEqual(settled, native("app-terminal", attemptId="app-next", ownerMetadata=owner))
+            receipt = store.read()["sources"]["app-receipt-app-next"]
+            self.assertEqual({"original": "late ACK"}, json.loads(receipt["excerpt"]))
+            before = store.read()
+            with self.assertRaises(RuntimeFailure):
+                native("app-observe-request", attemptId="app-next", ownerSessionId=owner["id"],
+                       nativeToolCallId=native_id, receipt={"different": "not the original"},
+                       observedAt="2026-01-01T10:00:06Z", commandId="replace-original-receipt")
+            self.assertEqual(before, store.read())
+            api("observe_attempt", {"attempt_id": "app-next", "activity": "completed",
+                "stop_acknowledged": False, "reference": "Later canonical-only observation",
+                "observed_at": "2026-01-01T10:00:06Z"})
+            self.assertEqual(settled, native("app-terminal", attemptId="app-next", ownerMetadata=owner))
+            retained = json.loads(store.read()["attempts"]["app-next"]["observation"]["reference"])
+            self.assertEqual({"original": "late ACK"}, retained["queueReceipt"])
 
     def test_incremental_reserves_ready_subset_without_inspecting_whole_backlog(self):
         run, task_id = self.task()
