@@ -1189,28 +1189,113 @@ function dispatchPacket(args, invocation, packet) {
   }, invocation).then(reply => JSON.parse(reply.textResultForLlm));
 }
 
+const APP_TOOL_NAMES = ["get_session", "get_sessions_status", "list_repositories",
+  "invoke_canvas_action", "send_session_message", "architrave_native_watch"];
+
+function appSafeCause(cause) {
+  const text = typeof cause?.message === "string" ? cause.message : "";
+  const prefix = ["Tool execution failed", "Operation denied or failed", "Operation denied",
+    "Permission denied", "Method not found", "Unknown tool", "Tool not found", "Invalid params",
+    "Request rejected", "Request timed out", "Native host owner mismatch"].find(value => text.startsWith(value));
+  return {
+    code: typeof cause?.code === "number" || typeof cause?.code === "string" &&
+      /^[A-Z][A-Z0-9_]{0,80}$/.test(cause.code) ? cause.code : null,
+    type: ["Error", "RpcError", "TypeError", "SyntaxError"].includes(cause?.name) ? cause.name : "Error",
+    message: prefix ? prefix + (text === prefix ? "" : " [details redacted]") : "[SDK detail redacted]",
+    ...(text ? { messageSha256: createHash("sha256").update(text).digest("hex") } : {}),
+  };
+}
+
+function appRouteFailure(code, method, requestedName, cause, extra = {}) {
+  return Object.assign(new Error(`${code}: Native App tool route failed; inspect scoped diagnostics`), {
+    code, details: { method, requestedName, caller: session.sessionId, cause: appSafeCause(cause), ...extra },
+  });
+}
+
+async function appToolBindings(requestedName = null) {
+  const method = "session.rpc.tools.getCurrentMetadata";
+  if (typeof session.rpc.tools?.getCurrentMetadata !== "function")
+    throw appRouteFailure("APP_TOOL_METADATA_UNAVAILABLE", method, requestedName,
+      { code: "METHOD_UNAVAILABLE" });
+  let metadata;
+  try { metadata = await session.rpc.tools.getCurrentMetadata(); }
+  catch (cause) { throw appRouteFailure("APP_TOOL_METADATA_UNAVAILABLE", method, requestedName, cause); }
+  if (!Array.isArray(metadata?.tools))
+    throw appRouteFailure("APP_TOOL_METADATA_UNAVAILABLE", method, requestedName,
+      { code: metadata?.tools === null ? "TOOLS_UNINITIALIZED" : "INVALID_METADATA" });
+  const bindings = metadata.tools.filter(row => typeof row?.name === "string" &&
+    /^[A-Za-z0-9_.:-]{1,160}$/.test(row.name) && APP_TOOL_NAMES.some(name =>
+    row.name === name || row.namespacedName === name || row.name === `client_${name}`)).map(row => ({
+    name: row.name,
+    ...(APP_TOOL_NAMES.includes(row.namespacedName) ? { namespacedName: row.namespacedName } : {}),
+    mcp: row.mcpServerName !== undefined || row.mcpToolName !== undefined,
+    deferred: row.deferLoading === true,
+    ...(row.input_schema?.properties ? { inputKeys: Object.keys(row.input_schema.properties).filter(key =>
+      ["project_session_id", "session_id", "instanceId", "actionName", "input", "message"].includes(key)) } : {}),
+  }));
+  return { method, caller: session.sessionId, status: "available",
+    executeAvailable: typeof session.rpc.tools?.execute === "function", bindings };
+}
+
+async function appToolStatus() {
+  try { return await appToolBindings(); }
+  catch (error) {
+    return { status: "unavailable", method: "session.rpc.tools.getCurrentMetadata", caller: session.sessionId,
+      error: { code: error.code, details: error.details } };
+  }
+}
+
 async function appTool(name, args) {
-  const value = await session.rpc.tools.execute({ name, arguments: args });
+  const metadata = await appToolBindings(name);
+  const matches = metadata.bindings.filter(row => !row.mcp &&
+    (row.name === name || row.namespacedName === name));
+  if (matches.length !== 1)
+    throw appRouteFailure("APP_TOOL_BINDING_UNAVAILABLE", metadata.method, name,
+      { code: matches.length ? "AMBIGUOUS_BINDING" : "NO_VERIFIED_BINDING" },
+      { bindings: metadata.bindings, toolExecution: "not_requested" });
+  const resolvedName = matches[0].name, method = "session.rpc.tools.execute";
+  if (!metadata.executeAvailable)
+    throw appRouteFailure("APP_TOOL_ROUTE_UNAVAILABLE", method, name,
+      { code: "METHOD_UNAVAILABLE" }, { resolvedName, toolExecution: "not_requested" });
+  const toolCallId = `app-tool-${randomUUID()}`;
+  let value;
+  try { value = await session.rpc.tools.execute({ name: resolvedName, arguments: args, toolCallId }); }
+  catch (cause) {
+    throw appRouteFailure("APP_TOOL_EXECUTION_FAILED", method, name, cause,
+      { resolvedName, toolCallId, toolExecution: "unknown" });
+  }
   if (typeof value === "string") return { resultType: "success", textResultForLlm: value };
-  if (!value || !["success", "failure", "rejected", "denied", "timeout"].includes(value.resultType))
-    throw new Error("APP_TOOL_RESULT_INVALID: native App tool returned an unclassified result");
+  if (!value || !["success", "failure", "rejected", "denied", "timeout"].includes(value.resultType) ||
+      typeof value.textResultForLlm !== "string")
+    throw appRouteFailure("APP_TOOL_RESULT_INVALID", method, name, { code: "INVALID_RESULT" },
+      { resolvedName, toolCallId, toolExecution: "unknown" });
   return value;
 }
 
 async function appMetadata(name, args) {
   const value = await appTool(name, args);
-  if (value.resultType !== "success")
-    throw new Error(`APP_METADATA_UNAVAILABLE: ${name}: ${value.error || value.textResultForLlm}`);
+  if (value.resultType !== "success" || value.error)
+    throw appRouteFailure("APP_METADATA_UNAVAILABLE", "session.rpc.tools.execute", name,
+      { code: value.resultType.toUpperCase(), message: value.error },
+      { resultType: value.resultType, toolExecution: "returned" });
   const text = name === "list_repositories" ? value.textResultForLlm.replace(
     /^Found \d+ configured container\(s\) \(repositories, folders, or collections\):\s*/, "") :
     value.textResultForLlm;
-  const data = JSON.parse(text);
+  let data;
+  try { data = JSON.parse(text); }
+  catch (cause) {
+    throw appRouteFailure("APP_METADATA_INVALID", "session.rpc.tools.execute", name, cause,
+      { resultType: value.resultType, toolExecution: "returned" });
+  }
   if (name === "list_repositories") {
-    if (!Array.isArray(data)) throw new Error("APP_METADATA_INVALID: native repository registry is not an array");
+    if (!Array.isArray(data))
+      throw appRouteFailure("APP_METADATA_INVALID", "session.rpc.tools.execute", name,
+        { code: "INVALID_REPOSITORY_METADATA" });
     return data;
   }
   if (!data || typeof data !== "object" || Array.isArray(data))
-    throw new Error(`APP_METADATA_INVALID: ${name} did not return structured metadata`);
+    throw appRouteFailure("APP_METADATA_INVALID", "session.rpc.tools.execute", name,
+      { code: "INVALID_OBJECT_METADATA" });
   return data;
 }
 
@@ -1427,7 +1512,8 @@ async function appDispatch(args, invocation, packet, scope, claim, armed, fail) 
     receipt = await appTool("send_session_message", { session_id: packet.ownerSessionId, message: prompt });
     queueError = appQueueError(receipt);
   } catch (error) {
-    receipt = { transportError: { name: error.name, message: String(error.message ?? error) } };
+    receipt = { transportError: { name: error.name, message: String(error.message ?? error),
+      ...(error.code ? { code: error.code } : {}), ...(error.details ? { route: error.details } : {}) } };
     queueError = appQueueError(receipt);
   }
   if (queueError) fail(queueError);
@@ -1470,7 +1556,7 @@ async function armAppPool(args, invocation, key) {
   const target = Object.freeze({ ...args, repo: scope.repo, root_session_id: scope.rootClientId,
     app_owners: Object.freeze({ ...args.app_owners }) });
   const context = { sessionId: invocation.sessionId };
-  let pool;
+  let pool, routeFailure;
   let claims = Promise.resolve();
   const claim = async operation => {
     const prior = claims;
@@ -1480,13 +1566,22 @@ async function armAppPool(args, invocation, key) {
     try { return await operation(); }
     finally { release(); }
   };
-  pool = createPoolReplenishment({
+  const registered = createPoolReplenishment({
     binding: scope, taskIds: scope.taskIds,
-    inspect: (ids, binding, progress) => appInspect(target, context, ids, binding, progress),
+    inspect: async (ids, binding, progress) => {
+      try { return await appInspect(target, context, ids, binding, progress); }
+      catch (error) { routeFailure = error.details; throw error; }
+    },
     dispatch: packet => appDispatch(target, context, packet, scope, claim,
       () => pool.snapshot().status === "watching" && !semanticScope && !pendingDispatches && !active.size,
       error => pool.fail(error)),
   });
+  const decorate = reading => reading.error && routeFailure ? { ...reading,
+    error: { ...reading.error, details: { boundary: "app-watch", caller: session.sessionId,
+      admission: reading.activeTaskIds.length ? "unknown" : "not_requested", route: routeFailure } } } : reading;
+  pool = { ...registered, snapshot: () => decorate(registered.snapshot()),
+    wake: async (...events) => decorate(await registered.wake(...events)),
+    disarm: () => decorate(registered.disarm()) };
   watchedPools.set(key, pool);
   const reading = await pool.wake("register-app");
   if (invocation.signal?.aborted) pool.disarm();
@@ -1509,50 +1604,67 @@ tools.push({
     model: { type: "string", description: "Only an explicit USER-requested existing owner model; never switches models" },
   }, required: ["repo", "action"], additionalProperties: false },
   handler: async (args, invocation) => {
-    const input = request(args, "incremental-ready", invocation);
     const app = args.root_session_id !== undefined;
-    if (!app && args.target_session_id !== undefined)
-      return result({ status: "failed", error: { code: "APP_PROVIDER_MISMATCH",
-        message: "target_session_id requires selected-lifecycle App Root binding" } });
-    if (app && args.run_id !== undefined)
-      return result({ status: "failed", error: { code: "APP_PROVIDER_MISMATCH",
-        message: "Selected lifecycle App scope and native Run scope cannot be combined" } });
-    const key = JSON.stringify([input.repo, app ? "selected-lifecycle-app" : input.runId]);
-    const current = watchedPools.get(key);
-    if (args.action === "status") return result(current ? current.snapshot() : { status: "not_registered" });
-    if (args.action === "disarm") return result(current ? current.disarm() : { status: "not_registered" });
-    if (invocation.signal?.aborted) return result({ status: "failed",
-      error: { code: "NATIVE_ABORTED", message: "Registration aborted before admission" } });
-    if (current && (current.snapshot().status !== "disarmed" || current.snapshot().activeTaskIds.length))
-      return result({ status: "failed", error: { code: "NATIVE_DISPATCH_ACTIVE",
-        message: "This Run already has a scoped registration; read or disarm it without duplicating owners" } });
-    if (app) return armAppPool(args, invocation, key);
-    if (typeof input.runId !== "string" || !input.runId)
-      return result({ status: "failed", error: { code: "NATIVE_RUN_REQUIRED", message: "Native Run scope needs an explicit run id" } });
-    const scopeConnection = pipe({ ...request(args, "incremental-scope", invocation), taskIds: args.task_ids });
-    let scope;
+    let key;
     try {
-      const reply = await bounded(scopeConnection.next(), "preflight", Date.now() + PREFLIGHT_MS,
-        { signal: invocation.signal });
-      if (reply.status !== "ok") return result(reply);
-      scope = reply.result;
-    } finally {
-      try { await bounded(scopeConnection.close(), "cleanup", Date.now() + RECOVERY_MS); }
-      catch { scopeConnection.child.kill(); }
+      const input = request(args, "incremental-ready", invocation);
+      if (!app && args.target_session_id !== undefined)
+        return result({ status: "failed", error: { code: "APP_PROVIDER_MISMATCH",
+          message: "target_session_id requires selected-lifecycle App Root binding" } });
+      if (app && args.run_id !== undefined)
+        return result({ status: "failed", error: { code: "APP_PROVIDER_MISMATCH",
+          message: "Selected lifecycle App scope and native Run scope cannot be combined" } });
+      key = JSON.stringify([input.repo, app ? "selected-lifecycle-app" : input.runId]);
+      const current = watchedPools.get(key);
+      if (args.action === "status") return result(current ? current.snapshot() : {
+        status: "not_registered", ...(app ? { clientTools: await appToolStatus() } : {}),
+      });
+      if (args.action === "disarm") return result(current ? current.disarm() : { status: "not_registered" });
+      if (invocation.signal?.aborted) return result({ status: "failed",
+        error: { code: "NATIVE_ABORTED", message: "Registration aborted before admission" } });
+      if (current && (current.snapshot().status !== "disarmed" || current.snapshot().activeTaskIds.length))
+        return result({ status: "failed", error: { code: "NATIVE_DISPATCH_ACTIVE",
+          message: "This Run already has a scoped registration; read or disarm it without duplicating owners" } });
+      if (app) return await armAppPool(args, invocation, key);
+      if (typeof input.runId !== "string" || !input.runId)
+        return result({ status: "failed", error: { code: "NATIVE_RUN_REQUIRED", message: "Native Run scope needs an explicit run id" } });
+      const scopeConnection = pipe({ ...request(args, "incremental-scope", invocation), taskIds: args.task_ids });
+      let scope;
+      try {
+        const reply = await bounded(scopeConnection.next(), "preflight", Date.now() + PREFLIGHT_MS,
+          { signal: invocation.signal });
+        if (reply.status !== "ok") return result(reply);
+        scope = reply.result;
+      } finally {
+        try { await bounded(scopeConnection.close(), "cleanup", Date.now() + RECOVERY_MS); }
+        catch { scopeConnection.child.kill(); }
+      }
+      const context = { sessionId: input.owner, toolCallId: `watch:${invocation.toolCallId}` };
+      const target = { repo: input.repo, run_id: input.runId, objectiveVersion: scope.objectiveVersion };
+      const pool = createPoolReplenishment({
+        binding: { provider: scope.provider, owner: scope.owner, repo: scope.repo, runId: scope.runId,
+          objectiveVersion: scope.objectiveVersion },
+        taskIds: scope.taskIds,
+        inspect: ids => inspectIncremental(target, context, ids),
+        dispatch: packet => dispatchPacket(target, context, packet),
+      });
+      watchedPools.set(key, pool);
+      const reading = await pool.wake("register");
+      if (invocation.signal?.aborted) pool.disarm();
+      return result(reading);
+    } catch (error) {
+      if (!app) throw error;
+      const registered = key && watchedPools.has(key);
+      return result({ status: "failed",
+        ...(!registered ? { claimMade: false, requestMade: false } : {}),
+        error: {
+          code: error.code || /^([A-Z][A-Z0-9_]+):/.exec(String(error.message))?.[1] || "APP_WATCH_FAILED",
+          message: "App watch failed; inspect scoped diagnostics before any retry",
+          details: { boundary: "app-watch", caller: session.sessionId,
+            admission: registered ? "unknown" : "not_requested",
+            route: error.details || { method: "architrave_native_watch", cause: appSafeCause(error) } },
+        } });
     }
-    const context = { sessionId: input.owner, toolCallId: `watch:${invocation.toolCallId}` };
-    const target = { repo: input.repo, run_id: input.runId, objectiveVersion: scope.objectiveVersion };
-    const pool = createPoolReplenishment({
-      binding: { provider: scope.provider, owner: scope.owner, repo: scope.repo, runId: scope.runId,
-        objectiveVersion: scope.objectiveVersion },
-      taskIds: scope.taskIds,
-      inspect: ids => inspectIncremental(target, context, ids),
-      dispatch: packet => dispatchPacket(target, context, packet),
-    });
-    watchedPools.set(key, pool);
-    const reading = await pool.wake("register");
-    if (invocation.signal?.aborted) pool.disarm();
-    return result(reading);
   },
 });
 

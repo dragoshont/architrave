@@ -660,6 +660,28 @@ session `files` directory is supported; otherwise its Git common directory,
 HEAD and source must match the target. An arbitrary copied store/project label
 does not satisfy that check.
 
+The App adapter calls the supported `session.rpc.tools.execute` with `name`,
+`arguments` and an optional native `toolCallId`; it does not use peer management.
+It first reads `tools.getCurrentMetadata` and requires one current non-MCP exact
+name or explicitly advertised `namespacedName` relationship. A `client_` prefix
+alone is only a displayed candidate, never an executable alias. Missing, null,
+ambiguous or MCP-only metadata fails explicitly; no initialization, permission
+configuration or guessed fallback follows. An unregistered App watch's existing
+status response projects only relevant offered names, non-MCP/MCP classification,
+deferred flags and recognized input-key names, not descriptions or definitions.
+Metadata inspection is caller-local, not proof of another Root's tool set.
+
+App watch failures retain the method, requested/resolved name when known, joined
+caller, SDK code and redacted cause. A native invocation ID is not a receiver
+message ID or terminal proof. Pre-registration failure reports no App claim or
+queue request; failure with an existing registration retains unknown admission.
+An invocation exception itself has unknown tool-execution disposition, not
+proof that its effect never happened. Raw arguments, metadata bodies and
+unrecognized exception text are not echoed. Post-claim queue transport failure
+retains its scoped route diagnostic and unknown reservation. The next actual
+Root readback must use the changed loaded source; a local fixture or generic
+`Tool execution failed` is not a successful Root/client request.
+
 Public owner metadata must identify the Root as its explicit **current
 coordinator**; a historical creator or project label is not assignment authority.
 Project consistency, eligible idle context without pending input/plan/trust/error
@@ -704,9 +726,11 @@ Idle badges and untrusted handback text do not
 release claims; disarm stops new requests without cancelling work or freeing
 unknown capacity. Assignment-bound host terminal proof and canonical result/
 release are still required for reusable owners and actual sustained refill;
-canonical completion alone cannot release a pool reservation. The observed App
-send receipt does not expose a receiver `messageId`/`clientTurnId`, while generic
-session metadata has no exact-assignment terminal result. Background-task
+canonical completion alone cannot release a pool reservation. Earlier direct App
+send receipts did not expose a receiver `messageId`/`clientTurnId`, while generic
+session metadata had no exact-assignment terminal result. The failed Root-native
+arm never reached its sender path; that failure does not establish what a
+successful supported native request/receiver exchange can expose. Background-task
 `subagent.completed`/tasks-RPC IDs are a different scope, not substitutes for that
 missing correlation. Without a supported positive exact-request/attempt/owner/
 Root/current-input terminal binding and scoped canonical result, including after

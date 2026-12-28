@@ -20,6 +20,9 @@ const sha = value => createHash("sha256").update(value).digest("hex");
 async function joinedRpcCase(appOnly = false, stopBeforeQueue = false, correction = null) {
   const agentRoot = correction?.startsWith("agent-root-");
   const joinedOwner = agentRoot ? "app-root" : "event-owner";
+  const toolRoute = correction?.startsWith("tool-route-");
+  const executedNames = [];
+  let metadataCalls = 0;
   const delayedQueue = correction?.startsWith("queue-delayed-");
   const secondPreRequest = defer(), releasePreRequest = defer(), releaseObservation = defer();
   let observationPending = false;
@@ -124,9 +127,48 @@ if sys.argv[3]=='app':
       tools = options.tools;
       return { sessionId: joinedOwner, openCanvases: ownCanvases, on: listener => {
         listeners.add(listener); return () => listeners.delete(listener);
-      }, rpc: { tools: { execute: async ({ name, arguments: args }) => {
+      }, rpc: { tools: {
+        getCurrentMetadata: async () => {
+          metadataCalls++;
+          if (correction === "tool-route-metadata-error")
+            throw Object.assign(new Error("Operation denied"), { code: -32603 });
+          if (correction === "tool-route-uninitialized") return { tools: null };
+          const names = ["get_session", "get_sessions_status", "list_repositories",
+            "invoke_canvas_action", "send_session_message", "architrave_native_watch"];
+          let metadata = names.map(name => ({ name, description: "fixture-sensitive descriptor",
+            ...(name === "get_session" ? { input_schema: { properties: {
+              project_session_id: { type: "string" }, "fixture-sensitive-input": { type: "string" } } } } : {}) }));
+          if (correction === "tool-route-alias" || correction === "tool-route-prefix")
+            metadata = metadata.map(row => row.name === "get_session" ?
+              { ...row, name: "client_get_session",
+                ...(correction === "tool-route-alias" ? { namespacedName: "get_session" } : {}) } : row);
+          if (correction === "tool-route-ambiguous")
+            metadata.push({ name: "client_get_session", namespacedName: "get_session", description: "" });
+          if (correction === "tool-route-mcp")
+            metadata = metadata.map(row => row.name === "get_session" ?
+              { ...row, mcpServerName: "fixture-sensitive server", mcpToolName: "get_session" } : row);
+          return { tools: [...metadata, { name: "unrelated-fixture-sensitive", description: "never project me" }] };
+        },
+        execute: async ({ name, arguments: args }) => {
+        executedNames.push(name);
+        if (name === "client_get_session") {
+          assert.equal(correction, "tool-route-alias", "no guessed client prefix may execute");
+          name = "get_session";
+        }
         const result = data => ({ resultType: "success", textResultForLlm: JSON.stringify(data) });
         if (name === "get_session") {
+          if (correction === "tool-route-execute-error")
+            throw Object.assign(new Error("Tool execution failed: token=fixture-sensitive payload={private:value}"),
+              { code: -32601 });
+          if (correction === "tool-route-late-error" && executedNames.filter(value => value === name).length > 1)
+            throw Object.assign(new Error("Tool execution failed: fixture-sensitive"), { code: -32603 });
+          if (correction === "tool-route-result")
+            return { unclassified: "fixture-sensitive result" };
+          if (correction === "tool-route-json")
+            return { resultType: "success", textResultForLlm: "fixture-sensitive invalid JSON" };
+          if (correction === "tool-route-denied")
+            return { resultType: "denied", error: "Operation denied: fixture-sensitive",
+              textResultForLlm: "fixture-sensitive denied body" };
           metadataReads.push(args.project_session_id);
           if (args.project_session_id === "app-root")
             return result(agentRoot ?
@@ -208,6 +250,8 @@ st.apply({'project_id':state['project_id'],'expected_revision':state['revision']
           })) });
         }
         if (name === "send_session_message") {
+          if (correction === "tool-route-send-error")
+            throw Object.assign(new Error("Tool execution failed: token=fixture-sensitive"), { code: -32601 });
           assert.equal(args.interrupt, undefined); assert.equal(args.mode, undefined);
           assert.ok(appOwners.has(args.session_id));
           messages.push(args);
@@ -287,7 +331,12 @@ st.apply({'project_id':state['project_id'],'expected_revision':state['revision']
       const call = action => tool.handler({ ...args, action,
         ...(action === "arm" ? { task_ids: correction ? ["t2", "t3"] : ["t0", "t1", "t2", "t3"] } : {}) },
         { sessionId: joinedOwner, toolCallId: `fixture-app-${action}` })
-        .then(result => JSON.parse(result.textResultForLlm));
+        .then(result => {
+          const value = JSON.parse(result.textResultForLlm);
+          if (!toolRoute && value.error?.details?.boundary === "app-watch")
+            throw new Error(`${value.error.code}: ${value.error.message} ${value.error.details.route?.cause?.message || ""}`);
+          return value;
+        });
       if (correction) {
         const observe = async predicate => {
           const until = Date.now() + 10000;
@@ -303,6 +352,69 @@ from lifecycle import StateStore
 s=StateStore(sys.argv[2]).read()
 print(json.dumps({'attempts':list(s['attempts'].values())}))
 `, ROOT, stateRepo], { encoding: "utf8" }));
+        if (toolRoute) {
+          const before = await call("status");
+          assert.equal(before.status, "not_registered");
+          assert.ok(before.clientTools, "unregistered status must expose actual scoped metadata diagnostics");
+          const armed = await call("arm");
+          if (correction === "tool-route-late-error") {
+            assert.equal(armed.status, "held");
+            assert.equal(armed.error.code, "APP_TOOL_EXECUTION_FAILED");
+            assert.equal(armed.error.details.route.cause.code, -32603);
+            assert.equal(armed.error.details.route.method, "session.rpc.tools.execute");
+            assert.equal(armed.error.details.admission, "not_requested");
+            assert.equal(messages.length, 0); assert.equal(canonical().attempts.length, 0);
+            assert.equal((await call("status")).error.details.route.cause.code, -32603);
+            assert.equal(JSON.stringify(armed).includes("fixture-sensitive"), false);
+            await call("disarm");
+            return { correction, claims: 0, requests: 0, failure: armed };
+          }
+          if (correction === "tool-route-send-error") {
+            await observe(async () => (await call("status")).error &&
+              (await call("status")).outcomes.some(row => row.outcome.nativeQueueReceipt?.transportError));
+            const state = await call("status");
+            const outcome = state.outcomes.find(row => row.outcome.nativeQueueReceipt?.transportError).outcome;
+            assert.equal(outcome.nativeQueueReceipt.transportError.route.cause.code, -32601);
+            assert.equal(outcome.nativeQueueReceipt.transportError.route.requestedName, "send_session_message");
+            assert.equal(outcome.disposition, "unknown");
+            assert.ok(canonical().attempts.length >= 1);
+            assert.ok(state.unconfirmedTaskIds.length >= 1);
+            assert.equal(JSON.stringify(state).includes("fixture-sensitive"), false);
+            await call("disarm");
+            return { correction, claims: canonical().attempts.length,
+              unknownReservations: state.unconfirmedTaskIds.length, outcome };
+          }
+          const success = ["tool-route-valid", "tool-route-alias"].includes(correction);
+          if (success) {
+            await observe(() => messages.length === 2);
+            assert.equal(canonical().attempts.length, 2);
+            if (correction === "tool-route-alias") {
+              assert.ok(executedNames.includes("client_get_session"));
+              assert.equal(executedNames.includes("get_session"), false);
+            }
+            await call("disarm");
+          } else {
+            assert.equal(armed.status, "failed");
+            assert.equal(armed.claimMade, false);
+            assert.equal(armed.requestMade, false);
+            assert.equal(armed.error.details.boundary, "app-watch");
+            assert.equal(armed.error.details.caller, joinedOwner);
+            assert.equal(armed.error.details.admission, "not_requested");
+            assert.equal(messages.length, 0); assert.equal(canonical().attempts.length, 0);
+            assert.equal((await call("status")).status, "not_registered");
+            if (correction === "tool-route-execute-error") {
+              assert.equal(armed.error.details.route.cause.code, -32601);
+              assert.equal(armed.error.details.route.method, "session.rpc.tools.execute");
+            }
+            if (["tool-route-prefix", "tool-route-ambiguous", "tool-route-mcp",
+              "tool-route-metadata-error", "tool-route-uninitialized"].includes(correction))
+              assert.equal(executedNames.length, 0, "binding failure must precede invocation and claim");
+          }
+          assert.ok(metadataCalls > 0);
+          assert.equal(JSON.stringify([before, armed]).includes("fixture-sensitive"), false);
+          return { correction, requests: messages.length, claims: canonical().attempts.length,
+            executedNames, metadataCalls, before, ...(success ? {} : { failure: armed }) };
+        }
         let armed;
         try { armed = await call("arm"); }
         catch (error) {
@@ -425,9 +537,14 @@ print(json.dumps({'attempts':list(s['attempts'].values())}))
           const second = state.outcomes.find(row => row.taskId === "t3").outcome;
           assert.equal(first.disposition, "unknown"); assert.equal(first.requestMade, true);
           assert.equal(second.disposition, "unknown"); assert.equal(second.requestMade, false);
-          if (correction === "queue-delayed-transport")
-            assert.equal(first.nativeQueueReceipt.transportError.message, "Existing native queue transport failed");
-          else assert.equal(first.nativeQueueReceipt.error, "Operation denied or failed");
+          if (correction === "queue-delayed-transport") {
+            const transport = first.nativeQueueReceipt.transportError;
+            assert.equal(transport.code, "APP_TOOL_EXECUTION_FAILED");
+            assert.equal(transport.route.method, "session.rpc.tools.execute");
+            assert.equal(transport.route.requestedName, "send_session_message");
+            assert.equal(transport.route.toolExecution, "unknown");
+            assert.equal(transport.route.cause.messageSha256, sha("Existing native queue transport failed"));
+          } else assert.equal(first.nativeQueueReceipt.error, "Operation denied or failed");
           assert.equal((await call("status")).unconfirmedTaskIds.length, 2);
           return finding;
         }
@@ -475,8 +592,10 @@ print(json.dumps({'attempts':list(s['attempts'].values())}))
       assert.equal(initial.binding?.provider, "app-lifecycle");
       assert.equal(messages.length, 0);
       await call("disarm");
-      await assert.rejects(tool.handler({ ...args, action: "arm", task_ids: ["t0"] },
-        { sessionId: "wrong-caller", toolCallId: "fixture-wrong" }), /owner mismatch/);
+      const wrongCaller = JSON.parse((await tool.handler({ ...args, action: "arm", task_ids: ["t0"] },
+        { sessionId: "wrong-caller", toolCallId: "fixture-wrong" })).textResultForLlm);
+      assert.equal(wrongCaller.claimMade, false);
+      assert.match(wrongCaller.error.details.route.cause.message, /owner mismatch/);
       assert.equal(messages.length, 0);
       const mixed = JSON.parse((await tool.handler({ ...args, run_id: "event", action: "arm",
         task_ids: ["t0"] }, { sessionId: "event-owner", toolCallId: "fixture-mixed" })).textResultForLlm);
@@ -1039,7 +1158,7 @@ if (process.argv.includes("--safe-admission-corrections")) {
   const selected = process.argv.includes("--case") ? process.argv[process.argv.indexOf("--case") + 1] : "all";
   assert.ok(["all", "target", "coordinator", "queue", "capacity", "pool-queue",
     "delayed-queue", "outer-queue", "agent-root", "agent-root-positive",
-    "agent-root-source-changed", "root-capacity"].includes(selected));
+    "agent-root-source-changed", "root-capacity", "tool-route"].includes(selected));
   const cases = [
     ...(["all", "target"].includes(selected) ?
       ["wrong-target", "wrong-workspace", "unknown-target", "isolated", "root-files", "source-changed"] : []),
@@ -1049,6 +1168,10 @@ if (process.argv.includes("--safe-admission-corrections")) {
     ...(["all", "capacity"].includes(selected) ? ["capacity", "capacity-unknown"] : []),
     ...(selected === "root-capacity" ?
       ["root-capacity", "same-root-capacity", "root-event-foreign", "isolated"] : []),
+    ...(selected === "tool-route" ? ["tool-route-valid", "tool-route-alias", "tool-route-prefix",
+      "tool-route-ambiguous", "tool-route-mcp", "tool-route-metadata-error", "tool-route-uninitialized",
+      "tool-route-execute-error", "tool-route-result", "tool-route-json", "tool-route-denied",
+      "tool-route-send-error", "tool-route-late-error"] : []),
     ...(selected === "delayed-queue" ?
       ["queue-delayed-denied", "queue-delayed-transport", "queue-success", "queue-local"] : []),
     ...(selected === "agent-root-positive" ? ["agent-root-positive"] : []),
