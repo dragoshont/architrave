@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 from urllib.parse import unquote, urlparse
@@ -55,7 +56,20 @@ def verify_file(value: object) -> None:
     if not isinstance(value.get("sha256"), str) or not re.fullmatch(r"[a-f0-9]{64}", value["sha256"]):
         raise ValueError("evidence SHA256 is missing/invalid")
     if file_identity(Path(value["path"])) != {"path": value["path"], "sha256": value["sha256"]}:
-        raise ValueError("evidence identity changed")
+        raise ValueError(f"evidence identity changed: {value['path']}")
+
+
+def _audit_command(report: dict, *arguments: str) -> str:
+    command = [sys.executable, "-B", str(Path(__file__).with_name("gate_runner.py")), "delivery-audit",
+               "--repo", report["repo"], "--session", report["session_id"], *arguments]
+    return subprocess.list2cmdline(command) if os.name == "nt" else shlex.join(command)
+
+
+def _repository_mismatch(report: dict) -> str:
+    return (f"delivery repository identity differs; declared repository: {report['repo']}\n"
+            "From the declared repository, run:\n" + _audit_command(report, "--check") + "\n"
+            "If the withdrawn scope validates, finish its honest non-delivery response from that repository. "
+            "This does not rebind the declaration or accept delivery; do not repeat withdrawal from another repository.")
 
 
 def read_json(path: Path) -> dict:
@@ -851,7 +865,20 @@ def terminal_errors(root: Path, report: dict) -> list[str]:
         if not isinstance(terminal["evidence"], list) or not terminal["evidence"]:
             raise ValueError("non-delivery termination needs actual evidence")
         for evidence in terminal["evidence"]:
-            verify_file(evidence)
+            try:
+                verify_file(evidence)
+            except ValueError as exc:
+                saved = session_report_path(report["session_id"]).parent / "<new-immutable-evidence-copy>"
+                raise ValueError(
+                    f"{exc}\nRecovery requires a newer, distinct original owner message addressing this scope. "
+                    "From the declared repository, amend with its actual event ID:\n"
+                    + _audit_command(report, "--amend", "--request", "<newer-owner-event-id>")
+                    + f"\nThen make a new immutable saved copy under {saved.parent} and record a fresh pause:\n"
+                    + _audit_command(report, "--pause", terminal["kind"], "--reason", terminal["reason"],
+                                     "--evidence", str(saved))
+                    + "\nUse the newly printed summary. Resume, another pause or completion-summary cannot rebind "
+                    "changed evidence; do not edit report hashes or restore old bytes to bypass this denial."
+                ) from exc
         log = events(report["session_id"])
         if not report["owner_requests"]:
             raise ValueError("original owner references are missing")
@@ -940,7 +967,7 @@ def check_session(root: Path, session_id: str, *, allow_withdrawal: bool = True,
                 # The host cwd can be the coordinator's repo, while the
                 # explicitly declared work and handoff belong to another repo.
                 if repository_root(declared) != declared:
-                    return ["delivery repository identity differs"]
+                    return [_repository_mismatch(report)]
                 errors = terminal_errors(declared, report)
                 if completion_summary != terminal_summary(report):
                     errors.append("paused completion must use the exact non-delivery summary printed by --pause "
@@ -954,7 +981,7 @@ def check_session(root: Path, session_id: str, *, allow_withdrawal: bool = True,
                             if e.get("type") == "session.task_complete"
                             and timestamp(e.get("timestamp")) > timestamp(report["sealed_at"]))
         elif declared != root:
-            return ["delivery repository identity differs"]
+            return [_repository_mismatch(report)]
         elif report.get("state") == "withdrawn":
             errors = withdrawal_errors(root, report)
             return errors if allow_withdrawal or errors else ["scope was withdrawn; no delivery acceptance is claimed"]
@@ -1127,9 +1154,10 @@ def session_command(args) -> int:
             print("Intake source is bound; after source changes, seal before recording fresh acceptance observations.")
             return 0
         report = read_json(path)
-        if (report.get("schema") != SCHEMA or Path(report["repo"]).resolve() != root
-                or report["session_id"] != sid):
+        if report.get("schema") != SCHEMA or report["session_id"] != sid:
             raise ValueError("declared delivery belongs to another repository/session")
+        if Path(report["repo"]).resolve() != root:
+            raise ValueError(_repository_mismatch(report))
         if args.completion_summary:
             log = events(sid)
             summary = None

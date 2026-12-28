@@ -9,6 +9,7 @@ import json
 import re
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -421,6 +422,73 @@ class DeliveryChecks(DeliveryFixture):
         (self.repo / "provider.py").write_bytes(before)
         self.proof.write_text("changed evidence")
         self.assertTrue(self.legacy_completion_errors(payload))
+
+    def test_changed_pause_evidence_names_file_and_newer_owner_recovery_without_rebinding(self):
+        self.scoped()
+        path = check.session_report_path(SESSION)
+        check.write_report(path, self.report, create=True)
+        paused = self.command("--pause", "handoff", "--reason", "Implementation handed to its owner.",
+                              "--evidence", str(self.proof))
+        self.assertEqual(0, paused.returncode, paused.stderr)
+        report = check.read_json(path)
+        original_bytes = path.read_bytes()
+        original_identity = report["terminal"]["evidence"][0]
+        self.proof.write_text("changed pause evidence")
+        payload = {"sessionId": SESSION, "cwd": str(self.repo), "toolName": "task_complete",
+                   "toolArgs": {"summary": paused.stdout.strip()}}
+        denial = "\n".join(self.legacy_completion_errors(payload))
+        self.assertIn(str(self.proof), denial)
+        for marker in ("newer, distinct", "--amend", "--request", "--pause", "immutable saved copy",
+                       str(path.parent)):
+            self.assertIn(marker, denial)
+        amend_command = denial.split("amend with its actual event ID:\n", 1)[1].splitlines()[0]
+        pause_command = denial.split("and record a fresh pause:\n", 1)[1].splitlines()[0]
+        inspected = self.command("--check")
+        self.assertEqual(2, inspected.returncode)
+        self.assertIn(str(self.proof), inspected.stdout + inspected.stderr)
+        self.assertIn("--amend", inspected.stdout + inspected.stderr)
+        self.assertEqual(original_bytes, path.read_bytes())
+        for args in (("--resume",), ("--pause", "handoff", "--reason", "Retry pause.",
+                                     "--evidence", str(self.proof)), ("--completion-summary",),
+                     ("--amend", "--request", "owner-event")):
+            with self.subTest(args=args):
+                result = self.command(*args)
+                self.assertEqual(2, result.returncode)
+                self.assertEqual(original_bytes, path.read_bytes())
+        self.assertEqual(original_identity, check.read_json(path)["terminal"]["evidence"][0])
+
+        amended_at = datetime.fromisoformat(report["terminal"]["recorded_at"]) + timedelta(seconds=1)
+        self.log.append({"id": "new-pause-owner", "timestamp": amended_at.isoformat(),
+                         "type": "user.message", "data": {
+                             "content": "Keep this scope and retain its prior pause; record the updated evidence."}})
+        self.write_log(SESSION, self.log)
+        command = amend_command.replace("<newer-owner-event-id>", "new-pause-owner")
+        amended = subprocess.run(shlex.split(command) if os.name != "nt" else command,
+                                 cwd=self.repo, capture_output=True, text=True)
+        self.assertEqual(0, amended.returncode, amended.stderr)
+        retained = check.read_json(path)
+        self.assertEqual("prepared", retained["state"])
+        self.assertEqual(original_identity, retained["terminal_history"][0]["evidence"][0])
+        amended_bytes = path.read_bytes()
+        self.assertEqual(2, self.command("--completion-summary").returncode)
+        self.assertEqual(amended_bytes, path.read_bytes())
+        saved = path.parent / "immutable-pause-evidence.saved.txt"
+        saved.write_bytes(self.proof.read_bytes())
+        command = pause_command.replace("<new-immutable-evidence-copy>", saved.name)
+        fresh = subprocess.run(shlex.split(command) if os.name != "nt" else command,
+                               cwd=self.repo, capture_output=True, text=True)
+        self.assertEqual(0, fresh.returncode, fresh.stderr)
+        fresh_report = check.read_json(path)
+        self.assertEqual(check.file_identity(saved), fresh_report["terminal"]["evidence"][0])
+        self.assertNotEqual(original_identity, fresh_report["terminal"]["evidence"][0])
+        payload["toolArgs"]["summary"] = fresh.stdout.strip()
+        self.assertEqual([], self.legacy_completion_errors(payload))
+        self.assertTrue(check.check_session(self.repo, SESSION, allow_withdrawal=False))
+        before_summary = path.read_bytes()
+        summary = self.command("--completion-summary")
+        self.assertEqual(0, summary.returncode, summary.stderr)
+        self.assertEqual(fresh.stdout, summary.stdout)
+        self.assertEqual(before_summary, path.read_bytes())
 
     def test_cross_repository_handoff_allows_only_validated_non_delivery(self):
         import session_guard
@@ -864,6 +932,44 @@ class DeliveryChecks(DeliveryFixture):
         self.assertTrue(check.check_session(self.repo, SESSION, allow_withdrawal=False))
         (self.repo / "provider.py").write_text("new_work()\n")
         self.assertTrue(check.check_session(self.repo, SESSION))
+
+    def test_withdrawn_wrong_repository_denial_names_declared_repo_and_runnable_read_only_recovery(self):
+        caller = self.root / "other repository"
+        caller.mkdir()
+        subprocess.check_call(["git", "-C", str(caller), "init", "--quiet"])
+        path = check.session_report_path(SESSION)
+        check.write_report(path, self.report, create=True)
+        self.log.append({"id": "withdraw", "timestamp": "2026-01-02T10:00:00Z",
+                         "type": "user.message", "data": {"content": "Stop this scope."}})
+        self.write_log(SESSION, self.log)
+        result = self.command("--withdraw", "--request", "withdraw", "--reason", "Stop this scope.")
+        self.assertEqual(0, result.returncode, result.stderr)
+        original = path.read_bytes()
+        payload = {"sessionId": SESSION, "cwd": str(caller), "toolName": "task_complete",
+                   "toolArgs": {"summary": "Scope withdrawn; no delivery acceptance."}}
+        denial = "\n".join(self.legacy_completion_errors(payload))
+        self.assertIn(str(self.repo), denial)
+        self.assertIn("From the declared repository, run:\n", denial)
+        command = denial.split("From the declared repository, run:\n", 1)[1].splitlines()[0]
+        argv = shlex.split(command) if os.name != "nt" else command
+        self.assertIn("--check", argv)
+        if isinstance(argv, list):
+            self.assertEqual(str(self.repo), argv[argv.index("--repo") + 1])
+        else:
+            self.assertIn(str(self.repo), argv)
+        recovery = subprocess.run(argv, cwd=self.repo, capture_output=True, text=True)
+        self.assertEqual(0, recovery.returncode, recovery.stdout + recovery.stderr)
+        self.assertIn("WITHDRAWN", recovery.stdout)
+        self.assertEqual(original, path.read_bytes())
+        wrong_check = self.command("--check", "--repo", str(caller))
+        self.assertEqual(2, wrong_check.returncode)
+        self.assertIn(str(self.repo), wrong_check.stdout + wrong_check.stderr)
+        self.assertIn("--check", wrong_check.stdout + wrong_check.stderr)
+        self.assertTrue(self.legacy_completion_errors(payload))
+        payload["cwd"] = str(self.repo)
+        self.assertEqual([], self.legacy_completion_errors(payload))
+        self.assertTrue(check.check_session(self.repo, SESSION, allow_withdrawal=False))
+        self.assertEqual(original, path.read_bytes())
 
     def test_new_requirements_change_source_binding_even_outside_selected_scope(self):
         before = self.report["audit"]["source_sha256"]

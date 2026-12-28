@@ -320,6 +320,21 @@ task-ending response but never integration/delivery acceptance:
 `requirements --done --delivery-session` and canonical Run completion reject it.
 Do not delete the declaration to bypass a blocker.
 
+For a multi-repository session declared in repository A but now working in B,
+withdrawal does not make B a declared repository. A withdrawn scope still cannot
+close from B. The denial names A and prints the exact read-only recovery command:
+
+```text
+python <kit>/gates/gate_runner.py delivery-audit --repo <declared-repository-A> --session <host-session-uuid> --check
+```
+
+Run it from A, then finish the honest non-delivery response from A if validation
+succeeds. The check neither changes the declaration nor accepts requirements;
+it is not permission to rebind A to B or repeat withdrawal from B. Any new work
+in B needs its own applicable owner-bound scope. The existing validated first
+paused-handoff and retired-follow-up exceptions remain distinct, not a general
+withdrawn-scope exception.
+
 For a genuine blocker, wait or bounded handoff that is **not delivery**, use:
 
 ```text
@@ -337,17 +352,21 @@ missing summaries or stale evidence fail closed. Automated continuation does not
 resume the declaration or create new owner authority. `--check` and
 `requirements --done --delivery-session` still reject paused delivery.
 
-Pause evidence binds each file's SHA256 when it is recorded, so pass an immutable saved
-copy (for example under the session's `files/`), never a live kit or repository file that
+Pause evidence binds each file's SHA256 when it is recorded. Use an immutable saved
+copy under the session's `files/` directory, never a live kit or repository file that
 later work may change. If any bound evidence file changes before the first host completion,
-the exact summary is denied (`non-delivery inspection blocked: evidence identity changed`).
+the exact summary is denied (`non-delivery inspection blocked: evidence identity changed: <path>`).
+The denial and read-only `--check` identify the changed file and print the newer-owner
+amendment and fresh-pause commands, including the saved-copy location; inspection
+does not update the report or rebind evidence.
 `--completion-summary`,
 `--resume` and a second `--pause` cannot clear it, because `--pause` accepts only active
 work and `--resume` needs the identities unchanged. The supported recovery is a newer
 distinct owner message that addresses the paused scope, then `--amend --request <that
 owner event id>`, a fresh `--pause` with a saved evidence copy, and the newly printed
-summary. Do not edit the managed report, restore old bytes or withdraw from another
-repository.
+summary. Replace the printed event-ID placeholder only with that actual newer owner
+event, and the evidence placeholder with the new immutable saved copy. Do not edit
+the managed report, restore old bytes or withdraw from another repository.
 
 `--resume` explicitly resumes an unchanged paused scope as `prepared`, preserving
 the terminal history. It is not new authorization or acceptance. Changed scope
