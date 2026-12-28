@@ -1261,6 +1261,24 @@ function appMetadataFormat(value, selectedSource = "not_selected") {
   };
 }
 
+function appRadarCanvas(instanceId) {
+  return typeof instanceId === "string" && Array.isArray(session.openCanvases) &&
+    session.openCanvases.some(canvas => canvas.instanceId === instanceId &&
+      canvas.canvasId === "agent-radar" && canvas.extensionId === "plugin:agent-radar:agent-radar");
+}
+
+function appReadOnlyOperation(name, args) {
+  if (!args || typeof args !== "object" || Array.isArray(args)) return false;
+  const keys = Object.keys(args).sort().join(",");
+  if (name === "get_session")
+    return keys === "project_session_id" && typeof args.project_session_id === "string" && Boolean(args.project_session_id);
+  if (["list_repositories", "get_sessions_status"].includes(name)) return keys === "";
+  return name === "invoke_canvas_action" && keys === "actionName,input,instanceId" &&
+    args.actionName === "snapshot" && appRadarCanvas(args.instanceId) &&
+    args.input !== null && typeof args.input === "object" && !Array.isArray(args.input) &&
+    Object.keys(args.input).join(",") === "activeOnly" && args.input.activeOnly === false;
+}
+
 function currentAppOutput(value, call) {
   const fail = (code, state, cause = { code: state.toUpperCase() }) =>
     appRouteFailure(code, "session.rpc.tools.execute", call.requestedName, cause, {
@@ -1268,7 +1286,8 @@ function currentAppOutput(value, call) {
       format: appMetadataFormat(value, "currentNativeOutput"), output: { state },
     });
   if (call.result !== value || call.caller !== session.sessionId || !call.nonMcp || call.outputConsumed ||
-      !["list_repositories", "get_sessions_status"].includes(call.requestedName) ||
+      !call.readOnlyOperation || !appReadOnlyOperation(call.requestedName, call.arguments) ||
+      JSON.stringify(call.arguments) !== call.argumentJson ||
       value.resultType !== "success" || value.error ||
       Object.prototype.hasOwnProperty.call(value, "structuredContent"))
     throw fail("APP_TOOL_OUTPUT_REFERENCE_INVALID", "unbound_result");
@@ -1333,10 +1352,22 @@ async function appTool(name, args, consume) {
   if (!metadata.executeAvailable)
     throw appRouteFailure("APP_TOOL_ROUTE_UNAVAILABLE", method, name,
       { code: "METHOD_UNAVAILABLE" }, { resolvedName, toolExecution: "not_requested" });
+  let requestArguments = args, argumentJson;
+  if (consume) {
+    try { argumentJson = JSON.stringify(args); requestArguments = JSON.parse(argumentJson); }
+    catch (cause) {
+      throw appRouteFailure("APP_TOOL_ARGUMENTS_INVALID", method, name, cause,
+        { resolvedName, toolExecution: "not_requested" });
+    }
+  }
+  const readOnlyOperation = Boolean(consume) && appReadOnlyOperation(name, requestArguments);
+  if (consume && !readOnlyOperation)
+    throw appRouteFailure("APP_TOOL_READ_OPERATION_INVALID", method, name,
+      { code: "UNVERIFIED_READ_ARGUMENTS" }, { resolvedName, toolExecution: "not_requested" });
   const toolCallId = `app-tool-${randomUUID()}`;
   const startedAt = Date.now();
   let value;
-  try { value = await session.rpc.tools.execute({ name: resolvedName, arguments: args, toolCallId }); }
+  try { value = await session.rpc.tools.execute({ name: resolvedName, arguments: requestArguments, toolCallId }); }
   catch (cause) {
     throw appRouteFailure("APP_TOOL_EXECUTION_FAILED", method, name, cause,
       { resolvedName, toolCallId, toolExecution: "unknown" });
@@ -1348,7 +1379,8 @@ async function appTool(name, args, consume) {
     throw appRouteFailure("APP_TOOL_RESULT_INVALID", method, name, { code: "INVALID_RESULT" },
       { resolvedName, toolCallId, toolExecution: "unknown", format: appMetadataFormat(value) });
   return consume ? consume(value, { result: value, requestedName: name, resolvedName, caller: session.sessionId,
-    nonMcp: !matches[0].mcp, toolCallId, startedAt, returnedAt, outputConsumed: false }) : value;
+    nonMcp: !matches[0].mcp, toolCallId, startedAt, returnedAt, outputConsumed: false,
+    arguments: requestArguments, argumentJson, readOnlyOperation }) : value;
 }
 
 async function appMetadata(name, args) {
@@ -1362,8 +1394,8 @@ async function appMetadata(name, args) {
     let data;
     if (structured) data = value.structuredContent;
     else {
-      const output = ["list_repositories", "get_sessions_status"].includes(name) &&
-        format.overflowCategory === "recognized_model_offload_notice" ? currentAppOutput(value, call) : null;
+      const output = call.readOnlyOperation && format.overflowCategory === "recognized_model_offload_notice" ?
+        currentAppOutput(value, call) : null;
       if (output) {
         format.selectedSource = "currentNativeOutput";
         format.ownedOutput = { state: "decoded", bytes: output.bytes };
@@ -1399,8 +1431,7 @@ async function appRoot(args, invocation) {
       !(root.active_session_id === session.sessionId ||
         root.active_session_id === undefined && root.id === session.sessionId))
     throw new Error("APP_ROOT_BINDING_REQUIRED: native Root metadata does not match the joined caller");
-  if (!session.openCanvases?.some(canvas => canvas.instanceId === args.model_canvas_instance &&
-      canvas.canvasId === "agent-radar" && canvas.extensionId === "plugin:agent-radar:agent-radar"))
+  if (!appRadarCanvas(args.model_canvas_instance))
     throw new Error("APP_OWN_CANVAS_REQUIRED: the model snapshot must come from this Root's opened AgentRadar");
   const snapshot = await appMetadata("invoke_canvas_action", {
     instanceId: args.model_canvas_instance, actionName: "snapshot", input: { activeOnly: false },

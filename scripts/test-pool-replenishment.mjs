@@ -21,7 +21,11 @@ const sha = value => createHash("sha256").update(value).digest("hex");
 async function joinedRpcCase(appOnly = false, stopBeforeQueue = false, correction = null) {
   const metadataTransport = correction?.startsWith("metadata-transport-");
   const ownedOutput = correction?.startsWith("owned-output-");
-  const ownedTarget = correction === "owned-output-status-valid" ? "get_sessions_status" : "list_repositories";
+  const ownedTarget = correction?.startsWith("owned-output-session-") ? "get_session" :
+    correction?.startsWith("owned-output-canvas-") ? "invoke_canvas_action" :
+      correction === "owned-output-status-valid" ? "get_sessions_status" : "list_repositories";
+  const readBoundary = ["owned-output-canvas-foreign", "owned-output-canvas-action", "owned-output-canvas-input",
+    "owned-output-canvas-provider", "owned-output-canvas-kind", "owned-output-session-changed-args"].includes(correction);
   const agentRoot = correction?.startsWith("agent-root-") || metadataTransport || ownedOutput;
   const joinedOwner = agentRoot ? "app-root" : "event-owner";
   const toolRoute = correction?.startsWith("tool-route-");
@@ -165,9 +169,13 @@ if sys.argv[3]=='app':
           assert.equal(correction, "tool-route-alias", "no guessed client prefix may execute");
           name = "get_session";
         }
-        const result = data => ({ resultType: "success", textResultForLlm: JSON.stringify(data) });
+        const result = data => metadataResult(name, data);
         const metadataResult = (toolName, data, text = JSON.stringify(data)) => {
           if (ownedOutput && toolName === ownedTarget) {
+            if (["get_session", "invoke_canvas_action"].includes(toolName)) {
+              data = { ...data, fixturePadding: "fixture-sensitive readonly padding ".repeat(1000) };
+              text = JSON.stringify(data);
+            }
             const directory = correction === "owned-output-foreign" ? temporary : tmpdir();
             const fresh = () => join(directory, `${Date.now()}-copilot-tool-output-${randomUUID().replaceAll("-", "")}.txt`);
             let path = fresh();
@@ -182,9 +190,10 @@ if sys.argv[3]=='app':
               `Use the supported file tools to read the full output.\n\nPreview (first 500 chars):\n${text.slice(0, 500)}`;
             if (correction === "owned-output-malformed") notice = notice.replace("). Saved to:", ". Saved to:");
             if (correction === "owned-output-ambiguous") notice += `\nSaved to: ${path}`;
-            return { resultType: correction === "owned-output-outer-denied" ? "denied" : "success",
+            if (correction === "owned-output-session-changed-args") args.project_session_id = "another-session";
+            return { resultType: correction.endsWith("-outer-denied") ? "denied" : "success",
               textResultForLlm: notice,
-              ...(correction === "owned-output-outer-denied" ? { error: "Operation denied" } : {}),
+              ...(correction.endsWith("-outer-denied") ? { error: "Operation denied" } : {}),
               ...(correction === "owned-output-structured-malformed" ? { structuredContent: {} } : {}) };
           }
           if (!metadataTransport || toolName !== metadataTarget)
@@ -297,7 +306,9 @@ st.apply({'project_id':state['project_id'],'expected_revision':state['revision']
           ] });
         }
         if (name === "invoke_canvas_action") {
-          assert.equal(args.instanceId, "own-radar"); assert.equal(args.actionName, "snapshot");
+          if (!readBoundary) {
+            assert.equal(args.instanceId, "own-radar"); assert.equal(args.actionName, "snapshot");
+          }
           const snapshot = { at: new Date().toISOString(), vscodeWindows: [], sessions: [...appOwners.values()].map(owner => ({
             id: owner.id, model: owner.model, status: owner.status, runningTools: [],
           })) };
@@ -348,7 +359,7 @@ st.apply({'project_id':state['project_id'],'expected_revision':state['revision']
       } } };
     } };
     const context = vm.createContext({ Buffer, process, performance, setTimeout, clearTimeout });
-    const module = new vm.SourceTextModule(source, { context, identifier: entry,
+    const module = new vm.SourceTextModule(source + (readBoundary ? "\nexport { appMetadata };\n" : ""), { context, identifier: entry,
       initializeImportMeta: meta => { meta.url = new URL(`file://${entry}`).href; },
       importModuleDynamically: async () => {
         const helperModule = new vm.SourceTextModule(await readFile(helper, "utf8"), { context });
@@ -438,8 +449,30 @@ s=StateStore(sys.argv[2]).read()
 print(json.dumps({'attempts':list(s['attempts'].values())}))
 `, ROOT, stateRepo], { encoding: "utf8" }));
         if (ownedOutput) {
+          if (readBoundary) {
+            if (correction === "owned-output-canvas-provider") ownCanvases[0].extensionId = "foreign-provider";
+            if (correction === "owned-output-canvas-kind") ownCanvases[0].canvasId = "foreign-canvas";
+            const readArgs = ownedTarget === "get_session" ? { project_session_id: "app-root" } : {
+              instanceId: correction === "owned-output-canvas-foreign" ? "foreign-radar" : "own-radar",
+              actionName: correction === "owned-output-canvas-action" ? "another-action" : "snapshot",
+              input: { activeOnly: false, ...(correction === "owned-output-canvas-input" ? { extra: true } : {}) },
+            };
+            let failure;
+            try { await module.namespace.appMetadata(ownedTarget, readArgs); }
+            catch (error) { failure = error; }
+            assert.ok(failure, "an unverified read operation cannot decode an output resource");
+            assert.equal(failure.code, correction === "owned-output-session-changed-args" ?
+              "APP_TOOL_OUTPUT_REFERENCE_INVALID" : "APP_TOOL_READ_OPERATION_INVALID");
+            assert.equal(outputReads, 0); assert.equal(outputOpens, 0);
+            assert.equal(canonical().attempts.length, 0); assert.equal(messages.length, 0);
+            assert.equal(executedNames.length, correction === "owned-output-session-changed-args" ? 1 : 0);
+            assert.equal(JSON.stringify(failure.details).includes("fixture-sensitive"), false);
+            return { correction, requests: 0, claims: 0, outputReads, outputOpens,
+              nativeInvocations: executedNames.length, error: { code: failure.code, details: failure.details } };
+          }
           const armed = await call("arm");
-          if (["owned-output-repositories-valid", "owned-output-status-valid"].includes(correction)) {
+          if (["owned-output-repositories-valid", "owned-output-status-valid",
+            "owned-output-session-valid", "owned-output-canvas-valid"].includes(correction)) {
             assert.equal(armed.error, undefined, JSON.stringify(armed));
             await observe(async () => (await call("status")).outcomes.length === 2);
             assert.equal(messages.length, 2); assert.equal(canonical().attempts.length, 2);
@@ -453,7 +486,7 @@ print(json.dumps({'attempts':list(s['attempts'].values())}))
                 "APP_TOOL_OUTPUT_UNVERIFIED" :
                 ["owned-output-missing", "owned-output-denied"].includes(correction) ? "APP_TOOL_OUTPUT_UNAVAILABLE" :
                   correction === "owned-output-changed" ? "APP_TOOL_OUTPUT_CHANGED" :
-                    correction === "owned-output-outer-denied" ? "APP_METADATA_UNAVAILABLE" : "APP_METADATA_INVALID";
+                    correction.endsWith("-outer-denied") ? "APP_METADATA_UNAVAILABLE" : "APP_METADATA_INVALID";
             assert.equal(armed.error.code, expected, JSON.stringify(armed));
             assert.equal(armed.error.details.admission, "not_requested");
             assert.equal(messages.length, 0); assert.equal(canonical().attempts.length, 0);
@@ -1328,7 +1361,7 @@ if (process.argv.includes("--safe-admission-corrections")) {
   assert.ok(["all", "target", "coordinator", "queue", "capacity", "pool-queue",
     "delayed-queue", "outer-queue", "agent-root", "agent-root-positive",
     "agent-root-source-changed", "root-capacity", "tool-route", "canvas-envelope", "metadata-transport",
-    "owned-output"].includes(selected));
+    "owned-output", "readonly-parity"].includes(selected));
   const cases = [
     ...(["all", "target"].includes(selected) ?
       ["wrong-target", "wrong-workspace", "unknown-target", "isolated", "root-files", "source-changed"] : []),
@@ -1352,6 +1385,10 @@ if (process.argv.includes("--safe-admission-corrections")) {
       "owned-output-malformed", "owned-output-ambiguous", "owned-output-foreign", "owned-output-symlink",
       "owned-output-permissions", "owned-output-stale", "owned-output-missing", "owned-output-denied",
       "owned-output-changed", "owned-output-outer-denied", "owned-output-structured-malformed"] : []),
+    ...(selected === "readonly-parity" ? ["owned-output-session-valid", "owned-output-canvas-valid",
+      "owned-output-session-outer-denied", "owned-output-canvas-outer-denied", "owned-output-canvas-foreign",
+      "owned-output-canvas-action", "owned-output-canvas-input", "owned-output-canvas-provider",
+      "owned-output-canvas-kind", "owned-output-session-changed-args"] : []),
     ...(selected === "delayed-queue" ?
       ["queue-delayed-denied", "queue-delayed-transport", "queue-success", "queue-local"] : []),
     ...(selected === "agent-root-positive" ? ["agent-root-positive"] : []),

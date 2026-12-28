@@ -679,11 +679,19 @@ repository-list header and JSON array, or a status object with a `sessions` arra
 There is no 20-KiB rejection threshold. Unavailable or malformed original data
 reports only field presence/types, text byte length, content-block count and any
 recognized model-offload category; this is not proof of the live failure's cause.
-For these two metadata tools only, a successful current non-MCP native invocation
-may supply its own generated output resource instead of inline text. Internal
-decoding binds that exact returned result, requested/resolved tool, joined caller
-and actual invocation interval; no public path input, stored receipt or file search
-is accepted. One strict host-output reference must identify a direct child of the
+The four existing read operations (`get_session`, `list_repositories`,
+`get_sessions_status` and the owned AgentRadar snapshot) have the same current
+native-output decoding support. A canvas read must identify this joined Root's
+opened `agent-radar` canvas from `plugin:agent-radar:agent-radar`, action `snapshot`,
+and exactly `input: {activeOnly: false}`. Foreign canvases, other actions/providers
+and additional input are refused before invocation.
+
+A successful current non-MCP native invocation may supply its own generated
+output resource instead of inline text. Internal decoding binds that exact
+returned result, requested/resolved tool, joined caller, copied submitted arguments
+and actual invocation interval; argument changes or a lost owned-canvas binding
+refuse decoding. No public path input, stored receipt or file search is accepted.
+One strict host-output reference must identify a direct child of the
 canonical OS temporary root, using the current host-generated name class.
 Filename, UID and age alone are not authority.
 
