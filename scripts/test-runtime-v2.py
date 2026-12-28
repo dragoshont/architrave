@@ -3038,6 +3038,9 @@ class RuntimeV2Tests(unittest.TestCase):
                 self.git("checkout", "--", "README.md")
 
     def test_status_dispatch_mirror_matches_task_start_codes(self) -> None:
+        self.enterContext(mock.patch.object(
+            self.store, "create", side_effect=AssertionError("bootstrap this regression through the public CLI")
+        ))
         # Every READY-task refusal the status mirror reports (notDispatchable or hold) must be the code real
         # task-start returns, and every task status names dispatch-ready must be accepted by real task-start.
         # Both call RunStore._admission_checks (#49); this drives each code through the real CLI (#50).
@@ -3045,8 +3048,17 @@ class RuntimeV2Tests(unittest.TestCase):
         # task DEFERRED/SKIPPED) and LANE_DEFERRED (task-add defers a task whose lane cannot be activated, and an
         # objective replacement supersedes the old tasks first). Retry refusals also carry the refusal a new
         # hypothesis would meet and any backoff deadline (#51), checked against a real hypothesis retry.
-        edit = [{"scope": "repository", "operations": ["edit"]}]
         config = self.repo / "architrave.config.json"
+
+        def create(*, allow_edit: bool = False) -> str:
+            created = self.runtime_cli(
+                "run", "--goal", "Exercise the durable runtime.",
+                "--outcome", "The fixture reaches a verified outcome.",
+                "--criterion", "OUTCOME-001|The fixture reaches a verified outcome.|fixture|R1|deterministic",
+                "--autonomy", "approved-program",
+                *(["--allow", "repository:edit"] if allow_edit else []),
+            )
+            return str(created["result"]["runId"])
 
         def add(run_id: str, task_id: str, *extra: str, pushback: bool = True) -> None:
             self.runtime_cli("task-add", run_id, "--id", task_id, "--title", task_id, "--objective", "Deliver fixture",
@@ -3063,13 +3075,13 @@ class RuntimeV2Tests(unittest.TestCase):
                                     *extra, expected=expected)
 
         def pushback_missing() -> tuple[str, str]:
-            run_id = str(self.create()["runId"])
+            run_id = create()
             add(run_id, "unvetted", pushback=False)
             add(run_id, "ready")
             return run_id, "unvetted"
 
         def retry_reason() -> tuple[str, str]:
-            run_id = str(self.create()["runId"])
+            run_id = create()
             add(run_id, "retry", "--max-attempts", "2")
             start(run_id, "retry")
             self.runtime_cli("worker-finish", run_id, "retry", "--worker-id", f"w-{run_id[-6:]}-retry",
@@ -3077,7 +3089,7 @@ class RuntimeV2Tests(unittest.TestCase):
             return run_id, "retry"
 
         def retry_exhausted() -> tuple[str, str]:
-            run_id = str(self.create()["runId"])
+            run_id = create()
             add(run_id, "spent", "--max-attempts", "1")
             start(run_id, "spent", "--lease-seconds", "1")
             time.sleep(1.1)
@@ -3085,7 +3097,7 @@ class RuntimeV2Tests(unittest.TestCase):
             return run_id, "spent"
 
         def retry_backoff() -> tuple[str, str]:
-            run_id = str(self.create()["runId"])
+            run_id = create()
             add(run_id, "later", "--max-attempts", "2", "--backoff-seconds", "600")
             start(run_id, "later")
             self.runtime_cli("worker-finish", run_id, "later", "--worker-id", f"w-{run_id[-6:]}-later",
@@ -3094,30 +3106,30 @@ class RuntimeV2Tests(unittest.TestCase):
 
         def remaining_budget() -> tuple[str, str]:
             # The reset leaves budget below BUDGET_100 but no turn for the lane: effective_work_budget's stop.
-            run_id = str(self.create()["runId"])
+            run_id = create()
             add(run_id, "owner")
             reset_lane(run_id, "owner")
-            turns = self.store.load(run_id)["eventCursor"]["sequence"]
+            turns = self.runtime_cli("inspect", run_id)["result"]["eventCursor"]["sequence"]
             config.write_text(json.dumps({"evaluation": {"budget": {"maxTurns": turns + 1}}}), encoding="utf-8")
             return run_id, "owner"
 
         def parallelism() -> tuple[str, str]:
             config.write_text(json.dumps({"workers": {"maxParallel": 1}}), encoding="utf-8")
-            run_id = str(self.create()["runId"])
+            run_id = create()
             add(run_id, "first")
             add(run_id, "second")
             start(run_id, "first")
             return run_id, "second"
 
         def isolation() -> tuple[str, str]:
-            run_id = str(self.create(allow=edit)["runId"])
+            run_id = create(allow_edit=True)
             add(run_id, "m1", "--mutable-path", "iso/a.txt")
             add(run_id, "m2", "--mutable-path", "iso/b.txt")
             start(run_id, "m1")
             return run_id, "m2"
 
         def in_run_conflict() -> tuple[str, str]:
-            run_id = str(self.create(allow=edit)["runId"])
+            run_id = create(allow_edit=True)
             add(run_id, "m1", "--mutable-path", "conflict/a.txt")
             add(run_id, "m2", "--mutable-path", "conflict/a.txt", "--workspace", workspace("ws-conflict"))
             start(run_id, "m1")
@@ -3125,29 +3137,29 @@ class RuntimeV2Tests(unittest.TestCase):
 
         def collision() -> tuple[str, str]:
             shared = workspace("ws-shared")
-            run_id = str(self.create(allow=edit)["runId"])
+            run_id = create(allow_edit=True)
             add(run_id, "m1", "--mutable-path", "collide/a.txt", "--workspace", shared)
             add(run_id, "m2", "--mutable-path", "collide/b.txt", "--workspace", shared)
             start(run_id, "m1")
             return run_id, "m2"
 
         def cross_run_conflict() -> tuple[str, str]:
-            other = str(self.create(allow=edit)["runId"])
+            other = create(allow_edit=True)
             add(other, "holder", "--mutable-path", "cross/a.txt")
             start(other, "holder")
-            run_id = str(self.create(allow=edit)["runId"])
+            run_id = create(allow_edit=True)
             add(run_id, "contender", "--mutable-path", "cross/a.txt")
             add(run_id, "ready")
             return run_id, "contender"
 
         def mutation_denied() -> tuple[str, str]:
-            run_id = str(self.create()["runId"])
+            run_id = create()
             add(run_id, "denied", "--mutable-path", "denied/a.txt")
             add(run_id, "ready")
             return run_id, "denied"
 
         def budget() -> tuple[str, str]:
-            run_id = str(self.create()["runId"])
+            run_id = create()
             add(run_id, "spent")
             config.write_text(json.dumps({"evaluation": {"budget": {"maxTurns": 1}}}), encoding="utf-8")
             return run_id, "spent"
@@ -3159,7 +3171,7 @@ class RuntimeV2Tests(unittest.TestCase):
                              "--output-bytes", "10000")
 
         def lane_busy() -> tuple[str, str]:
-            run_id = str(self.create()["runId"])
+            run_id = create()
             add(run_id, "owner")
             add(run_id, "sibling")
             reset_lane(run_id, "owner")
@@ -3167,7 +3179,7 @@ class RuntimeV2Tests(unittest.TestCase):
             return run_id, "sibling"
 
         def lane_turns_unknown() -> tuple[str, str]:
-            run_id = str(self.create()["runId"])
+            run_id = create()
             add(run_id, "owner")
             add(run_id, "sibling")
             reset_lane(run_id, "owner")
@@ -3178,7 +3190,7 @@ class RuntimeV2Tests(unittest.TestCase):
 
         def stopped_lane_and_budget() -> tuple[str, str]:
             # Double fault: real task-start refuses FEASIBILITY_STOP before BUDGET_100, so no owner hold is shown.
-            run_id = str(self.create()["runId"])
+            run_id = create()
             add(run_id, "owner")
             add(run_id, "sibling")
             reset_lane(run_id, "owner")
@@ -3186,9 +3198,9 @@ class RuntimeV2Tests(unittest.TestCase):
             return run_id, "sibling"
 
         def unreadable_other_run() -> tuple[str, str]:
-            broken = str(self.create()["runId"])
+            broken = create()
             (self.store.runs_root / broken / "run.json").write_text("{not json", encoding="utf-8")
-            run_id = str(self.create(allow=edit)["runId"])
+            run_id = create(allow_edit=True)
             add(run_id, "blind", "--mutable-path", "blind/a.txt")
             return run_id, "blind"
 
