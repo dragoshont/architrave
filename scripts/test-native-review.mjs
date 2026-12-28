@@ -5,10 +5,15 @@ import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
+import { getEventListeners } from "node:events";
 import vm from "node:vm";
 import * as poolHelpers from "../extensions/architrave-native/pool_replenishment.mjs";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
+const admissionOnly = process.argv.includes("--admission-only");
+const admissionCase = admissionOnly && process.argv.includes("--case") ?
+    process.argv[process.argv.indexOf("--case") + 1] : "all";
+if (admissionOnly) assert.ok(["all", "42", "43"].includes(admissionCase));
 if (process.argv.includes("--review-corrections")) {
     await reviewCorrectionControls();
     process.exit(0);
@@ -482,6 +487,7 @@ s.add_task('incremental',{'id':'denied','objective':'Edit without a grant is hel
         ok(tasks.size === 0 && listeners.size === 1, "fixture owners cleaned up; one registered session observer remains");
         console.log(`PASS incremental joined-RPC fixtures: ${assertions} assertions; synthetic RPC, not live host qualification`);
     } else {
+    if (!admissionOnly) {
     assert.throws(() => module.namespace.semanticReviewPrompt("Bound subject", Array.from({ length: 4096 },
         (_, index) => join(repo, "source-" + index + "-" + "x".repeat(120) + ".py"))),
         error => error.message.includes("SEMANTIC_PROMPT_TOO_LARGE")); assertions++;
@@ -566,6 +572,8 @@ RunStore(r).resume('review',accept_commit=True)
         JSON.stringify(unsupported)); assertions++;
     ok(count === 4);
 
+    }
+    if (admissionOnly) failCleanup = false;
     // REQ-97 bounded native dispatch. Fixture evidence only: the fake task RPC
     // simulates delayed, hung and lost host stages; this is not a live host.
     const dispatchRun = spawnSync(python, ["-c", `
@@ -578,7 +586,8 @@ s.create(run_id='dispatch',goal='Bounded dispatch',outcome='Bounded',criteria=[{
 # #44: only packets that test a lease timeout keep the 3 s lease; the rest get a generous one so preparation
 # under CPU load cannot expire them. t15 tests that cleanup cannot borrow a long lease.
 timed={'t1','t2','t4','t5','t8'}
-for t in ['t1','t2','t3','t4','t5','t6','t7','t8','t9','t10','t11','t12','t13','t14','t15','t16','t17']:
+for t in ['t1','t2','t3','t4','t5','t6','t7','t8','t9','t10','t11','t12','t13','t14','t15','t16','t17',
+          'admission-abort','admission-one','admission-two','admission-spare']:
     s.add_task('dispatch',{'id':t,'objective':'Read README','acceptanceCriteria':['FIX'],'workerProfile':'native','risk':'R0','pushback':'KEEP:fixture','maxAttempts':2,'workPacket':{'budget':{'timeoutSeconds':120 if t=='t15' else 3 if t in timed else 30,'maxOutputBytes':800,'maxTurns':4}}})
 `, ROOT, repo], { encoding: "utf8" });
     assert.equal(dispatchRun.status, 0, dispatchRun.stderr);
@@ -627,7 +636,10 @@ for t in ['t1','t2','t3','t4','t5','t6','t7','t8','t9','t10','t11','t12','t13','
         return { agentId: id };
     };
     const failures = [];
+    const admissionReceipts = [];
     const scenario = async (name, body) => {
+        if (admissionOnly && !name.startsWith("admission:")) return;
+        if (admissionOnly && admissionCase !== "all" && !name.includes(`#${admissionCase} `)) return;
         Object.assign(taskRpc, original);
         try { await body(); } catch (error) { failures.push(`${name}: ${error.stack || error.message}`); }
         finally { Object.assign(taskRpc, original); }
@@ -664,6 +676,189 @@ state = RunStore(Path(sys.argv[2])).load('dispatch')
 print(json.dumps({'status': next(t for t in state['tasks'] if t['id'] == sys.argv[3])['status'],
                   'running': [w['id'] for w in state['workers'] if w['taskId'] == sys.argv[3] and w['status'] == 'RUNNING']}))
 `, ROOT, repo, task_id], { encoding: "utf8" }).stdout);
+
+    const runState = async () => JSON.parse(await readFile(join(repo, ".architrave", "runs", "dispatch", "run.json"), "utf8"));
+    const waitForAdmission = async (predicate, label) => {
+        const until = Date.now() + 5000;
+        while (!await predicate()) {
+            assert.ok(Date.now() < until, `TEST_TIMEOUT: ${label}`);
+            await sleep(10);
+        }
+    };
+    await scenario("admission: #42 real abort retains an unresolved admission through late cleanup", async () => {
+        const controller = new AbortController();
+        let releaseAdmission, enteredAdmission, startArgs, lateHost, starts = 0;
+        const entered = new Promise(resolve => { enteredAdmission = resolve; });
+        const cancellations = [], removals = [];
+        taskRpc.startAgent = args => {
+            starts++; startArgs = args; enteredAdmission();
+            return new Promise(resolve => { releaseAdmission = resolve; });
+        };
+        taskRpc.cancel = async args => { cancellations.push(args.id); return original.cancel(args); };
+        taskRpc.remove = async args => { removals.push(args.id); return original.remove(args); };
+        const pending = call(dispatchTool, { repo, run_id: "dispatch", task_id: "admission-abort" },
+            "abort-unresolved-admission", 20000, controller.signal);
+        await Promise.race([entered, sleep(5000).then(() => { throw new Error("TEST_TIMEOUT: abort admission never entered"); })]);
+        controller.abort();
+        try {
+        const first = await pending;
+        ok(first.status === "failed" && first.error?.code === "NATIVE_ABORTED" &&
+            first.error.stage === "admission" && first.cleanup?.confirmed === false, JSON.stringify(first));
+        ok(first.hostCancellationConfirmed === false && first.hostRemovalConfirmed === false && !first.hostTaskId);
+        const attemptId = startArgs.description.replace("Architrave native attempt:", "");
+        const retained = (await runState()).workers.find(worker => worker.id === attemptId);
+        ok(retained?.status === "RUNNING" && retained.nativeBinding.hostTaskId === null);
+        ok(blocked(await dispatch("admission-abort", "abort-no-duplicate")) && starts === 1);
+        const early = await cancelPacket("admission-abort");
+        ok(blocked(early) && early.cleanup?.confirmed === false && !early.hostCancellationConfirmed &&
+            !early.hostRemovalConfirmed && starts === 1, JSON.stringify(early));
+        ok(listeners.size === 1 && getEventListeners(controller.signal, "abort").length === 0 &&
+            cancellations.length === 0 && removals.length === 0);
+        const { agentId } = await running(startArgs);
+        lateHost = agentId;
+        releaseAdmission({ agentId });
+        await waitForAdmission(() => cancellations.length === 1, "late abort cancellation");
+        const cleaned = await cancelPacket("admission-abort");
+        ok(cleaned.status === "ok" && cleaned.hostTaskId === agentId &&
+            cleaned.hostCancellationConfirmed === true && cleaned.hostRemovalConfirmed === true &&
+            cleaned.cleanup?.confirmed === true, JSON.stringify(cleaned));
+        const finished = (await runState()).workers.find(worker => worker.id === attemptId);
+        ok(finished.status === "FAILED" && finished.nativeBinding.hostTaskId === agentId);
+        ok(cancellations.length === 1 && removals.length === 1 &&
+            cancellations[0] === agentId && removals[0] === agentId);
+        ok(!tasks.has(agentId) && starts === 1 && listeners.size === 1);
+        admissionReceipts.push({ issue: 42, signalAborted: controller.signal.aborted,
+            firstCode: first.error.code, firstStage: first.error.stage,
+            unknownAdmissionCleanupConfirmed: first.cleanup.confirmed,
+            retainedAttemptId: attemptId, lateHostTaskId: agentId,
+            lateCleanupConfirmed: cleaned.cleanup.confirmed,
+            hostCancellationConfirmed: cleaned.hostCancellationConfirmed,
+            hostRemovalConfirmed: cleaned.hostRemovalConfirmed,
+            abortListenersAfterReturn: getEventListeners(controller.signal, "abort").length,
+            sessionObserversAfterCleanup: listeners.size,
+            starts, duplicateStarts: 0, cancellations: cancellations.length, removals: removals.length });
+        } finally {
+            controller.abort();
+            if (releaseAdmission && startArgs && !lateHost) {
+                const { agentId } = await running(startArgs);
+                lateHost = agentId;
+                releaseAdmission({ agentId });
+            }
+            await Promise.allSettled([pending]);
+            await waitForAdmission(() => cancellations.length > 0, "abort fixture cleanup");
+            await cancelPacket("admission-abort");
+        }
+    });
+    await scenario("admission: #43 several unknown admissions reserve capacity through late return and reconciliation", async () => {
+        const configPath = join(repo, "architrave.config.json");
+        const configBytes = await readFile(configPath);
+        const config = JSON.parse(configBytes);
+        config.workers.maxParallel = 2;
+        await writeFile(configPath, JSON.stringify(config));
+        const admissions = [], releases = [], cancellations = [], removals = [];
+        let maxRunning = 0;
+        taskRpc.startAgent = args => new Promise(resolve => { admissions.push({ args, resolve }); });
+        taskRpc.cancel = args => new Promise(resolve => {
+            cancellations.push(args.id);
+            releases.push(async () => { resolve(await original.cancel(args)); });
+        });
+        taskRpc.remove = async args => { removals.push(args.id); return original.remove(args); };
+        const controllers = [new AbortController(), new AbortController()];
+        const ids = ["admission-one", "admission-two"];
+        const pending = [], returned = [];
+        try {
+            for (const [i, task_id] of ids.entries()) {
+                let completion;
+                const observed = call(dispatchTool, { repo, run_id: "dispatch", task_id },
+                    `unknown-${task_id}`, 20000, controllers[i].signal).then(
+                    value => { completion = { value }; return completion; },
+                    error => { completion = { error }; return completion; });
+                pending.push(observed);
+                await waitForAdmission(() => admissions.length === i + 1 || completion, "unknown admission");
+                if (completion?.error) throw completion.error;
+                controllers[i].abort();
+                const outcome = await observed;
+                if (outcome.error) throw outcome.error;
+                returned.push(outcome.value);
+            }
+            ok(returned.every(value => value.error?.code === "NATIVE_ABORTED" &&
+                value.error.stage === "admission" && value.cleanup?.confirmed === false &&
+                !value.hostTaskId && !value.hostCancellationConfirmed && !value.hostRemovalConfirmed),
+                JSON.stringify(returned));
+            const attempts = admissions.map(row => row.args.description.replace("Architrave native attempt:", ""));
+            ok(new Set(attempts).size === 2);
+            const before = await runState();
+            ok(attempts.every(id => before.workers.some(worker => worker.id === id &&
+                worker.status === "RUNNING" && worker.nativeBinding.hostTaskId === null)));
+            let capacityRefusals = 0;
+            const assertCapacity = async label => {
+                await assert.rejects(() => dispatch("admission-spare", label),
+                    error => error.message.includes("CHILD_LIMIT") && error.stage === "preflight");
+                assertions++; capacityRefusals++;
+                ok(admissions.length === 2);
+            };
+            await assertCapacity("unknown-capacity-after-return");
+            for (const row of admissions) {
+                row.host = (await running(row.args)).agentId;
+                row.resolve({ agentId: row.host });
+                maxRunning = Math.max(maxRunning, [...tasks.values()].filter(task => task.status === "running").length);
+            }
+            await waitForAdmission(() => cancellations.length === 2, "both late owners entered cleanup");
+            await assertCapacity("known-capacity-before-reconciliation");
+            const state = await runState();
+            ok(admissions.every((row, i) => state.workers.some(worker => worker.id === attempts[i] &&
+                worker.status === "RUNNING" && worker.nativeBinding.hostTaskId === row.host)));
+            ok(removals.length === 0 && maxRunning === 2);
+            const firstHost = admissions[0].host;
+            const firstCancel = cancellations.indexOf(firstHost);
+            await releases[firstCancel]();
+            releases[firstCancel] = undefined;
+            const firstCleaned = await cancelPacket(ids[0]);
+            ok(firstCleaned.status === "ok" && firstCleaned.cleanup?.confirmed === true &&
+                firstCleaned.hostCancellationConfirmed && firstCleaned.hostRemovalConfirmed);
+            ok(removals.length === 1 && !tasks.has(firstHost) && tasks.has(admissions[1].host));
+            let spareStarts = 0;
+            taskRpc.startAgent = async args => {
+                spareStarts++;
+                const value = await completing(args);
+                maxRunning = Math.max(maxRunning, [...tasks.values()].filter(task => task.status === "running").length);
+                return value;
+            };
+            // The spare owns the genuinely freed slot; its ordinary cleanup is not held by the second owner.
+            taskRpc.cancel = async args => { cancellations.push(args.id); return original.cancel(args); };
+            const spare = await dispatch("admission-spare", "capacity-after-one-reconciled");
+            ok(spare.status === "ok" && spare.result?.status === "candidate" && spareStarts === 1,
+                JSON.stringify(spare));
+            const secondHost = admissions[1].host;
+            const secondCancel = cancellations.indexOf(secondHost);
+            await releases[secondCancel]();
+            releases[secondCancel] = undefined;
+            const secondCleaned = await cancelPacket(ids[1]);
+            ok(secondCleaned.status === "ok" && secondCleaned.cleanup?.confirmed === true &&
+                secondCleaned.hostCancellationConfirmed && secondCleaned.hostRemovalConfirmed);
+            ok(maxRunning === 2 && admissions.length === 2 && tasks.size === 0 && listeners.size === 1);
+            ok(admissions.every(row => cancellations.filter(id => id === row.host).length === 1 &&
+                removals.filter(id => id === row.host).length === 1));
+            admissionReceipts.push({ issue: 43, capacity: 2, unresolvedAdmissions: attempts.length,
+                retainedAttemptIds: attempts, lateHostTaskIds: admissions.map(row => row.host),
+                capacityRefusals, refusedBeforeLateReturn: true, refusedBeforeReconciliation: true,
+                spareStartsAfterOneReconciled: spareStarts, maxRunning, duplicateStarts: 0,
+                lateOwnerCancellationCalls: admissions.map(row => cancellations.filter(id => id === row.host).length),
+                lateOwnerRemovalCalls: admissions.map(row => removals.filter(id => id === row.host).length),
+                bothLateOwnersReconciled: true, remainingHostTasks: tasks.size });
+        } finally {
+            controllers.forEach(controller => controller.abort());
+            for (const row of admissions) if (!row.host) {
+                row.host = (await running(row.args)).agentId;
+                row.resolve({ agentId: row.host });
+            }
+            taskRpc.cancel = original.cancel;
+            for (const release of releases) if (release) await release();
+            await Promise.allSettled(pending);
+            for (const id of ids) await cancelPacket(id);
+            await writeFile(configPath, configBytes);
+        }
+    });
 
     await scenario("fixture: hung startAgent is bounded at admission and retains recovery", async () => {
         let releaseStart;
@@ -1417,7 +1612,12 @@ print(closed.binding['workerId'])
         console.error(`FAIL native dispatch fixtures (${failures.length}); fixture root: ${root}\n${failures.join("\n")}`);
         process.exit(1);
     }
-    console.log(`PASS native semantic SDK fixtures: ${assertions} assertions; not live host qualification`);
+    if (admissionOnly) {
+        assert.equal(admissionReceipts.length, admissionCase === "all" ? 2 : 1);
+        console.log(JSON.stringify({ evidence: "existing SDK fixture; no model/live host qualification",
+        assertions, cases: admissionReceipts }, null, 2));
+    }
+    else console.log(`PASS native semantic SDK fixtures: ${assertions} assertions; not live host qualification`);
     }
 } catch (error) {
     console.error(error);
