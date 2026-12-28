@@ -1,8 +1,9 @@
 import { joinSession } from "@github/copilot-sdk/extension";
 import { spawn } from "node:child_process";
-import { readFileSync, lstatSync, realpathSync } from "node:fs";
+import { readFileSync, lstatSync, realpathSync, openSync, fstatSync, closeSync, constants } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
-import { dirname, join, resolve, relative, isAbsolute, sep } from "node:path";
+import { dirname, basename, join, resolve, relative, isAbsolute, sep } from "node:path";
+import { tmpdir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createInterface } from "node:readline";
 
@@ -1260,7 +1261,67 @@ function appMetadataFormat(value, selectedSource = "not_selected") {
   };
 }
 
-async function appTool(name, args) {
+function currentAppOutput(value, call) {
+  const fail = (code, state, cause = { code: state.toUpperCase() }) =>
+    appRouteFailure(code, "session.rpc.tools.execute", call.requestedName, cause, {
+      resolvedName: call.resolvedName, toolCallId: call.toolCallId, toolExecution: "returned",
+      format: appMetadataFormat(value, "currentNativeOutput"), output: { state },
+    });
+  if (call.result !== value || call.caller !== session.sessionId || !call.nonMcp || call.outputConsumed ||
+      !["list_repositories", "get_sessions_status"].includes(call.requestedName) ||
+      value.resultType !== "success" || value.error ||
+      Object.prototype.hasOwnProperty.call(value, "structuredContent"))
+    throw fail("APP_TOOL_OUTPUT_REFERENCE_INVALID", "unbound_result");
+  call.outputConsumed = true;
+  const notice = value.textResultForLlm;
+  const reference = /^Output too large to read at once \((?:\d+ bytes|\d+\.\d (?:KB|MB))\)\. Saved to: ([^\r\n]+)(?:\r?\n|$)/.exec(notice);
+  if (!reference || notice.includes("\0") || (notice.match(/Saved to: /g) || []).length !== 1)
+    throw fail("APP_TOOL_OUTPUT_REFERENCE_INVALID", "ambiguous_or_malformed_envelope");
+  const path = reference[1], filename = /^(\d{13})-copilot-tool-output-[0-9a-f]{32}\.txt$/.exec(basename(path));
+  if (!filename || !isAbsolute(path) || resolve(path) !== path)
+    throw fail("APP_TOOL_OUTPUT_REFERENCE_INVALID", "invalid_reference");
+  if (typeof process.getuid !== "function" || !Number.isInteger(constants.O_NOFOLLOW) ||
+      !Number.isInteger(constants.O_NONBLOCK))
+    throw fail("APP_TOOL_OUTPUT_UNVERIFIED", "ownership_inspection_unavailable");
+  const sameFile = (left, right) => ["dev", "ino", "mode", "nlink", "uid", "gid", "size", "mtimeNs", "ctimeNs"]
+    .every(key => left[key] === right[key]);
+  try {
+    const temporary = resolve(tmpdir()), canonical = realpathSync(temporary);
+    if (![temporary, canonical].includes(dirname(path)) || realpathSync(dirname(path)) !== canonical)
+      throw fail("APP_TOOL_OUTPUT_REFERENCE_INVALID", "foreign_root");
+    const directory = lstatSync(canonical, { bigint: true });
+    const before = lstatSync(path, { bigint: true });
+    if (!directory.isDirectory() || !before.isFile() || before.isSymbolicLink() ||
+        before.uid !== BigInt(process.getuid()) || before.dev !== directory.dev || before.nlink !== 1n ||
+        ![0o400n, 0o600n].includes(before.mode & 0o7777n))
+      throw fail("APP_TOOL_OUTPUT_UNVERIFIED", "not_private_owned_regular_file");
+    const start = BigInt(call.startedAt), end = BigInt(call.returnedAt), namedAt = BigInt(filename[1]);
+    if (namedAt < start || namedAt > end || ["mtimeNs", "ctimeNs"].some(key =>
+      typeof before[key] !== "bigint" || before[key] / 1000000n < start || before[key] / 1000000n > end))
+      throw fail("APP_TOOL_OUTPUT_UNVERIFIED", "not_current_invocation");
+    const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      if (!sameFile(before, fstatSync(fd, { bigint: true })))
+        throw fail("APP_TOOL_OUTPUT_CHANGED", "changed_before_read");
+      const bytes = readFileSync(fd);
+      const after = fstatSync(fd, { bigint: true }), named = lstatSync(path, { bigint: true });
+      const parent = lstatSync(canonical, { bigint: true });
+      if (!sameFile(before, after) || !sameFile(after, named) || after.size !== BigInt(bytes.length) ||
+          parent.dev !== directory.dev || parent.ino !== directory.ino || !parent.isDirectory() ||
+          realpathSync(dirname(path)) !== canonical)
+        throw fail("APP_TOOL_OUTPUT_CHANGED", "changed_during_read");
+      const text = bytes.toString("utf8");
+      if (!Buffer.from(text, "utf8").equals(bytes))
+        throw fail("APP_TOOL_OUTPUT_UNVERIFIED", "invalid_utf8");
+      return { text, bytes: bytes.length };
+    } finally { closeSync(fd); }
+  } catch (cause) {
+    if (typeof cause?.code === "string" && cause.code.startsWith("APP_TOOL_OUTPUT_")) throw cause;
+    throw fail("APP_TOOL_OUTPUT_UNAVAILABLE", ["EACCES", "EPERM"].includes(cause?.code) ? "denied" : "unavailable", cause);
+  }
+}
+
+async function appTool(name, args, consume) {
   const metadata = await appToolBindings(name);
   const matches = metadata.bindings.filter(row => !row.mcp &&
     (row.name === name || row.namespacedName === name));
@@ -1273,51 +1334,62 @@ async function appTool(name, args) {
     throw appRouteFailure("APP_TOOL_ROUTE_UNAVAILABLE", method, name,
       { code: "METHOD_UNAVAILABLE" }, { resolvedName, toolExecution: "not_requested" });
   const toolCallId = `app-tool-${randomUUID()}`;
+  const startedAt = Date.now();
   let value;
   try { value = await session.rpc.tools.execute({ name: resolvedName, arguments: args, toolCallId }); }
   catch (cause) {
     throw appRouteFailure("APP_TOOL_EXECUTION_FAILED", method, name, cause,
       { resolvedName, toolCallId, toolExecution: "unknown" });
   }
-  if (typeof value === "string") return { resultType: "success", textResultForLlm: value };
+  const returnedAt = Date.now();
+  if (typeof value === "string") value = { resultType: "success", textResultForLlm: value };
   if (!value || !["success", "failure", "rejected", "denied", "timeout"].includes(value.resultType) ||
       typeof value.textResultForLlm !== "string")
     throw appRouteFailure("APP_TOOL_RESULT_INVALID", method, name, { code: "INVALID_RESULT" },
       { resolvedName, toolCallId, toolExecution: "unknown", format: appMetadataFormat(value) });
-  return value;
+  return consume ? consume(value, { result: value, requestedName: name, resolvedName, caller: session.sessionId,
+    nonMcp: !matches[0].mcp, toolCallId, startedAt, returnedAt, outputConsumed: false }) : value;
 }
 
 async function appMetadata(name, args) {
-  const value = await appTool(name, args);
-  if (value.resultType !== "success" || value.error)
-    throw appRouteFailure("APP_METADATA_UNAVAILABLE", "session.rpc.tools.execute", name,
-      { code: value.resultType.toUpperCase(), message: value.error },
-      { resultType: value.resultType, toolExecution: "returned", format: appMetadataFormat(value) });
-  const structured = Object.prototype.hasOwnProperty.call(value, "structuredContent");
-  const format = appMetadataFormat(value, structured ? "structuredContent" : "textResultForLlm");
-  let data;
-  if (structured) data = value.structuredContent;
-  else {
-    const text = name === "list_repositories" ? value.textResultForLlm.replace(
-      /^Found \d+ configured container\(s\) \(repositories, folders, or collections\):\s*/, "") :
-      value.textResultForLlm;
-    try { data = JSON.parse(text); }
-    catch (cause) {
-      throw appRouteFailure("APP_METADATA_INVALID", "session.rpc.tools.execute", name, cause,
-        { resultType: value.resultType, toolExecution: "returned", format });
+  return appTool(name, args, (value, call) => {
+    if (value.resultType !== "success" || value.error)
+      throw appRouteFailure("APP_METADATA_UNAVAILABLE", "session.rpc.tools.execute", name,
+        { code: value.resultType.toUpperCase(), message: value.error },
+        { resultType: value.resultType, toolExecution: "returned", format: appMetadataFormat(value) });
+    const structured = Object.prototype.hasOwnProperty.call(value, "structuredContent");
+    const format = appMetadataFormat(value, structured ? "structuredContent" : "textResultForLlm");
+    let data;
+    if (structured) data = value.structuredContent;
+    else {
+      const output = ["list_repositories", "get_sessions_status"].includes(name) &&
+        format.overflowCategory === "recognized_model_offload_notice" ? currentAppOutput(value, call) : null;
+      if (output) {
+        format.selectedSource = "currentNativeOutput";
+        format.ownedOutput = { state: "decoded", bytes: output.bytes };
+      }
+      const original = output ? output.text : value.textResultForLlm;
+      const text = name === "list_repositories" ? original.replace(
+        /^Found \d+ configured container\(s\) \(repositories, folders, or collections\):\s*/, "") :
+        original;
+      try { data = JSON.parse(text); }
+      catch (cause) {
+        throw appRouteFailure("APP_METADATA_INVALID", "session.rpc.tools.execute", name, cause,
+          { resultType: value.resultType, toolExecution: "returned", format });
+      }
     }
-  }
-  const invalid = code => appRouteFailure("APP_METADATA_INVALID", "session.rpc.tools.execute", name,
-    { code }, { resultType: value.resultType, toolExecution: "returned", format });
-  if (name === "list_repositories") {
-    if (!Array.isArray(data)) throw invalid("INVALID_REPOSITORY_METADATA");
+    const invalid = code => appRouteFailure("APP_METADATA_INVALID", "session.rpc.tools.execute", name,
+      { code }, { resultType: value.resultType, toolExecution: "returned", format });
+    if (name === "list_repositories") {
+      if (!Array.isArray(data)) throw invalid("INVALID_REPOSITORY_METADATA");
+      return data;
+    }
+    if (!data || typeof data !== "object" || Array.isArray(data))
+      throw invalid("INVALID_OBJECT_METADATA");
+    if (name === "get_sessions_status" && !Array.isArray(data.sessions))
+      throw invalid("INVALID_STATUS_METADATA");
     return data;
-  }
-  if (!data || typeof data !== "object" || Array.isArray(data))
-    throw invalid("INVALID_OBJECT_METADATA");
-  if (name === "get_sessions_status" && !Array.isArray(data.sessions))
-    throw invalid("INVALID_STATUS_METADATA");
-  return data;
+  });
 }
 
 async function appRoot(args, invocation) {

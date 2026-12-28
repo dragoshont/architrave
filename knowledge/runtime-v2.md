@@ -679,8 +679,22 @@ repository-list header and JSON array, or a status object with a `sessions` arra
 There is no 20-KiB rejection threshold. Unavailable or malformed original data
 reports only field presence/types, text byte length, content-block count and any
 recognized model-offload category; this is not proof of the live failure's cause.
-The adapter never reads spill files, stitches content blocks, changes large-output
-settings or guesses additional envelopes.
+For these two metadata tools only, a successful current non-MCP native invocation
+may supply its own generated output resource instead of inline text. Internal
+decoding binds that exact returned result, requested/resolved tool, joined caller
+and actual invocation interval; no public path input, stored receipt or file search
+is accepted. One strict host-output reference must identify a direct child of the
+canonical OS temporary root, using the current host-generated name class.
+Filename, UID and age alone are not authority.
+
+The decoder requires a regular private same-owner single-link file, no symlink,
+current invocation timestamps and stable directory/opened-file/named-file
+identities. It opens read-only with no-follow and nonblocking flags, reads through
+that descriptor once, rechecks identities and closes it. Missing ownership
+inspection, stale/foreign/ambiguous/changed resources or denial remain explicit
+holds without another reader or retry. Present structured data and outer failure
+never enter this path. It neither mutates/deletes the resource nor stitches content
+blocks, changes output-processing settings or guesses additional envelopes.
 
 App watch failures retain the method, requested/resolved name when known, joined
 caller, SDK code and redacted cause. A native invocation ID is not a receiver

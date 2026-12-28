@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { readFile, mkdtemp, mkdir, writeFile, readdir, copyFile, rm, realpath } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import * as outputFs from "node:fs";
 import { execFileSync } from "node:child_process";
 import vm from "node:vm";
 import { tmpdir } from "node:os";
@@ -19,13 +20,17 @@ const sha = value => createHash("sha256").update(value).digest("hex");
 
 async function joinedRpcCase(appOnly = false, stopBeforeQueue = false, correction = null) {
   const metadataTransport = correction?.startsWith("metadata-transport-");
-  const agentRoot = correction?.startsWith("agent-root-") || metadataTransport;
+  const ownedOutput = correction?.startsWith("owned-output-");
+  const ownedTarget = correction === "owned-output-status-valid" ? "get_sessions_status" : "list_repositories";
+  const agentRoot = correction?.startsWith("agent-root-") || metadataTransport || ownedOutput;
   const joinedOwner = agentRoot ? "app-root" : "event-owner";
   const toolRoute = correction?.startsWith("tool-route-");
   const canvasEnvelope = correction?.startsWith("canvas-envelope-");
   const metadataTarget = correction?.includes("-repositories-") ? "list_repositories" : "get_sessions_status";
   const metadataMode = metadataTransport ? correction.replace(/^metadata-transport-(repositories|status)-/, "") : null;
   let transportSeen;
+  const createdOutputs = new Set(), openedOutputs = new Map();
+  let outputReads = 0, outputOpens = 0, outputCloses = 0, outputPathReads = 0, outputChanged = false;
   const executedNames = [];
   let metadataCalls = 0;
   const delayedQueue = correction?.startsWith("queue-delayed-");
@@ -162,6 +167,26 @@ if sys.argv[3]=='app':
         }
         const result = data => ({ resultType: "success", textResultForLlm: JSON.stringify(data) });
         const metadataResult = (toolName, data, text = JSON.stringify(data)) => {
+          if (ownedOutput && toolName === ownedTarget) {
+            const directory = correction === "owned-output-foreign" ? temporary : tmpdir();
+            const fresh = () => join(directory, `${Date.now()}-copilot-tool-output-${randomUUID().replaceAll("-", "")}.txt`);
+            let path = fresh();
+            outputFs.writeFileSync(path, text, { flag: "wx", mode: 0o600 }); createdOutputs.add(path);
+            if (correction === "owned-output-symlink") {
+              const link = fresh(); outputFs.symlinkSync(path, link); createdOutputs.add(link); path = link;
+            }
+            if (correction === "owned-output-permissions") outputFs.chmodSync(path, 0o644);
+            if (correction === "owned-output-stale") outputFs.utimesSync(path, new Date(0), new Date(0));
+            if (correction === "owned-output-missing") outputFs.unlinkSync(path);
+            let notice = `Output too large to read at once (${(Buffer.byteLength(text) / 1024).toFixed(1)} KB). Saved to: ${path}\n` +
+              `Use the supported file tools to read the full output.\n\nPreview (first 500 chars):\n${text.slice(0, 500)}`;
+            if (correction === "owned-output-malformed") notice = notice.replace("). Saved to:", ". Saved to:");
+            if (correction === "owned-output-ambiguous") notice += `\nSaved to: ${path}`;
+            return { resultType: correction === "owned-output-outer-denied" ? "denied" : "success",
+              textResultForLlm: notice,
+              ...(correction === "owned-output-outer-denied" ? { error: "Operation denied" } : {}),
+              ...(correction === "owned-output-structured-malformed" ? { structuredContent: {} } : {}) };
+          }
           if (!metadataTransport || toolName !== metadataTarget)
             return { resultType: "success", textResultForLlm: text };
           const offloaded = "Output too large to read at once. Saved to: /unread/fixture-sensitive-spill";
@@ -247,7 +272,8 @@ st.apply({'project_id':state['project_id'],'expected_revision':state['revision']
           const repositories = [{ id: "fixture-project",
             github_repo: metadataTransport && metadataMode === "foreign" ? "foreign/repository" : "fixture/repository",
             container_kind: "repository", in_this_project: correction !== "agent-root-unselected" }];
-          if (metadataTransport && metadataTarget === name && metadataMode === "text")
+          if (metadataTransport && metadataTarget === name && metadataMode === "text" ||
+              ownedOutput && ownedTarget === name)
             repositories.push(...Array.from({ length: 60 }, (_, i) => ({ id: `other-${i}`,
               github_repo: `fixture/other-${i}`, in_this_project: false,
               description: "fixture-sensitive registry padding ".repeat(20) })));
@@ -257,8 +283,9 @@ st.apply({'project_id':state['project_id'],'expected_revision':state['revision']
         if (name === "get_sessions_status") {
           appStatusReads++;
           if (["capacity", "capacity-unknown"].includes(correction) && appStatusReads > 1) outsideApp.add("outside-app-two");
-          return metadataResult(name, { summary: { note: metadataTransport && metadataTarget === name &&
-            metadataMode === "text" ? "fixture-sensitive summary padding ".repeat(1000) : "" },
+          return metadataResult(name, { summary: { note: (metadataTransport && metadataTarget === name &&
+            metadataMode === "text" || ownedOutput && ownedTarget === name) ?
+            "fixture-sensitive summary padding ".repeat(1000) : "" },
             scope: "project", coordinator_session_id: "app-root", sessions: [
           ...(agentRoot ? [{ id: "app-target", coordinating_creator_session_id: "app-root",
             activity: { status: "busy" }, is_running: true }] : []),
@@ -331,6 +358,31 @@ st.apply({'project_id':state['project_id'],'expected_revision':state['revision']
     });
     await module.link(async name => {
       let values = name === "@github/copilot-sdk/extension" ? sdk : await import(name);
+      if (ownedOutput && name === "node:fs") {
+        const native = values;
+        values = { ...native, openSync: (path, ...args) => {
+          if (createdOutputs.has(path)) {
+            outputOpens++;
+            if (correction === "owned-output-denied")
+              throw Object.assign(new Error("Permission denied: fixture-sensitive output"), { code: "EACCES" });
+            const fd = native.openSync(path, ...args); openedOutputs.set(fd, path); return fd;
+          }
+          return native.openSync(path, ...args);
+        }, readFileSync: (path, ...args) => {
+          if (createdOutputs.has(path)) outputPathReads++;
+          const bytes = native.readFileSync(path, ...args);
+          if (openedOutputs.has(path)) {
+            outputReads++;
+            if (correction === "owned-output-changed" && !outputChanged) {
+              outputChanged = true; native.appendFileSync(openedOutputs.get(path), " ");
+            }
+          }
+          return bytes;
+        }, closeSync: fd => {
+          native.closeSync(fd);
+          if (openedOutputs.delete(fd)) outputCloses++;
+        } };
+      }
       if (delayedQueue && name === "node:child_process") {
         const native = values;
         values = { ...native, spawn: (...args) => {
@@ -365,7 +417,8 @@ st.apply({'project_id':state['project_id'],'expected_revision':state['revision']
         { sessionId: joinedOwner, toolCallId: `fixture-app-${action}` })
         .then(result => {
           const value = JSON.parse(result.textResultForLlm);
-          if (!toolRoute && !canvasEnvelope && !metadataTransport && value.error?.details?.boundary === "app-watch")
+          if (!toolRoute && !canvasEnvelope && !metadataTransport && !ownedOutput &&
+              value.error?.details?.boundary === "app-watch")
             throw new Error(`${value.error.code}: ${value.error.message} ${value.error.details.route?.cause?.message || ""}`);
           return value;
         });
@@ -384,6 +437,36 @@ from lifecycle import StateStore
 s=StateStore(sys.argv[2]).read()
 print(json.dumps({'attempts':list(s['attempts'].values())}))
 `, ROOT, stateRepo], { encoding: "utf8" }));
+        if (ownedOutput) {
+          const armed = await call("arm");
+          if (["owned-output-repositories-valid", "owned-output-status-valid"].includes(correction)) {
+            assert.equal(armed.error, undefined, JSON.stringify(armed));
+            await observe(async () => (await call("status")).outcomes.length === 2);
+            assert.equal(messages.length, 2); assert.equal(canonical().attempts.length, 2);
+            assert.ok(outputReads > 0);
+            assert.equal(outputReads, createdOutputs.size, "each current tool result is consumed once");
+            await call("disarm");
+          } else {
+            const expected = ["owned-output-malformed", "owned-output-ambiguous", "owned-output-foreign"].includes(correction) ?
+              "APP_TOOL_OUTPUT_REFERENCE_INVALID" :
+              ["owned-output-symlink", "owned-output-permissions", "owned-output-stale"].includes(correction) ?
+                "APP_TOOL_OUTPUT_UNVERIFIED" :
+                ["owned-output-missing", "owned-output-denied"].includes(correction) ? "APP_TOOL_OUTPUT_UNAVAILABLE" :
+                  correction === "owned-output-changed" ? "APP_TOOL_OUTPUT_CHANGED" :
+                    correction === "owned-output-outer-denied" ? "APP_METADATA_UNAVAILABLE" : "APP_METADATA_INVALID";
+            assert.equal(armed.error.code, expected, JSON.stringify(armed));
+            assert.equal(armed.error.details.admission, "not_requested");
+            assert.equal(messages.length, 0); assert.equal(canonical().attempts.length, 0);
+            assert.equal(outputReads, correction === "owned-output-changed" ? 1 : 0);
+            if (correction === "owned-output-denied") assert.equal(outputOpens, 1, "no alternative reader after denial");
+            for (const path of createdOutputs) assert.equal(JSON.stringify(armed).includes(path), false);
+          }
+          assert.equal(outputPathReads, 0, "data reads use the verified opened descriptor, not a second path lookup");
+          assert.equal(openedOutputs.size, 0);
+          return { correction, requests: messages.length, claims: canonical().attempts.length,
+            createdFiles: createdOutputs.size, outputReads, outputOpens, outputCloses, outputPathReads,
+            ...(armed.error ? { error: armed.error } : {}) };
+        }
         if (metadataTransport) {
           const armed = await call("arm");
           if (metadataMode === "foreign") {
@@ -402,7 +485,8 @@ print(json.dumps({'attempts':list(s['attempts'].values())}))
           }
           assert.ok(["failed", "held"].includes(armed.status), JSON.stringify(armed));
           assert.equal(armed.error.code, ["denied", "outer-error"].includes(metadataMode) ?
-            "APP_METADATA_UNAVAILABLE" : "APP_METADATA_INVALID");
+            "APP_METADATA_UNAVAILABLE" : metadataMode === "offloaded" ?
+              "APP_TOOL_OUTPUT_REFERENCE_INVALID" : "APP_METADATA_INVALID");
           assert.equal(armed.error.details.admission, "not_requested");
           const route = armed.error.details.route;
           assert.equal(route.requestedName, metadataTarget);
@@ -828,6 +912,7 @@ StateStore(Path(sys.argv[2])).initialize('selected-fixture')
     if (previousHome === undefined) delete process.env.COPILOT_HOME;
     else process.env.COPILOT_HOME = previousHome;
     for (const listener of [...listeners]) listeners.delete(listener);
+    for (const path of createdOutputs) await rm(path, { force: true });
     await rm(temporary, { recursive: true, maxRetries: 5, retryDelay: 100 });
   }
 }
@@ -1242,7 +1327,8 @@ if (process.argv.includes("--safe-admission-corrections")) {
   const selected = process.argv.includes("--case") ? process.argv[process.argv.indexOf("--case") + 1] : "all";
   assert.ok(["all", "target", "coordinator", "queue", "capacity", "pool-queue",
     "delayed-queue", "outer-queue", "agent-root", "agent-root-positive",
-    "agent-root-source-changed", "root-capacity", "tool-route", "canvas-envelope", "metadata-transport"].includes(selected));
+    "agent-root-source-changed", "root-capacity", "tool-route", "canvas-envelope", "metadata-transport",
+    "owned-output"].includes(selected));
   const cases = [
     ...(["all", "target"].includes(selected) ?
       ["wrong-target", "wrong-workspace", "unknown-target", "isolated", "root-files", "source-changed"] : []),
@@ -1262,6 +1348,10 @@ if (process.argv.includes("--safe-admission-corrections")) {
     ...(selected === "metadata-transport" ? [...["repositories", "status"].flatMap(tool =>
       ["structured", "text", "malformed", "null", "denied", "outer-error", "offloaded"]
         .map(mode => `metadata-transport-${tool}-${mode}`)), "metadata-transport-repositories-foreign"] : []),
+    ...(selected === "owned-output" ? ["owned-output-repositories-valid", "owned-output-status-valid",
+      "owned-output-malformed", "owned-output-ambiguous", "owned-output-foreign", "owned-output-symlink",
+      "owned-output-permissions", "owned-output-stale", "owned-output-missing", "owned-output-denied",
+      "owned-output-changed", "owned-output-outer-denied", "owned-output-structured-malformed"] : []),
     ...(selected === "delayed-queue" ?
       ["queue-delayed-denied", "queue-delayed-transport", "queue-success", "queue-local"] : []),
     ...(selected === "agent-root-positive" ? ["agent-root-positive"] : []),
