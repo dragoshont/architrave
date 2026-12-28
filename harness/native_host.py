@@ -982,6 +982,7 @@ def main():
         emit({
             "status": "prepared", "binding": ticket.binding,
             "prompt": kickoff + render_prompt(packet, **baseline_argument(ticket.snapshot["head"])) + "\n"
+            + f"Architrave native attempt:{ticket.binding['workerId']}\n"
             + f"Current Run: {run_id}. Use declared context, not another Run's scratch, receipts or latest-history discovery. "
             + "Explicit same-run reuse still requires current source and authority bindings.\n"
             + f"Use ONLY this isolated workspace, with absolute paths: {task['workspace']}\n"

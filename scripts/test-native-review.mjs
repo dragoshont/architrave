@@ -13,7 +13,7 @@ const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const admissionOnly = process.argv.includes("--admission-only");
 const admissionCase = admissionOnly && process.argv.includes("--case") ?
     process.argv[process.argv.indexOf("--case") + 1] : "all";
-if (admissionOnly) assert.ok(["all", "42", "43"].includes(admissionCase));
+if (admissionOnly) assert.ok(["all", "40", "42", "43"].includes(admissionCase));
 if (process.argv.includes("--review-corrections")) {
     await reviewCorrectionControls();
     process.exit(0);
@@ -685,6 +685,45 @@ print(json.dumps({'status': next(t for t in state['tasks'] if t['id'] == sys.arg
             await sleep(10);
         }
     };
+    await scenario("admission: #40 kickoff prompt carries the persisted token and retry replaces it", async () => {
+        let firstArgs, secondArgs, firstOwner;
+        taskRpc.startAgent = async args => {
+            firstArgs = args;
+            firstOwner = (await running(args)).agentId;
+            throw new Error("Fixture: first host start reply was lost");
+        };
+        const first = await dispatch("t17", "prompt-token-first");
+        const firstToken = firstArgs.description.replace("Architrave native attempt:", "");
+        ok(/^native-[0-9a-f]{32}$/.test(firstToken));
+        ok((await runState()).workers.some(worker => worker.id === firstToken && worker.taskId === "t17"),
+            "kickoff token must be persisted before the host request");
+        ok(first.error?.stage === "admission" && first.cleanup?.confirmed === false);
+        const recovered = await cancelPacket("t17");
+        ok(recovered.hostCancellationConfirmed && recovered.hostRemovalConfirmed &&
+            recovered.recoveryOwner === firstOwner && !tasks.has(firstOwner), JSON.stringify(recovered));
+        ok(firstArgs.prompt.includes(`Architrave native attempt:${firstToken}`),
+            "actual kickoff prompt must carry the persisted native attempt token");
+        ok(firstArgs.name.includes(firstToken));
+        taskRpc.startAgent = async args => { secondArgs = args; return completing(args); };
+        const second = await dispatch("t17", "prompt-token-retry", retry);
+        const secondToken = secondArgs.description.replace("Architrave native attempt:", "");
+        ok(second.status === "ok" && firstToken !== secondToken, JSON.stringify(second));
+        ok((await runState()).workers.some(worker => worker.id === secondToken && worker.taskId === "t17"));
+        ok(secondArgs.prompt.includes(`Architrave native attempt:${secondToken}`) &&
+            !secondArgs.prompt.includes(firstToken), "retry prompt must carry only its current attempt token");
+        ok(secondArgs.name.includes(secondToken) &&
+            secondArgs.prompt.includes("Current Run: dispatch.") &&
+            secondArgs.prompt.includes("Do not launch another agent CLI"));
+        admissionReceipts.push({ issue: 40, firstToken, retryToken: secondToken,
+            firstPrompt: firstArgs.prompt, retryPrompt: secondArgs.prompt,
+            firstName: firstArgs.name, retryName: secondArgs.name,
+            firstDescription: firstArgs.description, retryDescription: secondArgs.description,
+            firstOwner, recoveredOwner: recovered.recoveryOwner,
+            hostCancellationConfirmed: recovered.hostCancellationConfirmed,
+            hostRemovalConfirmed: recovered.hostRemovalConfirmed,
+            retryStatus: second.status, persistedBeforeHostRequest: true,
+            oldTokenAbsentFromRetry: true, sameExistingTask: "t17" });
+    });
     await scenario("admission: #42 real abort retains an unresolved admission through late cleanup", async () => {
         const controller = new AbortController();
         let releaseAdmission, enteredAdmission, startArgs, lateHost, starts = 0;
@@ -1613,7 +1652,7 @@ print(closed.binding['workerId'])
         process.exit(1);
     }
     if (admissionOnly) {
-        assert.equal(admissionReceipts.length, admissionCase === "all" ? 2 : 1);
+        assert.equal(admissionReceipts.length, admissionCase === "all" ? 3 : 1);
         console.log(JSON.stringify({ evidence: "existing SDK fixture; no model/live host qualification",
         assertions, cases: admissionReceipts }, null, 2));
     }
