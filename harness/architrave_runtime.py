@@ -6035,6 +6035,7 @@ class RunStore:
         return decision
 
     def resume(self, run_id: str, *, accept_commit: bool = False, actor: str = "coordinator") -> dict[str, Any]:
+        """Resume settled/expired shell records, never a live lease or unreconciled native owner."""
         identity = self.repository_identity()
 
         current = self.load(run_id)
@@ -6043,17 +6044,7 @@ class RunStore:
             for key in ("commit", "branch")
             if current["baseline"].get(key) != identity.get(key)
         }
-        if drift and not accept_commit:
-            def pause(state: dict[str, Any]) -> dict[str, Any]:
-                state["status"] = "PAUSED"
-                return {"reason": "stale-repository", "drift": drift}
-
-            self._transaction(run_id, pause, event_type="run.paused", actor=actor)
-            raise RuntimeFailure("STALE_REPOSITORY", "repository baseline drift requires reconciliation", details=drift)
-
-        def mutate(state: dict[str, Any]) -> dict[str, Any]:
-            if Path(state["baseline"]["repository"]).resolve() != self.repository:
-                raise RuntimeFailure("STALE_REPOSITORY", "Run belongs to a different repository")
+        def refuse_live_owners(state: dict[str, Any]) -> None:
             native_tasks = [task for task in state["tasks"]
                             if task["status"] == "RUNNING"
                             and task["workerProfile"] in {"native", "copilot", "claude", "codex"}]
@@ -6068,6 +6059,30 @@ class RunStore:
                     details={"taskId": task["id"], "attemptId": lease.get("owner"),
                              "hostTaskId": binding.get("hostTaskId"), "hostDisposition": "unconfirmed"},
                 )
+            now = dt.datetime.now(dt.timezone.utc)
+            for task in state["tasks"]:
+                lease = task.get("lease")
+                if task["status"] == "RUNNING" and lease and parse_iso(lease["expiresAt"]) > now:
+                    raise RuntimeFailure(
+                        "LIVE_WORKER_PENDING",
+                        "resume cannot release an unexpired RUNNING lease; observe the owner's terminal result before retry",
+                        details={"taskId": task["id"], "attemptId": lease["owner"],
+                                 "leaseExpiresAt": lease["expiresAt"]},
+                    )
+
+        if drift and not accept_commit:
+            def pause(state: dict[str, Any]) -> dict[str, Any]:
+                refuse_live_owners(state)
+                state["status"] = "PAUSED"
+                return {"reason": "stale-repository", "drift": drift}
+
+            self._transaction(run_id, pause, event_type="run.paused", actor=actor)
+            raise RuntimeFailure("STALE_REPOSITORY", "repository baseline drift requires reconciliation", details=drift)
+
+        def mutate(state: dict[str, Any]) -> dict[str, Any]:
+            if Path(state["baseline"]["repository"]).resolve() != self.repository:
+                raise RuntimeFailure("STALE_REPOSITORY", "Run belongs to a different repository")
+            refuse_live_owners(state)
             if drift:
                 state["baseline"]["commit"] = identity["commit"]
                 state["baseline"]["branch"] = identity["branch"]
@@ -7715,7 +7730,7 @@ def execution_projection(state: dict[str, Any], store: "RunStore", events: list[
             dispatch.append(task["id"])
 
     terminal = state["status"] in {"COMPLETED", "FAILED", "CANCELLED"}
-    # Integration mutates the frozen base and resume abandons RUNNING tasks: both yield to live peers.
+    # Integration mutates the frozen base and resume refuses live RUNNING leases: both yield to live peers.
     first = next((item for item in candidates
                   if not live or item["disposition"] != "integrate-candidate"), None)
     review = "semantic and E2E review needs remain separate; disposition is not acceptance"
@@ -7729,7 +7744,7 @@ def execution_projection(state: dict[str, Any], store: "RunStore", events: list[
                              f"worker-recover {run_id}")
     elif drift:
         next_action = action("wait-for-worker", live, f"baseline drift on {', '.join(sorted(drift))} is pending; "
-                             "resume --accept-commit abandons RUNNING tasks and is deferred until live peers are "
+                             "resume --accept-commit refuses live RUNNING leases and is deferred until live peers are "
                              "terminal (drift refuses worker-finish, so a live peer ends by lease expiry)",
                              None)
     elif uncertain:

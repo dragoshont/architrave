@@ -1371,6 +1371,92 @@ class RuntimeV2Tests(unittest.TestCase):
         self.assertEqual("COMPLETED", task_after["status"])
         self.assertEqual(task_before["attempts"], task_after["attempts"])
 
+    def test_direct_resume_refuses_live_shell_peer_before_any_mutation(self) -> None:
+        for index, (accept_commit, drift) in enumerate(((False, False), (True, True), (False, True))):
+            with self.subTest(accept_commit=accept_commit, drift=drift):
+                run_id = str(self.create(risk="R0")["runId"])
+                self.add_task(run_id, "peer", risk="R0")
+                worker = "live-peer-" + str(index)
+                peer = subprocess.Popen(
+                    [sys.executable, "-u", "-c", "import sys; print('peer-ready',flush=True); sys.stdin.readline()"],
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                try:
+                    self.assertEqual("peer-ready", peer.stdout.readline().strip())
+                    self.store.start_task(run_id, "peer", worker_id=worker)
+                    if drift:
+                        (self.repo / "README.md").write_text("# New source\n" + str(index), encoding="utf-8")
+                        self.git("commit", "-qam", "new source during live peer")
+                        self.git("checkout", "-qb", "moved-source-" + str(index))
+                    before = self.store.load(run_id)
+                    task = next(t for t in before["tasks"] if t["id"] == "peer")
+                    self.assertGreater(parse_iso(task["lease"]["expiresAt"]), dt.datetime.now(dt.timezone.utc))
+                    run_dir = self.store.run_dir(run_id)
+                    original = {name: (run_dir / name).read_bytes()
+                                for name in ("run.json", "events.jsonl", "recovery.json")}
+                    flags = ["--accept-commit"] if accept_commit else []
+                    result = self.runtime_cli("resume", run_id, *flags, expected=1)
+                    self.assertEqual("LIVE_WORKER_PENDING", result["error"]["code"])
+                    self.assertEqual(("peer", worker), (result["error"]["details"]["taskId"],
+                                                       result["error"]["details"]["attemptId"]))
+                    self.assertEqual(original, {name: (run_dir / name).read_bytes() for name in original})
+                    after = self.store.load(run_id)
+                    self.assertEqual(before["baseline"], after["baseline"])
+                    self.assertEqual(before["tasks"], after["tasks"])
+                    self.assertEqual(before["workers"], after["workers"])
+                    self.assertIsNone(peer.poll())
+                finally:
+                    # The fixture creator owns this process; the Run has no physical-host confirmation.
+                    try:
+                        peer.communicate("\n", timeout=5)
+                    finally:
+                        if peer.poll() is None:
+                            peer.kill()
+                            peer.communicate(timeout=5)
+                self.assertEqual(0, peer.returncode)
+
+    def test_expired_shell_peer_keeps_existing_resume_and_recovery_behavior(self) -> None:
+        for command, status in (("resume", "READY"), ("worker-recover", "FAILED")):
+            with self.subTest(command=command):
+                run_id = str(self.create(risk="R0")["runId"])
+                self.add_task(run_id, "expired", risk="R0")
+                self.store.start_task(run_id, "expired", worker_id="expired-owner", lease_seconds=1)
+                time.sleep(1.1)
+                self.runtime_cli(command, run_id)
+                state = self.store.load(run_id)
+                task = next(t for t in state["tasks"] if t["id"] == "expired")
+                worker = next(w for w in state["workers"] if w["id"] == "expired-owner")
+                self.assertEqual((status, None, "FAILED"), (task["status"], task["lease"], worker["status"]))
+                self.assertEqual("UNTESTED", state["acceptanceCriteria"][0]["status"])
+
+    def test_resume_rechecks_peer_admitted_after_initial_read_in_locked_transaction(self) -> None:
+        run_id = str(self.create(risk="R0")["runId"])
+        self.add_task(run_id, "peer", risk="R0")
+        transaction = self.store._transaction
+        admitted = False
+        after_admission = {}
+
+        def interleaved(rid, mutate, **kwargs):
+            nonlocal admitted
+            if kwargs.get("event_type") == "run.resumed" and not admitted:
+                admitted = True
+                self.store.start_task(run_id, "peer", worker_id="interleaved-peer")
+                directory = self.store.run_dir(run_id)
+                after_admission.update({name: (directory / name).read_bytes()
+                                        for name in ("run.json", "events.jsonl", "recovery.json")})
+            return transaction(rid, mutate, **kwargs)
+
+        with mock.patch.object(self.store, "_transaction", side_effect=interleaved):
+            with self.assertRaises(RuntimeFailure) as live:
+                self.store.resume(run_id)
+        self.assertTrue(admitted)
+        self.assertEqual("LIVE_WORKER_PENDING", live.exception.code)
+        self.assertEqual("interleaved-peer", live.exception.details["attemptId"])
+        directory = self.store.run_dir(run_id)
+        self.assertEqual(after_admission, {name: (directory / name).read_bytes() for name in after_admission})
+        state = self.store.load(run_id)
+        self.assertEqual(("RUNNING", "interleaved-peer"), (state["tasks"][0]["status"],
+                                                         state["tasks"][0]["lease"]["owner"]))
+
     def test_resume_preserves_native_lease_without_host_reconciliation(self) -> None:
         state = self.create()
         run_id = str(state["runId"])
@@ -1448,7 +1534,13 @@ class RuntimeV2Tests(unittest.TestCase):
             side_effect={"operation": "deploy", "target": "homelab:fixture"},
             risk="R3",
         )
-        self.store.start_task(run_id, "deploy", worker_id="worker-deploy")
+        self.store.start_task(run_id, "deploy", worker_id="worker-deploy", lease_seconds=1)
+        before = self.store.load(run_id)
+        with self.assertRaises(RuntimeFailure) as live:
+            self.store.resume(run_id)
+        self.assertEqual("LIVE_WORKER_PENDING", live.exception.code)
+        self.assertEqual(before, self.store.load(run_id))
+        time.sleep(1.1)
         resumed = self.store.resume(run_id)
         task = next(task for task in resumed["tasks"] if task["id"] == "deploy")
         self.assertEqual("WAITING_RESOURCE", task["status"])
@@ -2987,8 +3079,9 @@ class RuntimeV2Tests(unittest.TestCase):
         def retry_exhausted() -> tuple[str, str]:
             run_id = str(self.create()["runId"])
             add(run_id, "spent", "--max-attempts", "1")
-            start(run_id, "spent")
-            self.runtime_cli("resume", run_id)  # an interrupted attempt returns READY with its attempt counted
+            start(run_id, "spent", "--lease-seconds", "1")
+            time.sleep(1.1)
+            self.runtime_cli("resume", run_id)  # an expired attempt returns READY with its attempt counted
             return run_id, "spent"
 
         def retry_backoff() -> tuple[str, str]:
@@ -3152,7 +3245,8 @@ class RuntimeV2Tests(unittest.TestCase):
         with self.subTest(kind="reconcile-side-effect"):
             run_id = str(self.create(allow=[{"scope": "homelab:fixture", "operations": ["deploy"]}])["runId"])
             self.add_task(run_id, "deploy", side_effect={"operation": "deploy", "target": "homelab:fixture"})
-            self.store.start_task(run_id, "deploy", worker_id="w-deploy")
+            self.store.start_task(run_id, "deploy", worker_id="w-deploy", lease_seconds=1)
+            time.sleep(1.1)
             self.runtime_cli("resume", run_id)
             self.assertEqual("UNCERTAIN", self.store.load(run_id)["tasks"][0]["sideEffect"]["state"])
             action = self.next_action(run_id)
@@ -3239,7 +3333,7 @@ class RuntimeV2Tests(unittest.TestCase):
         self.assertEqual("CONFIRMED", deploy["sideEffect"]["state"])
 
     def test_status_waits_for_live_peer_before_suggesting_resume(self) -> None:
-        # resume abandons every RUNNING task, so a PAUSED Run with a live peer lease must wait, not resume.
+        # resume refuses live RUNNING leases, so a PAUSED Run with a live peer must wait.
         run_id = str(self.create(autonomy="current-task")["runId"])
         self.add_task(run_id, "a")
         self.add_task(run_id, "peer")
