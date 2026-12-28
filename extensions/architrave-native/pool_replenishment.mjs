@@ -28,11 +28,13 @@ function failure(error) {
 }
 
 export function createPoolReplenishment({ binding, taskIds, inspect, dispatch }) {
-  if (binding?.provider !== "native-tasks" ||
-      ["owner", "repo", "runId"].some(key => typeof binding[key] !== "string" || !binding[key]) ||
+  const app = binding?.provider === "app-lifecycle";
+  if (!["native-tasks", "app-lifecycle"].includes(binding?.provider) ||
+      ["owner", "repo", ...(app ? ["projectId", "rootClientId"] : ["runId"])]
+        .some(key => typeof binding[key] !== "string" || !binding[key]) ||
       !Array.isArray(taskIds) || taskIds.length < 1 || taskIds.length > 50 ||
       taskIds.some(id => typeof id !== "string" || !id) || new Set(taskIds).size !== taskIds.length)
-    throw new Error("NATIVE_SCOPE_INVALID: bind one finite native-tasks Run scope before registering");
+    throw new Error("NATIVE_SCOPE_INVALID: bind one finite canonical provider scope before registering");
   const scope = Object.freeze({ ...binding });
   const remaining = new Set(taskIds);
   const active = new Map();
@@ -49,12 +51,29 @@ export function createPoolReplenishment({ binding, taskIds, inspect, dispatch })
       status: stopped ? "held" : !armed ? "disarmed" :
         remaining.size || active.size ? "watching" : "settled",
       remainingTaskIds: [...remaining], activeTaskIds: [...active.keys()],
+      ...(app ? { unconfirmedTaskIds: [...active.keys()] } : {}),
       outcomes: [...outcomes], held: held.filter(row => remaining.has(row.taskId)),
       ...(stopped ? { error: stopped } : {}),
     };
   }
 
   function settled(packet, outcome) {
+    if (app) {
+      const requested = ["requested", "reserved"].includes(outcome?.status) && outcome.disposition === "unknown" &&
+        typeof outcome.attemptId === "string" && outcome.attemptId &&
+        typeof outcome.ownerSessionId === "string" && outcome.ownerSessionId;
+      const refused = outcome?.status === "refused" && outcome.claimMade === false &&
+        typeof outcome.error?.code === "string" && outcome.error.code;
+      if (refused) active.delete(packet.taskId);
+      else if (!requested) stopped ||= outcome?.error || {
+        code: "APP_ADMISSION_UNCLASSIFIED",
+        message: "App admission has no classified claim/request receipt; retain its reservation",
+        details: outcome ?? null,
+      };
+      outcomes.push({ taskId: packet.taskId, outcome });
+      void wake("app-request-returned");
+      return;
+    }
     outcome = normalizeDispatchOutcome(outcome);
     // Latch at promise settlement, not after the next awaited readiness read.
     if (outcome.error && !isLocalDispatchRefusal(outcome.error)) stopped ||= outcome.error;
@@ -68,7 +87,7 @@ export function createPoolReplenishment({ binding, taskIds, inspect, dispatch })
     while (dirty && armed && !stopped && remaining.size) {
       dirty = false;
       let result;
-      try { result = await inspect([...remaining], scope); }
+      try { result = await inspect([...remaining], scope, snapshot()); }
       catch (error) { stopped ||= failure(error); break; }
       if (!armed || stopped) break;
       if (!Array.isArray(result.ready) || !Array.isArray(result.held) ||

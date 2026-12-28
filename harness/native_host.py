@@ -3,6 +3,7 @@
 
 This is not a daemon or a JSON receipt importer. The installed extension owns
 stdin and independently obtains task outcomes from its existing host connection.
+Selected App requests remain unknown reservations, not worker completion receipts.
 """
 
 from __future__ import annotations
@@ -19,6 +20,8 @@ from architrave_runtime import (ROUTED_ACK_RE, TERMINAL_TASK_STATUSES, RunStore,
                                 primary_criterion_status, redact, requested_effort, safe_relative_path,
                                 sha256_file, sha256_value, state_summary, mutable_scopes_overlap, utc_now)
 from worker_adapters import path_allowed, render_prompt
+from lifecycle import (StateError, StateStore, TERMINAL as LIFECYCLE_TERMINAL,
+                       attempt_applicability, holds as lifecycle_holds, snapshot as lifecycle_snapshot)
 
 BLOCKER_MARK = "ARCHITRAVE-BLOCKER "
 ROUTED_LINE = ROUTED_ACK_RE
@@ -674,9 +677,99 @@ def incremental_readiness(store: RunStore, run_id: str, task_ids: object, host_o
             "revision": state["revision"], "limit": ROUTE_LIMIT}
 
 
+def selected_lifecycle_action(request: dict) -> dict:
+    store = StateStore(request["repo"])
+    if not store.selected():
+        raise RuntimeFailure("LIFECYCLE_NOT_SELECTED", "App admission requires the existing selected lifecycle store")
+    root = request.get("appRoot") or {}
+    if (root.get("runtimeOwner") != request.get("owner")
+            or not isinstance(root.get("clientId"), str) or not root["clientId"]):
+        raise RuntimeFailure("APP_ROOT_BINDING_REQUIRED", "bind the actual native Root to the joined caller")
+    state = store.read()
+    if request.get("projectId") is not None and request["projectId"] != state["project_id"]:
+        raise RuntimeFailure("LIFECYCLE_REPLACED", "registered lifecycle identity changed; rearm explicitly")
+    action = request["action"]
+    if action == "app-verify-claim":
+        attempt = state["attempts"].get(request["attemptId"])
+        if (not attempt or attempt["worker"] != request["ownerSessionId"]
+                or attempt["activity"] in LIFECYCLE_TERMINAL or attempt["stop"] != "none"
+                or attempt_applicability(state, attempt) != "current"):
+            raise RuntimeFailure("APP_CLAIM_CHANGED", "canonical owner, stop or claim inputs changed; retain reservation")
+        blockers = lifecycle_holds(state, attempt["task_id"], ignore_attempt=attempt["id"],
+                                   read_only=attempt["scope"]["mode"] == "read_only",
+                                   path_policy=attempt["scope"].get("path_policy"),
+                                   purpose=attempt.get("purpose"), criteria=attempt.get("criteria"))
+        if blockers:
+            raise RuntimeFailure("APP_CLAIM_HELD", "; ".join(blockers))
+        return {"verified": True, "revision": state["revision"], "attemptId": attempt["id"]}
+    if action == "app-observe-request":
+        attempt_id = request["attemptId"]
+        attempt = state["attempts"].get(attempt_id)
+        if not attempt or attempt["worker"] != request["ownerSessionId"] or attempt["activity"] in LIFECYCLE_TERMINAL:
+            raise RuntimeFailure("APP_REQUEST_OWNER_CHANGED", "request receipt does not match a live canonical owner")
+        command = {"project_id": state["project_id"], "expected_revision": state["revision"],
+                   "command_id": request["commandId"], "operation": "observe_attempt",
+                   "payload": {"attempt_id": attempt_id, "activity": "unknown", "stop_acknowledged": False,
+                               "reference": json.dumps({"kind": "app-requested-unknown",
+                                                        "ownerSessionId": request["ownerSessionId"],
+                                                        "receipt": request["receipt"]}),
+                               "observed_at": request["observedAt"]}}
+        store.apply(command)
+        return {"attemptId": attempt_id, "disposition": "unknown"}
+    task_ids = request.get("taskIds")
+    if (not isinstance(task_ids, list) or not 1 <= len(task_ids) <= 50
+            or any(not isinstance(tid, str) or not tid for tid in task_ids)
+            or len(set(task_ids)) != len(task_ids)):
+        raise RuntimeFailure("APP_SCOPE_INVALID", "bind one to fifty distinct selected task ids")
+    current = lifecycle_snapshot(state, now=utc_now(), task_ids=task_ids)
+    if action == "app-scope":
+        return {"provider": "app-lifecycle", "owner": request["owner"], "repo": str(store.root),
+                "projectId": state["project_id"], "rootClientId": root["clientId"], "taskIds": task_ids}
+    if action == "app-ready":
+        ready, held = [], []
+        for task in current["tasks"]:
+            dispatch = task["dispatch"]
+            if dispatch["eligible"] and dispatch["action"] in {"work", "preflight", "qualify"}:
+                ready.append({"taskId": task["id"], "mutablePaths": task["paths"],
+                              "readOnly": dispatch["read_only"], "purpose": dispatch["purpose"],
+                              "criteria": dispatch["criteria"], "readinessObservedAt": current["generated_at"]})
+            else:
+                held.append({"taskId": task["id"], "code": "APP_CANONICAL_HELD",
+                             "reason": dispatch["classification"], "holds": task["holds"]})
+        live = [attempt for attempt in state["attempts"].values()
+                if attempt["activity"] not in LIFECYCLE_TERMINAL]
+        return {"ready": ready, "held": held, "revision": state["revision"],
+                "liveAttemptIds": [attempt["id"] for attempt in live],
+                "liveTaskIds": [attempt["task_id"] for attempt in live],
+                "liveWorkerIds": [attempt["worker"] for attempt in live]}
+    if action != "app-claim":
+        raise RuntimeFailure("APP_SCOPE_INVALID", "unknown selected lifecycle action")
+    task = current["tasks"][0]
+    dispatch = task["dispatch"]
+    if len(task_ids) != 1 or not dispatch["eligible"] or dispatch["action"] not in {"work", "preflight", "qualify"}:
+        raise RuntimeFailure("APP_CANONICAL_HELD", "task is not independently admissible")
+    capacity = request.get("capacity")
+    if type(capacity) is not int or not 1 <= capacity <= 20:
+        raise RuntimeFailure("APP_SCOPE_INVALID", "use the configured bounded worker capacity")
+    if sum(attempt["activity"] not in LIFECYCLE_TERMINAL for attempt in state["attempts"].values()) >= capacity:
+        raise RuntimeFailure("CHILD_LIMIT", "canonical owners retain all configured slots")
+    payload = {"id": request["attemptId"], "task_id": task["id"], "worker": request["ownerSessionId"],
+               "host": f"copilot-app-root:{root['clientId']}", "read_only": dispatch["read_only"]}
+    if dispatch["read_only"]:
+        payload["purpose"] = dispatch["purpose"]
+        payload["criteria"] = dispatch["criteria"]
+    else:
+        payload["consumed"] = task["consumed_outputs"]
+    command = {"project_id": state["project_id"], "expected_revision": state["revision"],
+               "command_id": request["commandId"], "operation": "claim_task", "payload": payload}
+    store.apply(command)
+    return {"attemptId": request["attemptId"], "appOwnerId": request["ownerSessionId"],
+            "context": current, "claimRecorded": True}
+
+
 def main():
     if sys.argv[1:] == ["--help"]:
-        print("Architrave native host bridge: owned by the installed Copilot extension's joined tasks RPC.")
+        print("Architrave native host bridge: owned by the installed extension's joined SDK/native App pipeline.")
         print("This private per-invocation pipe is not a worker CLI or result importer. No host: NATIVE_HOST_REQUIRED.")
         return 0
     ticket = None
@@ -684,6 +777,14 @@ def main():
     admission_started = False
     try:
         request = receive()
+        if request.get("action", "").startswith("app-"):
+            try:
+                emit({"status": "ok", "result": selected_lifecycle_action(request)})
+                return 0
+            except (StateError, RuntimeFailure) as error:
+                emit({"status": "failed", "error": {"code": error.code, "message": str(error)},
+                      "claimMade": False if request["action"] == "app-claim" else None})
+                return 2
         store = RunStore(request["repo"])
         action = request["action"]
         run_id = request["runId"]
@@ -709,6 +810,8 @@ def main():
             }})
             return 0
         if action == "incremental-ready":
+            if (store.repository / ".architrave" / "state.yaml").exists():
+                raise RuntimeFailure("LIFECYCLE_SELECTED", "registered native Run cannot replenish selected lifecycle work")
             if (request.get("objectiveVersion") is not None and
                     store.load(run_id)["objective"]["version"] != request["objectiveVersion"]):
                 raise RuntimeFailure("OBJECTIVE_SUPERSEDED", "registered native Run objective changed; rearm explicitly")

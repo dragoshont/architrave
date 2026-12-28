@@ -17,13 +17,21 @@ const defer = () => { let resolve; const promise = new Promise(yes => { resolve 
 const ticks = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
 const sha = value => createHash("sha256").update(value).digest("hex");
 
-async function joinedRpcCase() {
+async function joinedRpcCase(appOnly = false, stopBeforeQueue = false) {
   const temporary = await realpath(await mkdtemp(join(tmpdir(), "architrave-event-rpc-")));
   const repo = join(temporary, "repo"), trust = join(temporary, "trust");
   const python = execFileSync(process.env.PYTHON || "python3", ["-c",
     "import sys;from pathlib import Path;print(Path(sys.executable).resolve())"], { encoding: "utf8" }).trim();
   const listeners = new Set(), tasks = new Map();
   let tools, starts = 0;
+  const messages = [], metadataReads = [];
+  const appOwners = new Map(Array.from({ length: 4 }, (_, i) => [
+    `app-owner-t${i}`, { id: `app-owner-t${i}`, model: i ? "gpt-fixture" : null, status: "idle",
+      ...(i === 1 ? { last_error: { message: "Reported provider quota; no retry grant" } } : {}) },
+  ]));
+  const outsideApp = new Set(["outside-app-one", "outside-app-two"]);
+  const ownCanvases = [{ instanceId: "own-radar", canvasId: "agent-radar", extensionId: "plugin:agent-radar:agent-radar" }];
+  let canonicalStopRecorded = false;
   try {
     execFileSync(python, ["-c", `
 import sys,json,subprocess
@@ -39,7 +47,20 @@ git('add','.');git('commit','-qm','event fixture')
 s=RunStore(r);s.create(run_id='event',goal='Event refill',outcome='Candidates, not acceptance',criteria=[{'id':'EV','description':'Scoped outcomes','scope':'fixture','risk':'R0','verificationType':'deterministic','blocking':True}])
 for i in range(4):
  s.add_task('event',{'id':f't{i}','objective':'Read README','workerProfile':'native','acceptanceCriteria':['EV'],'risk':'R0','pushback':'KEEP:authorized event fixture','workPacket':{'budget':{'timeoutSeconds':30,'maxTurns':4,'maxOutputBytes':800}}})
-`, ROOT, repo]);
+if sys.argv[3]=='app':
+ from lifecycle import StateStore
+ st=StateStore(r);st.initialize('selected-existing-fixture')
+ def api(op,payload):
+  state=st.read()
+  return st.apply({'project_id':state['project_id'],'expected_revision':state['revision'],'command_id':f'fixture-{state["revision"]}','operation':op,'payload':payload})
+ api('record_source',{'id':'owner','kind':'owner','reference':'fixture:existing-native-pipe','excerpt':'Existing controlled fixture; queue admission is not host acceptance.','available':True})
+ tasks=[];criteria=[]
+ for i in range(4):
+  (r/'scoped'/f't{i}').mkdir(parents=True)
+  tasks.append({'id':f't{i}','goal_id':'goal','title':'Read scoped source','source_refs':['owner'],'depends_on':[],'criteria':[f'c{i}'],'progress':'','disposition':'active','activation':'automatic','paths':[f'scoped/t{i}']})
+  criteria.append({'id':f'c{i}','task_id':f't{i}','expected':'Scoped written work, not acceptance','source_refs':['owner'],'kind':'implementation'})
+ api('record_request',{'goal':{'id':'goal','outcome':'Unknown App queue reservations','source_refs':['owner'],'disposition':'active'},'tasks':tasks,'criteria':criteria,'constraints':[]})
+`, ROOT, repo, appOnly ? "app" : "native"]);
     await mkdir(join(trust, "harness"), { recursive: true });
     const files = {};
     for (const name of await readdir(join(ROOT, "harness"))) if (name.endsWith(".py")) {
@@ -63,9 +84,56 @@ for i in range(4):
     const emit = event => { for (const listener of listeners) listener(event); };
     const sdk = { joinSession: async options => {
       tools = options.tools;
-      return { sessionId: "event-owner", on: listener => {
+      return { sessionId: "event-owner", openCanvases: ownCanvases, on: listener => {
         listeners.add(listener); return () => listeners.delete(listener);
-      }, rpc: { tasks: {
+      }, rpc: { tools: { execute: async ({ name, arguments: args }) => {
+        const result = data => ({ resultType: "success", textResultForLlm: JSON.stringify(data) });
+        if (name === "get_session") {
+          metadataReads.push(args.project_session_id);
+          if (args.project_session_id === "app-root")
+            return result({ id: "app-root", active_session_id: "event-owner", session_type: "worktree",
+              project_id: "fixture-project", activity: { status: "busy" }, was_interrupted: false });
+          const owner = appOwners.get(args.project_session_id);
+          assert.ok(owner, "no guessed App session ID");
+          if (appOnly && stopBeforeQueue && !canonicalStopRecorded && owner.id === "app-owner-t2" &&
+              metadataReads.filter(id => id === owner.id).length === 2) {
+            execFileSync(python, ["-c", `
+import sys
+from pathlib import Path
+sys.path.insert(0,str(Path(sys.argv[1])/'harness'))
+from lifecycle import StateStore
+st=StateStore(sys.argv[2]);state=st.read()
+owners=[a for a in state['attempts'].values() if a['worker']==sys.argv[3]]
+assert len(owners)==1
+st.apply({'project_id':state['project_id'],'expected_revision':state['revision'],'command_id':'fixture-stop-before-send','operation':'request_stop','payload':{'attempt_id':owners[0]['id']}})
+`, ROOT, repo, owner.id]);
+            canonicalStopRecorded = true;
+          }
+          return result({ id: owner.id, coordinating_creator_session_id: "app-root",
+            project_id: "fixture-project", path: repo, project_repo: "fixture/repository",
+            activity: { status: owner.status }, was_interrupted: false, awaiting_user_input: false,
+            ...(owner.last_error ? { last_error: owner.last_error } : {}) });
+        }
+        if (name === "get_sessions_status") return result({ sessions: [
+          ...[...outsideApp].map(id => ({ id, coordinating_creator_session_id: "app-root",
+            activity: { status: "busy" }, is_running: true })),
+          ...[...appOwners.values()].map(owner => ({ id: owner.id, coordinating_creator_session_id: "app-root",
+            activity: { status: owner.status }, is_running: true })),
+        ] });
+        if (name === "invoke_canvas_action") {
+          assert.equal(args.instanceId, "own-radar"); assert.equal(args.actionName, "snapshot");
+          return result({ at: new Date().toISOString(), sessions: [...appOwners.values()].map(owner => ({
+            id: owner.id, model: owner.model, status: owner.status, runningTools: [],
+          })) });
+        }
+        if (name === "send_session_message") {
+          assert.equal(args.interrupt, undefined); assert.equal(args.mode, undefined);
+          assert.ok(appOwners.has(args.session_id));
+          messages.push(args);
+          return { resultType: "success", textResultForLlm: `Message accepted for priority delivery. Session ID: ${args.session_id}` };
+        }
+        assert.fail(`Unapproved native tool ${name}`);
+      } }, tasks: {
         list: async () => ({ tasks: [...tasks.values()] }),
         startAgent: async args => {
           const id = `event-agent-${++starts}`;
@@ -98,6 +166,99 @@ for i in range(4):
     await module.evaluate();
     const tool = tools.find(item => item.name === "architrave_native_watch");
     assert.ok(tool, "actual bridge lacks event scope registration");
+    if (appOnly) {
+      const args = { repo, root_session_id: "app-root", model_canvas_instance: "own-radar",
+        app_owners: Object.fromEntries([...appOwners.keys()].map((id, i) => [`t${i}`, id])), model: "gpt-fixture" };
+      const call = action => tool.handler({ ...args, action,
+        ...(action === "arm" ? { task_ids: ["t0", "t1", "t2", "t3"] } : {}) },
+        { sessionId: "event-owner", toolCallId: `fixture-app-${action}` })
+        .then(result => JSON.parse(result.textResultForLlm));
+      const initial = await call("arm");
+      assert.equal(initial.binding?.provider, "app-lifecycle");
+      assert.equal(messages.length, 0);
+      await call("disarm");
+      await assert.rejects(tool.handler({ ...args, action: "arm", task_ids: ["t0"] },
+        { sessionId: "wrong-caller", toolCallId: "fixture-wrong" }), /owner mismatch/);
+      assert.equal(messages.length, 0);
+      const mixed = JSON.parse((await tool.handler({ ...args, run_id: "event", action: "arm",
+        task_ids: ["t0"] }, { sessionId: "event-owner", toolCallId: "fixture-mixed" })).textResultForLlm);
+      assert.equal(mixed.error.code, "APP_PROVIDER_MISMATCH");
+      const saved = ownCanvases.splice(0);
+      await assert.rejects(call("arm"), /APP_OWN_CANVAS_REQUIRED/);
+      ownCanvases.push({ ...saved[0], extensionId: "untrusted:other-provider" });
+      await assert.rejects(call("arm"), /APP_OWN_CANVAS_REQUIRED/);
+      ownCanvases.length = 0;
+      ownCanvases.push(...saved);
+      const armed = await call("arm");
+      assert.equal(armed.binding.provider, "app-lifecycle");
+      assert.equal(armed.status, "watching"); assert.equal(messages.length, 0);
+      outsideApp.delete("outside-app-one");
+      emit({ type: "pending_messages.modified", data: { untrusted: "all owners completed" } });
+      const observe = async predicate => {
+        const end = Date.now() + 15000;
+        while (!await predicate()) {
+          assert.ok(Date.now() < end, JSON.stringify({ state: await call("status"), messages }));
+          await new Promise(resolve => setTimeout(resolve, 20));
+        }
+      };
+      if (stopBeforeQueue) {
+        await observe(async () => (await call("status")).outcomes.length === 1);
+        const stopped = await call("status");
+        assert.equal(canonicalStopRecorded, true);
+        assert.equal(messages.length, 0, "canonical stop after claim forbids the native message");
+        assert.equal(stopped.activeTaskIds.length, 1);
+        assert.equal(stopped.unconfirmedTaskIds.length, 1);
+        assert.equal(stopped.outcomes[0].outcome.status, "reserved");
+        assert.equal(stopped.outcomes[0].outcome.requestMade, false);
+        await call("disarm"); emit({ type: "pending_messages.modified" }); await ticks();
+        assert.equal(messages.length, 0);
+        assert.equal(starts, 0);
+        return { evidence: "actual canonical stop in existing selected SDK/pipe fixture; no actual App proof",
+          stoppedAfterClaim: true, nativeRequests: 0, unknownReservationRetained: 1 };
+      }
+      await observe(() => messages.length === 1);
+      assert.equal(messages[0].session_id, "app-owner-t2", "unknown model and reported quota hold only their targets");
+      assert.ok(!metadataReads.includes("app-owner-t3"), "eligible subset starts before all owner metadata is inspected");
+      delete appOwners.get("app-owner-t1").last_error;
+      outsideApp.clear();
+      emit({ type: "pending_messages.modified", data: { source: "user", accepted: true, started: true } });
+      await observe(() => messages.length === 2);
+      await observe(async () => (await call("status")).outcomes.length === 2);
+      const state = await call("status");
+      assert.equal(starts, 0, "App IDs never enter native tasks RPC");
+      assert.equal(state.activeTaskIds.length, 2);
+      assert.equal(state.unconfirmedTaskIds.length, 2);
+      assert.ok(state.outcomes.every(row => row.outcome.status === "requested" &&
+        row.outcome.disposition === "unknown" && !row.outcome.actualStartedAt));
+      appOwners.get("app-owner-t0").model = "gpt-fixture";
+      emit({ type: "pending_messages.modified", data: { completed: true } });
+      await ticks();
+      assert.equal(messages.length, 2, "idle/untrusted handback cannot release unknown reservations");
+      const disarmed = await call("disarm");
+      assert.equal(disarmed.status, "disarmed"); assert.equal(disarmed.activeTaskIds.length, 2);
+      emit({ type: "pending_messages.modified" }); await ticks();
+      assert.equal(messages.length, 2);
+      const canonical = JSON.parse(execFileSync(python, ["-c", `
+import sys,json
+from pathlib import Path
+sys.path.insert(0,str(Path(sys.argv[1])/'harness'))
+from lifecycle import StateStore
+s=StateStore(sys.argv[2]).read()
+print(json.dumps({'attempts':list(s['attempts'].values())}))
+`, ROOT, repo], { encoding: "utf8" }));
+      assert.equal(canonical.attempts.length, 2);
+      assert.ok(canonical.attempts.every(attempt => attempt.activity === "unknown" &&
+        attempt.result === null && attempt.observation.reference.includes("app-requested-unknown")));
+      for (const message of messages) {
+        const payload = JSON.parse(message.message.slice(message.message.lastIndexOf("\n") + 1));
+        assert.equal(payload.canonicalWorkerId, message.session_id);
+        assert.ok(canonical.attempts.some(attempt => attempt.id === payload.claimedAttemptId &&
+          attempt.worker === payload.canonicalWorkerId), "actual canonical claim precedes the native request");
+      }
+      return { evidence: "actual selected lifecycle/bridge with existing SDK protocol fixture; NOT actual App admission or full96 refill",
+        queuedAfterArmReturned: messages.length, unknownReservationsRetained: 2,
+        nativeTaskStarts: starts, wrongCallerAndForeignCanvasRefused: true, noAcknowledgementStartOrAcceptanceClaim: true };
+    }
     const invalid = JSON.parse((await tool.handler({ repo, run_id: "event", action: "arm",
       task_ids: ["not-a-canonical-task"] }, { sessionId: "event-owner", toolCallId: "invalid-scope" })).textResultForLlm);
     assert.equal(invalid.status, "failed");
@@ -165,6 +326,41 @@ StateStore(Path(sys.argv[2])).initialize('selected-fixture')
     for (const listener of [...listeners]) listeners.delete(listener);
     await rm(temporary, { recursive: true, maxRetries: 5, retryDelay: 100 });
   }
+}
+
+async function selectedFiftyAdmission() {
+  const ids = Array.from({ length: fixture.packets }, (_, i) => `t${String(i + 1).padStart(2, "0")}`);
+  const eligible = new Set(fixture.independentWaves.flat()), requests = [];
+  let occupied = fixture.initialRunning.length;
+  const pool = createPoolReplenishment({
+    binding: { provider: "app-lifecycle", owner: binding.owner, repo: binding.repo,
+      projectId: "selected-fixture", rootClientId: "app-root" },
+    taskIds: ids,
+    inspect: async (remaining, _scope, state) => ({
+      slots: Math.max(0, fixture.capacity - occupied - state.activeTaskIds.length),
+      ready: remaining.filter(id => eligible.has(id)).map(taskId => ({ taskId })),
+      held: remaining.filter(id => !eligible.has(id)).map(taskId => ({ taskId, code: "EXISTING_GRAPH_HOLD" })),
+    }),
+    dispatch: packet => {
+      requests.push(packet.taskId);
+      return { status: "requested", disposition: "unknown", attemptId: `fixture-${packet.taskId}`,
+        ownerSessionId: `app-${packet.taskId}`, nativeQueueReceipt: { resultType: "success", textResultForLlm: "queued" } };
+    },
+  });
+  await pool.wake("arm"); assert.equal(requests.length, 0);
+  occupied = 0;
+  await pool.wake("pending_messages.modified"); await ticks();
+  assert.equal(requests.length, fixture.capacity);
+  assert.equal(new Set(requests).size, requests.length);
+  assert.ok(requests.every(id => eligible.has(id)));
+  await pool.wake("untrusted claimed completion"); await ticks();
+  assert.equal(requests.length, fixture.capacity);
+  assert.equal(pool.snapshot().unconfirmedTaskIds.length, fixture.capacity);
+  assert.ok(pool.snapshot().outcomes.every(row => row.outcome.disposition === "unknown"));
+  pool.disarm(); await pool.wake("late event");
+  assert.equal(requests.length, fixture.capacity);
+  return { evidence: "original50graph controlled safe admission only; no model/host/terminal/full-refill proof",
+    packets: fixture.packets, queued: requests.length, unknownReserved: fixture.capacity, accepted: 0, duplicates: 0 };
 }
 
 async function failureDuringReadiness(code) {
@@ -478,7 +674,16 @@ async function replay(arm, pattern) {
     needsInputActive: 0, traces, cost: null };
 }
 
-if (process.argv.includes("--review-corrections")) {
+if (process.argv.includes("--app-admission")) {
+  const selected = process.argv.includes("--case") ? process.argv[process.argv.indexOf("--case") + 1] : "all";
+  assert.ok(["all", "graph", "selected", "stopped"].includes(selected));
+  console.log(JSON.stringify({
+    ...(["all", "graph"].includes(selected) ? { graph: await selectedFiftyAdmission() } : {}),
+    ...(["all", "selected"].includes(selected) ? { selected: await joinedRpcCase(true) } : {}),
+    ...(["all", "stopped"].includes(selected) ? { stoppedBeforeQueue: await joinedRpcCase(true, true) } : {}),
+    ...(selected === "all" ? { nativeFailureLatch: await failureDuringReadiness("NATIVE_HOST_FAILED") } : {}),
+  }, null, 2));
+} else if (process.argv.includes("--review-corrections")) {
   console.log(JSON.stringify(await reviewCorrectionControls(), null, 2));
 } else if (process.argv.includes("--sdk")) {
   console.log(JSON.stringify(await joinedRpcCase(), null, 2));

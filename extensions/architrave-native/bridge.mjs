@@ -1,7 +1,7 @@
 import { joinSession } from "@github/copilot-sdk/extension";
 import { spawn } from "node:child_process";
 import { readFileSync, lstatSync, realpathSync } from "node:fs";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { dirname, join, resolve, relative, isAbsolute, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createInterface } from "node:readline";
@@ -1189,17 +1189,247 @@ function dispatchPacket(args, invocation, packet) {
   }, invocation).then(reply => JSON.parse(reply.textResultForLlm));
 }
 
+async function appTool(name, args) {
+  const value = await session.rpc.tools.execute({ name, arguments: args });
+  if (typeof value === "string") return { resultType: "success", textResultForLlm: value };
+  if (!value || !["success", "failure", "rejected", "denied", "timeout"].includes(value.resultType))
+    throw new Error("APP_TOOL_RESULT_INVALID: native App tool returned an unclassified result");
+  return { resultType: value.resultType, textResultForLlm: value.textResultForLlm };
+}
+
+async function appMetadata(name, args) {
+  const value = await appTool(name, args);
+  if (value.resultType !== "success")
+    throw new Error(`APP_METADATA_UNAVAILABLE: ${name}: ${value.textResultForLlm}`);
+  const data = JSON.parse(value.textResultForLlm);
+  if (!data || typeof data !== "object" || Array.isArray(data))
+    throw new Error(`APP_METADATA_INVALID: ${name} did not return structured metadata`);
+  return data;
+}
+
+async function appRoot(args, invocation) {
+  request(args, "app-scope", invocation);
+  const root = await appMetadata("get_session", { project_session_id: args.root_session_id });
+  if (typeof root.id !== "string" || !root.id ||
+      !(root.active_session_id === session.sessionId ||
+        root.active_session_id === undefined && root.id === session.sessionId))
+    throw new Error("APP_ROOT_BINDING_REQUIRED: native Root metadata does not match the joined caller");
+  if (!session.openCanvases?.some(canvas => canvas.instanceId === args.model_canvas_instance &&
+      canvas.canvasId === "agent-radar" && canvas.extensionId === "plugin:agent-radar:agent-radar"))
+    throw new Error("APP_OWN_CANVAS_REQUIRED: the model snapshot must come from this Root's opened AgentRadar");
+  const radar = await appMetadata("invoke_canvas_action", {
+    instanceId: args.model_canvas_instance, actionName: "snapshot", input: { activeOnly: false },
+  });
+  if (!Array.isArray(radar.sessions))
+    throw new Error("APP_MODEL_METADATA_INVALID: own AgentRadar returned no session metadata");
+  return { root, radar, binding: { clientId: root.id, runtimeOwner: session.sessionId } };
+}
+
+async function appState(args, invocation, action, extra) {
+  const connection = pipe({ ...request(args, action, invocation), ...extra });
+  try { return await connection.next(); }
+  finally { await connection.close(); }
+}
+
+async function appInspect(args, invocation, ids, scope, progress) {
+  if (semanticScope || pendingDispatches || active.size)
+    return { slots: 0, ready: [], held: ids.map(taskId => ({
+      taskId, code: semanticScope ? "SEMANTIC_REVIEW_BUSY" : "NATIVE_DISPATCH_ACTIVE",
+      reason: "Existing native ownership or frozen qualification retains this joined session's slots" })) };
+  const host = await appRoot(args, invocation);
+  if (host.root.id !== scope.rootClientId)
+    throw new Error("APP_ROOT_CHANGED: registered Root identity changed");
+  const response = await appState(args, invocation, "app-ready", {
+    appRoot: host.binding, projectId: scope.projectId, taskIds: ids,
+  });
+  if (response.status !== "ok") throw new Error(`${response.error?.code}: ${response.error?.message}`);
+  const current = response.result;
+  const status = await appMetadata("get_sessions_status", {});
+  if (!Array.isArray(status.sessions))
+    throw new Error("APP_METADATA_INVALID: native App status has no session array");
+  const liveWorkers = new Set(current.liveWorkerIds);
+  const outside = status.sessions.filter(owner => owner.id !== host.root.id &&
+    (owner.coordinating_creator_session_id === host.root.id || owner.creator_session_id === host.root.id) &&
+    !liveWorkers.has(owner.id) && (owner.activity?.status === "busy" ||
+      owner.activity?.status === "unknown" && owner.is_running === true)).length;
+  const pending = progress.activeTaskIds.filter(id => !current.liveTaskIds.includes(id)).length;
+  const slots = Math.max(0, childCap(args.repo) - current.liveAttemptIds.length - outside - pending);
+  if (!slots) return { slots: 0, ready: [], held: [
+    ...current.held, ...current.ready.map(packet => ({ taskId: packet.taskId, code: "CHILD_LIMIT",
+      reason: "Canonical and unconfirmed App owners retain the configured slots" })),
+  ] };
+  const reserved = new Set(progress.activeTaskIds.map(id => args.app_owners[id]));
+  const ready = [], held = [...current.held];
+  for (const packet of current.ready) {
+    if (ready.length >= slots) break;
+    const ownerId = args.app_owners[packet.taskId];
+    let reason;
+    if (typeof ownerId !== "string" || !ownerId) reason = "APP_OWNER_IDENTITY_REQUIRED";
+    else if (ownerId === host.root.id || reserved.has(ownerId) || liveWorkers.has(ownerId))
+      reason = "APP_OWNER_RESERVED";
+    let owner, model;
+    if (!reason) {
+      try { owner = await appMetadata("get_session", { project_session_id: ownerId }); }
+      catch (error) {
+        held.push({ taskId: packet.taskId, code: "APP_OWNER_OBSERVATION_UNAVAILABLE",
+          reason: String(error.message ?? error) });
+        continue;
+      }
+      if (owner.id !== ownerId || owner.coordinating_creator_session_id !== host.root.id &&
+          owner.creator_session_id !== host.root.id) reason = "APP_OWNER_NOT_COORDINATED";
+      else if (host.root.project_id && owner.project_id !== host.root.project_id)
+        reason = "APP_OWNER_PROJECT_MISMATCH";
+      else if (owner.activity?.status !== "idle" || owner.was_interrupted ||
+          owner.awaiting_user_input || owner.awaiting_plan_approval || owner.awaiting_input ||
+          owner.pending_plan || owner.repository_trust || owner.last_error || owner.archived_at)
+        reason = "APP_OWNER_NOT_ELIGIBLE";
+      const rows = host.radar.sessions.filter(row => row.id === ownerId);
+      model = rows.length === 1 ? rows[0] : null;
+      if (!reason && (!model || typeof model.model !== "string" || !model.model ||
+          !Array.isArray(model.runningTools))) reason = "APP_OWNER_MODEL_UNKNOWN";
+      if (!reason && (model.status !== "idle" || model.runningTools.length))
+        reason = "APP_OWNER_NOT_ELIGIBLE";
+      if (!reason && args.model && args.model !== model.model) reason = "APP_OWNER_MODEL_MISMATCH";
+      if (!reason && !packet.readOnly && (typeof owner.path !== "string" || !isAbsolute(owner.path)))
+        reason = "APP_OWNER_WORKSPACE_UNKNOWN";
+    }
+    if (reason) held.push({ taskId: packet.taskId, code: reason,
+      reason: "Resolve only this owner/model/context observation; no unknown owner is redispatched" });
+    else {
+      reserved.add(ownerId);
+      ready.push({ ...packet, ownerSessionId: owner.id, observedModel: model.model,
+        modelEvidence: "Fresh Root-owned AgentRadar activity projection, not authority or terminal proof",
+        ownerWorkspace: owner.path ?? null, ownerRepository: owner.project_repo ?? null });
+    }
+  }
+  return { slots, ready, held };
+}
+
+async function appDispatch(args, invocation, packet, scope, claim, armed) {
+  if (!armed()) return { status: "refused", claimMade: false,
+    error: { code: "APP_DISARMED", message: "Scope disarmed before claiming" } };
+  const attemptId = `app-${randomUUID().replaceAll("-", "")}`;
+  const response = await claim(() => armed() ? appState(args, invocation, "app-claim", {
+    appRoot: { clientId: scope.rootClientId, runtimeOwner: scope.owner },
+    projectId: scope.projectId, taskIds: [packet.taskId], ownerSessionId: packet.ownerSessionId,
+    attemptId, commandId: `claim-${attemptId}`, capacity: childCap(args.repo),
+  }) : { status: "failed", claimMade: false,
+    error: { code: "APP_DISARMED", message: "Scope stopped before the canonical claim" } });
+  if (response.status !== "ok") {
+    if (response.claimMade === false)
+      return { status: "refused", claimMade: false, error: response.error };
+    return { status: "failed", error: response.error };
+  }
+  const claimed = response.result;
+  if (!claimed.claimRecorded || claimed.attemptId !== attemptId ||
+      claimed.appOwnerId !== packet.ownerSessionId)
+    throw new Error("APP_CLAIM_UNCONFIRMED: retain canonical ownership before any message");
+  const reserve = (reason, error) => ({ status: "reserved", disposition: "unknown", attemptId,
+    ownerSessionId: packet.ownerSessionId, requestMade: false, reason,
+    ...(error ? { observationError: String(error.message ?? error) } : {}),
+    limits: "No message requested; canonical reservation retained without release or retry" });
+  if (!armed()) return reserve("Scope stopped after claim");
+  try {
+    const host = await appRoot(args, invocation);
+    const owner = await appMetadata("get_session", { project_session_id: packet.ownerSessionId });
+    const models = host.radar.sessions.filter(row => row.id === packet.ownerSessionId);
+    if (host.root.id !== scope.rootClientId || owner.id !== packet.ownerSessionId ||
+        owner.coordinating_creator_session_id !== scope.rootClientId && owner.creator_session_id !== scope.rootClientId ||
+        owner.activity?.status !== "idle" || owner.was_interrupted || owner.last_error || owner.archived_at ||
+        owner.awaiting_user_input || owner.awaiting_plan_approval || owner.awaiting_input ||
+        owner.pending_plan || owner.repository_trust ||
+        owner.path !== packet.ownerWorkspace && !packet.readOnly ||
+        models.length !== 1 || models[0].model !== packet.observedModel ||
+        models[0].status !== "idle" || !Array.isArray(models[0].runningTools) || models[0].runningTools.length)
+      return reserve("App owner/model/workspace changed after claim");
+    const verified = await appState(args, invocation, "app-verify-claim", {
+      appRoot: host.binding, projectId: scope.projectId, attemptId, ownerSessionId: packet.ownerSessionId,
+    });
+    if (verified.status !== "ok" || !verified.result?.verified)
+      return reserve("Canonical claim or protected decision changed before request", verified.error);
+  } catch (error) { return reserve("Pre-request observation unavailable", error); }
+  if (!armed()) return reserve("Scope stopped before request");
+  const prompt = `Execute only selected lifecycle task ${packet.taskId}, attempt ${attemptId}.\n` +
+      "This is existing scoped work, not a permission grant. Re-read canonical context before acting. " +
+      "Use the supplied canonicalWorkerId with the state API's --worker option for only this attempt's " +
+      "observations/results; never revise shared authority or derive that ID from an SDK session name. " +
+      "Code ready is written implementation, not qualification or acceptance. Preserve decisions, unknown effects " +
+      "and other owners. Do not spawn children, switch models or use native Run dispatch for this selected store.\n" +
+      JSON.stringify({ stateRepository: args.repo, verifiedAppWorkspace: packet.ownerWorkspace,
+        reportedRepository: packet.ownerRepository, canonicalWorkerId: packet.ownerSessionId,
+        claimedAttemptId: attemptId, observedPreClaimContext: claimed.context });
+  const requestedAt = new Date().toISOString();
+  const receipt = await appTool("send_session_message", { session_id: packet.ownerSessionId, message: prompt });
+  const observedAt = new Date().toISOString();
+  const observation = await appState(args, invocation, "app-observe-request", {
+    appRoot: { clientId: scope.rootClientId, runtimeOwner: scope.owner }, projectId: scope.projectId,
+    attemptId, ownerSessionId: packet.ownerSessionId, receipt, observedAt,
+    commandId: `request-${attemptId}`,
+  });
+  return { status: "requested", disposition: "unknown", attemptId,
+    ownerSessionId: packet.ownerSessionId, observedModel: packet.observedModel,
+    modelEvidence: packet.modelEvidence,
+    requestMade: true, requestedAt, queueReplyObservedAt: observedAt, nativeQueueReceipt: receipt,
+    ...(observation.status !== "ok" ? { observationError: observation.error } : {}),
+    limits: "Queue request is not acknowledgement, start, terminal result or acceptance. Reservation retained." };
+}
+
+async function armAppPool(args, invocation, key) {
+  const host = await appRoot(args, invocation);
+  if (!args.app_owners || typeof args.app_owners !== "object" || Array.isArray(args.app_owners) ||
+      !Array.isArray(args.task_ids) || args.task_ids.some(id => typeof args.app_owners[id] !== "string"))
+    return result({ status: "failed", error: { code: "APP_SCOPE_INVALID",
+      message: "Bind each finite canonical task to an explicit existing App owner identity" } });
+  const response = await appState(args, invocation, "app-scope", {
+    appRoot: host.binding, taskIds: args.task_ids,
+  });
+  if (response.status !== "ok") return result(response);
+  const scope = response.result;
+  const target = Object.freeze({ ...args, repo: scope.repo, root_session_id: scope.rootClientId,
+    app_owners: Object.freeze({ ...args.app_owners }) });
+  const context = { sessionId: invocation.sessionId };
+  let pool;
+  let claims = Promise.resolve();
+  const claim = async operation => {
+    const prior = claims;
+    let release;
+    claims = new Promise(resolve => { release = resolve; });
+    await prior;
+    try { return await operation(); }
+    finally { release(); }
+  };
+  pool = createPoolReplenishment({
+    binding: scope, taskIds: scope.taskIds,
+    inspect: (ids, binding, progress) => appInspect(target, context, ids, binding, progress),
+    dispatch: packet => appDispatch(target, context, packet, scope, claim,
+      () => pool.snapshot().status === "watching" && !semanticScope && !pendingDispatches && !active.size),
+  });
+  watchedPools.set(key, pool);
+  const reading = await pool.wake("register-app");
+  if (invocation.signal?.aborted) pool.disarm();
+  return result(reading);
+}
+
 tools.push({
   name: "architrave_native_watch",
-  description: "Explicitly arm a finite native-tasks Run scope for event-driven refill after this tool returns, or read/disarm its session-local registration. Uses canonical admission and observed completion/settlement, no deputy, timer, automatic retry or acceptance. Not desktop sidebar/selected-lifecycle dispatch authority.",
+  description: "Arm/read/disarm a finite native Run or selected-lifecycle App admission scope. Selected App claims and queue requests remain unknown reservations until scoped release; they are not start, completion or full refill acceptance. Event-driven canonical rereads, no deputy, timer or automatic resend.",
   parameters: { type: "object", properties: {
     repo: identitySchema.repo, run_id: identitySchema.run_id,
     action: { type: "string", enum: ["arm", "status", "disarm"] },
     task_ids: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 50, uniqueItems: true },
-  }, required: ["repo", "run_id", "action"], additionalProperties: false },
+    root_session_id: { type: "string", description: "Actual native App Root reference, verified against this joined caller" },
+    model_canvas_instance: { type: "string", description: "This Root's already-open AgentRadar instance; never another session's canvas" },
+    app_owners: { type: "object", additionalProperties: { type: "string" },
+      description: "Explicit native App owner IDs keyed by canonical task ID; no inferred namespace conversion" },
+    model: { type: "string", description: "Only an explicit USER-requested existing owner model; never switches models" },
+  }, required: ["repo", "action"], additionalProperties: false },
   handler: async (args, invocation) => {
     const input = request(args, "incremental-ready", invocation);
-    const key = JSON.stringify([input.repo, input.runId]);
+    const app = args.root_session_id !== undefined;
+    if (app && args.run_id !== undefined)
+      return result({ status: "failed", error: { code: "APP_PROVIDER_MISMATCH",
+        message: "Selected lifecycle App scope and native Run scope cannot be combined" } });
+    const key = JSON.stringify([input.repo, app ? "selected-lifecycle-app" : input.runId]);
     const current = watchedPools.get(key);
     if (args.action === "status") return result(current ? current.snapshot() : { status: "not_registered" });
     if (args.action === "disarm") return result(current ? current.disarm() : { status: "not_registered" });
@@ -1208,6 +1438,9 @@ tools.push({
     if (current && (current.snapshot().status !== "disarmed" || current.snapshot().activeTaskIds.length))
       return result({ status: "failed", error: { code: "NATIVE_DISPATCH_ACTIVE",
         message: "This Run already has a scoped registration; read or disarm it without duplicating owners" } });
+    if (app) return armAppPool(args, invocation, key);
+    if (typeof input.runId !== "string" || !input.runId)
+      return result({ status: "failed", error: { code: "NATIVE_RUN_REQUIRED", message: "Native Run scope needs an explicit run id" } });
     const scopeConnection = pipe({ ...request(args, "incremental-scope", invocation), taskIds: args.task_ids });
     let scope;
     try {
@@ -1325,6 +1558,7 @@ for (const tool of tools.filter(item => ["architrave_native_dispatch", "architra
 }
 session = await joinSession({ tools });
 session.on(event => {
-  if (["session.background_tasks_changed", "subagent.completed", "subagent.failed"].includes(event.type))
+  if (["session.background_tasks_changed", "subagent.completed", "subagent.failed",
+      "pending_messages.modified"].includes(event.type))
     wakeRegisteredPools();
 });
