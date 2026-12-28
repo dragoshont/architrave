@@ -18,10 +18,14 @@ const ticks = async () => { for (let i = 0; i < 8; i++) await Promise.resolve();
 const sha = value => createHash("sha256").update(value).digest("hex");
 
 async function joinedRpcCase(appOnly = false, stopBeforeQueue = false, correction = null) {
-  const agentRoot = correction?.startsWith("agent-root-");
+  const metadataTransport = correction?.startsWith("metadata-transport-");
+  const agentRoot = correction?.startsWith("agent-root-") || metadataTransport;
   const joinedOwner = agentRoot ? "app-root" : "event-owner";
   const toolRoute = correction?.startsWith("tool-route-");
   const canvasEnvelope = correction?.startsWith("canvas-envelope-");
+  const metadataTarget = correction?.includes("-repositories-") ? "list_repositories" : "get_sessions_status";
+  const metadataMode = metadataTransport ? correction.replace(/^metadata-transport-(repositories|status)-/, "") : null;
+  let transportSeen;
   const executedNames = [];
   let metadataCalls = 0;
   const delayedQueue = correction?.startsWith("queue-delayed-");
@@ -157,6 +161,20 @@ if sys.argv[3]=='app':
           name = "get_session";
         }
         const result = data => ({ resultType: "success", textResultForLlm: JSON.stringify(data) });
+        const metadataResult = (toolName, data, text = JSON.stringify(data)) => {
+          if (!metadataTransport || toolName !== metadataTarget)
+            return { resultType: "success", textResultForLlm: text };
+          const offloaded = "Output too large to read at once. Saved to: /unread/fixture-sensitive-spill";
+          transportSeen = { toolName, mode: metadataMode, completeTextBytes: Buffer.byteLength(text) };
+          if (metadataMode === "text") return { resultType: "success", textResultForLlm: text };
+          if (metadataMode === "offloaded")
+            return { resultType: "success", textResultForLlm: offloaded,
+              contents: [{ type: "text", text: "fixture-sensitive partial content" }] };
+          return { resultType: metadataMode === "denied" ? "denied" : "success",
+            textResultForLlm: metadataMode === "structured" ? offloaded : text,
+            structuredContent: metadataMode === "malformed" ? {} : metadataMode === "null" ? null : data,
+            ...(["denied", "outer-error"].includes(metadataMode) ? { error: "Operation denied: fixture-sensitive" } : {}) };
+        };
         if (name === "get_session") {
           if (correction === "tool-route-execute-error")
             throw Object.assign(new Error("Tool execution failed: token=fixture-sensitive payload={private:value}"),
@@ -226,15 +244,22 @@ st.apply({'project_id':state['project_id'],'expected_revision':state['revision']
             ...(owner.last_error ? { last_error: owner.last_error } : {}) });
         }
         if (name === "list_repositories") {
-          const repositories = [{ id: "fixture-project", github_repo: "fixture/repository",
+          const repositories = [{ id: "fixture-project",
+            github_repo: metadataTransport && metadataMode === "foreign" ? "foreign/repository" : "fixture/repository",
             container_kind: "repository", in_this_project: correction !== "agent-root-unselected" }];
-          return { resultType: "success", textResultForLlm:
-            `Found 1 configured container(s) (repositories, folders, or collections):\n${JSON.stringify(repositories)}` };
+          if (metadataTransport && metadataTarget === name && metadataMode === "text")
+            repositories.push(...Array.from({ length: 60 }, (_, i) => ({ id: `other-${i}`,
+              github_repo: `fixture/other-${i}`, in_this_project: false,
+              description: "fixture-sensitive registry padding ".repeat(20) })));
+          return metadataResult(name, repositories,
+            `Found ${repositories.length} configured container(s) (repositories, folders, or collections):\n${JSON.stringify(repositories)}`);
         }
         if (name === "get_sessions_status") {
           appStatusReads++;
           if (["capacity", "capacity-unknown"].includes(correction) && appStatusReads > 1) outsideApp.add("outside-app-two");
-          return result({ sessions: [
+          return metadataResult(name, { summary: { note: metadataTransport && metadataTarget === name &&
+            metadataMode === "text" ? "fixture-sensitive summary padding ".repeat(1000) : "" },
+            scope: "project", coordinator_session_id: "app-root", sessions: [
           ...(agentRoot ? [{ id: "app-target", coordinating_creator_session_id: "app-root",
             activity: { status: "busy" }, is_running: true }] : []),
           ...[...outsideApp].map(id => ({ id, coordinating_creator_session_id: "app-root",
@@ -340,7 +365,7 @@ st.apply({'project_id':state['project_id'],'expected_revision':state['revision']
         { sessionId: joinedOwner, toolCallId: `fixture-app-${action}` })
         .then(result => {
           const value = JSON.parse(result.textResultForLlm);
-          if (!toolRoute && !canvasEnvelope && value.error?.details?.boundary === "app-watch")
+          if (!toolRoute && !canvasEnvelope && !metadataTransport && value.error?.details?.boundary === "app-watch")
             throw new Error(`${value.error.code}: ${value.error.message} ${value.error.details.route?.cause?.message || ""}`);
           return value;
         });
@@ -359,6 +384,40 @@ from lifecycle import StateStore
 s=StateStore(sys.argv[2]).read()
 print(json.dumps({'attempts':list(s['attempts'].values())}))
 `, ROOT, stateRepo], { encoding: "utf8" }));
+        if (metadataTransport) {
+          const armed = await call("arm");
+          if (metadataMode === "foreign") {
+            assert.equal(armed.error.code, "APP_TARGET_NOT_SELECTED");
+            assert.equal(armed.error.details.admission, "not_requested");
+            assert.equal(messages.length, 0); assert.equal(canonical().attempts.length, 0);
+            return { correction, requests: 0, claims: 0, error: armed.error };
+          }
+          if (["structured", "text"].includes(metadataMode)) {
+            assert.equal(armed.error, undefined, JSON.stringify(armed));
+            await observe(() => messages.length === 2);
+            assert.equal(canonical().attempts.length, 2);
+            if (metadataMode === "text") assert.ok(transportSeen.completeTextBytes > 20 * 1024);
+            await call("disarm");
+            return { correction, requests: 2, claims: 2, transportSeen };
+          }
+          assert.ok(["failed", "held"].includes(armed.status), JSON.stringify(armed));
+          assert.equal(armed.error.code, ["denied", "outer-error"].includes(metadataMode) ?
+            "APP_METADATA_UNAVAILABLE" : "APP_METADATA_INVALID");
+          assert.equal(armed.error.details.admission, "not_requested");
+          const route = armed.error.details.route;
+          assert.equal(route.requestedName, metadataTarget);
+          assert.ok(route.format, "unavailable original data needs bounded canonical-format facts");
+          assert.equal(route.format.structuredContent.present, metadataMode !== "offloaded");
+          if (metadataMode === "offloaded") {
+            assert.equal(route.format.contents.type, "array");
+            assert.equal(route.format.contents.count, 1);
+            assert.equal(route.format.overflowCategory, "recognized_model_offload_notice");
+          }
+          assert.equal(messages.length, 0); assert.equal(canonical().attempts.length, 0);
+          assert.equal(JSON.stringify(armed).includes("fixture-sensitive"), false);
+          if (armed.status === "held") await call("disarm");
+          return { correction, requests: 0, claims: 0, error: armed.error };
+        }
         if (canvasEnvelope) {
           const armed = await call("arm");
           if (correction === "canvas-envelope-valid") {
@@ -1183,7 +1242,7 @@ if (process.argv.includes("--safe-admission-corrections")) {
   const selected = process.argv.includes("--case") ? process.argv[process.argv.indexOf("--case") + 1] : "all";
   assert.ok(["all", "target", "coordinator", "queue", "capacity", "pool-queue",
     "delayed-queue", "outer-queue", "agent-root", "agent-root-positive",
-    "agent-root-source-changed", "root-capacity", "tool-route", "canvas-envelope"].includes(selected));
+    "agent-root-source-changed", "root-capacity", "tool-route", "canvas-envelope", "metadata-transport"].includes(selected));
   const cases = [
     ...(["all", "target"].includes(selected) ?
       ["wrong-target", "wrong-workspace", "unknown-target", "isolated", "root-files", "source-changed"] : []),
@@ -1200,6 +1259,9 @@ if (process.argv.includes("--safe-admission-corrections")) {
     ...(selected === "canvas-envelope" ? ["canvas-envelope-valid", "canvas-envelope-missing",
       "canvas-envelope-null", "canvas-envelope-array", "canvas-envelope-no-sessions",
       "canvas-envelope-sessions-map"] : []),
+    ...(selected === "metadata-transport" ? [...["repositories", "status"].flatMap(tool =>
+      ["structured", "text", "malformed", "null", "denied", "outer-error", "offloaded"]
+        .map(mode => `metadata-transport-${tool}-${mode}`)), "metadata-transport-repositories-foreign"] : []),
     ...(selected === "delayed-queue" ?
       ["queue-delayed-denied", "queue-delayed-transport", "queue-success", "queue-local"] : []),
     ...(selected === "agent-root-positive" ? ["agent-root-positive"] : []),

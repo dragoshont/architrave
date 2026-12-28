@@ -671,6 +671,17 @@ status response projects only relevant offered names, non-MCP/MCP classification
 deferred flags and recognized input-key names, not descriptions or definitions.
 Metadata inspection is caller-local, not proof of another Root's tool set.
 
+Metadata normalization checks the canonical outer success/error before consuming
+data. Present `structuredContent` is authoritative and must match the tool's
+expected shape; malformed structured data never falls back to text. Without that
+field, complete ordinary text remains supported, including the existing
+repository-list header and JSON array, or a status object with a `sessions` array.
+There is no 20-KiB rejection threshold. Unavailable or malformed original data
+reports only field presence/types, text byte length, content-block count and any
+recognized model-offload category; this is not proof of the live failure's cause.
+The adapter never reads spill files, stitches content blocks, changes large-output
+settings or guesses additional envelopes.
+
 App watch failures retain the method, requested/resolved name when known, joined
 caller, SDK code and redacted cause. A native invocation ID is not a receiver
 message ID or terminal proof. Pre-registration failure reports no App claim or

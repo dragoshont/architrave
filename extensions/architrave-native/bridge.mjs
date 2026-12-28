@@ -1245,6 +1245,21 @@ async function appToolStatus() {
   }
 }
 
+function appMetadataFormat(value, selectedSource = "not_selected") {
+  const type = field => field === null ? "null" : Array.isArray(field) ? "array" : typeof field;
+  const present = key => Object.prototype.hasOwnProperty.call(value ?? {}, key);
+  const text = value?.textResultForLlm;
+  return {
+    selectedSource,
+    textResultForLlm: { type: type(text), bytes: typeof text === "string" ? Buffer.byteLength(text, "utf8") : null },
+    structuredContent: { present: present("structuredContent"), type: type(value?.structuredContent) },
+    contents: { present: present("contents"), type: type(value?.contents),
+      ...(Array.isArray(value?.contents) ? { count: value.contents.length } : {}) },
+    overflowCategory: typeof text === "string" && /^Output too large to read at once\b/.test(text) ?
+      "recognized_model_offload_notice" : "not_identified",
+  };
+}
+
 async function appTool(name, args) {
   const metadata = await appToolBindings(name);
   const matches = metadata.bindings.filter(row => !row.mcp &&
@@ -1268,7 +1283,7 @@ async function appTool(name, args) {
   if (!value || !["success", "failure", "rejected", "denied", "timeout"].includes(value.resultType) ||
       typeof value.textResultForLlm !== "string")
     throw appRouteFailure("APP_TOOL_RESULT_INVALID", method, name, { code: "INVALID_RESULT" },
-      { resolvedName, toolCallId, toolExecution: "unknown" });
+      { resolvedName, toolCallId, toolExecution: "unknown", format: appMetadataFormat(value) });
   return value;
 }
 
@@ -1277,25 +1292,31 @@ async function appMetadata(name, args) {
   if (value.resultType !== "success" || value.error)
     throw appRouteFailure("APP_METADATA_UNAVAILABLE", "session.rpc.tools.execute", name,
       { code: value.resultType.toUpperCase(), message: value.error },
-      { resultType: value.resultType, toolExecution: "returned" });
-  const text = name === "list_repositories" ? value.textResultForLlm.replace(
-    /^Found \d+ configured container\(s\) \(repositories, folders, or collections\):\s*/, "") :
-    value.textResultForLlm;
+      { resultType: value.resultType, toolExecution: "returned", format: appMetadataFormat(value) });
+  const structured = Object.prototype.hasOwnProperty.call(value, "structuredContent");
+  const format = appMetadataFormat(value, structured ? "structuredContent" : "textResultForLlm");
   let data;
-  try { data = JSON.parse(text); }
-  catch (cause) {
-    throw appRouteFailure("APP_METADATA_INVALID", "session.rpc.tools.execute", name, cause,
-      { resultType: value.resultType, toolExecution: "returned" });
+  if (structured) data = value.structuredContent;
+  else {
+    const text = name === "list_repositories" ? value.textResultForLlm.replace(
+      /^Found \d+ configured container\(s\) \(repositories, folders, or collections\):\s*/, "") :
+      value.textResultForLlm;
+    try { data = JSON.parse(text); }
+    catch (cause) {
+      throw appRouteFailure("APP_METADATA_INVALID", "session.rpc.tools.execute", name, cause,
+        { resultType: value.resultType, toolExecution: "returned", format });
+    }
   }
+  const invalid = code => appRouteFailure("APP_METADATA_INVALID", "session.rpc.tools.execute", name,
+    { code }, { resultType: value.resultType, toolExecution: "returned", format });
   if (name === "list_repositories") {
-    if (!Array.isArray(data))
-      throw appRouteFailure("APP_METADATA_INVALID", "session.rpc.tools.execute", name,
-        { code: "INVALID_REPOSITORY_METADATA" });
+    if (!Array.isArray(data)) throw invalid("INVALID_REPOSITORY_METADATA");
     return data;
   }
   if (!data || typeof data !== "object" || Array.isArray(data))
-    throw appRouteFailure("APP_METADATA_INVALID", "session.rpc.tools.execute", name,
-      { code: "INVALID_OBJECT_METADATA" });
+    throw invalid("INVALID_OBJECT_METADATA");
+  if (name === "get_sessions_status" && !Array.isArray(data.sessions))
+    throw invalid("INVALID_STATUS_METADATA");
   return data;
 }
 
