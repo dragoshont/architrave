@@ -1470,6 +1470,7 @@ class NativeHostTests(unittest.TestCase):
     def test_dispatch_prompt_binds_the_admitted_baseline_revision(self):
         import inspect
         import native_host
+        from problem_management import DEFAULT_GUIDANCE
         from worker_adapters import render_prompt
         with mock.patch.object(native_host, "render_prompt", lambda packet, *, baseline_revision=None: ""):
             self.assertEqual({"baseline_revision": "abc"}, native_host.baseline_argument("abc"))
@@ -1482,8 +1483,10 @@ class NativeHostTests(unittest.TestCase):
                               check=True).stdout.strip()
         code, frames = self.native_dispatch(run_id, "component-a", "done")
         self.assertEqual(0, code, frames)
-        self.assertIn(head, frames[0]["prompt"])
-        self.assertNotIn("unknown", frames[0]["prompt"])
+        baseline_lines = [line for line in frames[0]["prompt"].splitlines()
+                          if line.startswith("Baseline revision: ")]
+        self.assertEqual([f"Baseline revision: {head}"], baseline_lines)
+        self.assertIn(DEFAULT_GUIDANCE, frames[0]["prompt"])
 
     def test_routed_attempt_lifecycle_holds_cancelled_conflicting_and_frees_owner(self):
         run_id = self.ownership_run()
