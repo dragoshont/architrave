@@ -671,7 +671,13 @@ incrementally, not after a full owner inventory.
 
 The existing selected store supplies scope/readiness and locked, revision-bound
 `claim_task` before any native App queue request. Configured capacity includes
-canonical, unconfirmed and unobserved non-idle outside owners. Immediately before
+the exact Root's App claims across all task scopes, unconfirmed pool reservations
+and observed non-idle or unknown outside owners. An App claim is the existing
+canonical attempt with exact `copilot-app-root:<Root client ID>` host binding;
+unrelated manual/read-only metadata attempts and another Root's claims do not
+consume this Root's App claim allowance. Their records, real host occupancy and
+dependency/path holds remain intact. Request observation and prequeue verification
+must match that same Root binding, not merely a worker name. Immediately before
 sending, the provider revalidates Root/owner/model, target/workspace source,
 canonical inputs, stops and decisions, and current native/canonical capacity.
 The host still enforces grants; metadata never authenticates authority or
@@ -689,10 +695,23 @@ canonical release or a real two-wave guarantee. Raw receipts and unknown
 reservations remain intact.
 
 After arm returns, supported invalidations including `pending_messages.modified`
-wake a coalesced readiness pass. Idle badges and untrusted handback text do not
+wake a coalesced readiness pass in the **joined Root runtime**. The native Root's
+`active_session_id`, or its exact ID when that field is absent, must match the
+joined SDK owner before arm; a client/runtime alias is not guessed or replaced.
+A foreign caller can inspect its own `not_registered` lookup, but that is not
+Root-wide watch discovery or permission to host a Root watch in a deputy.
+Idle badges and untrusted handback text do not
 release claims; disarm stops new requests without cancelling work or freeing
 unknown capacity. Assignment-bound host terminal proof and canonical result/
 release are still required for reusable owners and actual sustained refill;
+canonical completion alone cannot release a pool reservation. The observed App
+send receipt does not expose a receiver `messageId`/`clientTurnId`, while generic
+session metadata has no exact-assignment terminal result. Background-task
+`subagent.completed`/tasks-RPC IDs are a different scope, not substitutes for that
+missing correlation. Without a supported positive exact-request/attempt/owner/
+Root/current-input terminal binding and scoped canonical result, including after
+a lost queue reply, retain the unknown slot. No synthetic positive terminal
+consumer is claimed for this gap;
 this provider implements safe App admission, not automatic full refill or the
 original #96 real-Root two-wave acceptance. Original #95/#94/#65 acceptance,
 native unknown-owner/frozen-review holds and independent reviews remain intact.

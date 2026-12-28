@@ -722,8 +722,10 @@ def app_target_binding(store: StateStore, state: dict, root: dict, workspace: ob
     return binding
 
 
-def selected_live_owners(state: dict) -> dict:
-    live = [attempt for attempt in state["attempts"].values() if attempt["activity"] not in LIFECYCLE_TERMINAL]
+def selected_live_owners(state: dict, root_client_id: str) -> dict:
+    live = [attempt for attempt in state["attempts"].values()
+            if attempt["host"] == f"copilot-app-root:{root_client_id}"
+            and attempt["activity"] not in LIFECYCLE_TERMINAL]
     return {"liveAttemptIds": [attempt["id"] for attempt in live],
             "liveTaskIds": [attempt["task_id"] for attempt in live],
             "liveWorkerIds": [attempt["worker"] for attempt in live]}
@@ -754,6 +756,7 @@ def selected_lifecycle_action(request: dict) -> dict:
     if action == "app-verify-claim":
         attempt = state["attempts"].get(request["attemptId"])
         if (not attempt or attempt["worker"] != request["ownerSessionId"]
+                or attempt["host"] != f"copilot-app-root:{root['clientId']}"
                 or attempt["activity"] in LIFECYCLE_TERMINAL or attempt["stop"] != "none"
                 or attempt_applicability(state, attempt) != "current"):
             raise RuntimeFailure("APP_CLAIM_CHANGED", "canonical owner, stop or claim inputs changed; retain reservation")
@@ -764,11 +767,13 @@ def selected_lifecycle_action(request: dict) -> dict:
         if blockers:
             raise RuntimeFailure("APP_CLAIM_HELD", "; ".join(blockers))
         return {"verified": True, "revision": state["revision"], "attemptId": attempt["id"],
-                **selected_live_owners(state)}
+                **selected_live_owners(state, root["clientId"])}
     if action == "app-observe-request":
         attempt_id = request["attemptId"]
         attempt = state["attempts"].get(attempt_id)
-        if not attempt or attempt["worker"] != request["ownerSessionId"] or attempt["activity"] in LIFECYCLE_TERMINAL:
+        if (not attempt or attempt["worker"] != request["ownerSessionId"]
+                or attempt["host"] != f"copilot-app-root:{root['clientId']}"
+                or attempt["activity"] in LIFECYCLE_TERMINAL):
             raise RuntimeFailure("APP_REQUEST_OWNER_CHANGED", "request receipt does not match a live canonical owner")
         command = {"project_id": state["project_id"], "expected_revision": state["revision"],
                    "command_id": request["commandId"], "operation": "observe_attempt",
@@ -801,7 +806,7 @@ def selected_lifecycle_action(request: dict) -> dict:
                 held.append({"taskId": task["id"], "code": "APP_CANONICAL_HELD",
                              "reason": dispatch["classification"], "holds": task["holds"]})
         return {"ready": ready, "held": held, "revision": state["revision"],
-                **selected_live_owners(state)}
+                **selected_live_owners(state, root["clientId"])}
     if action != "app-claim":
         raise RuntimeFailure("APP_SCOPE_INVALID", "unknown selected lifecycle action")
     task = current["tasks"][0]
@@ -811,7 +816,7 @@ def selected_lifecycle_action(request: dict) -> dict:
     capacity = request.get("capacity")
     if type(capacity) is not int or not 1 <= capacity <= 20:
         raise RuntimeFailure("APP_SCOPE_INVALID", "use the configured bounded worker capacity")
-    if sum(attempt["activity"] not in LIFECYCLE_TERMINAL for attempt in state["attempts"].values()) >= capacity:
+    if len(selected_live_owners(state, root["clientId"])["liveAttemptIds"]) >= capacity:
         raise RuntimeFailure("CHILD_LIMIT", "canonical owners retain all configured slots")
     payload = {"id": request["attemptId"], "task_id": task["id"], "worker": request["ownerSessionId"],
                "host": f"copilot-app-root:{root['clientId']}", "read_only": dispatch["read_only"]}

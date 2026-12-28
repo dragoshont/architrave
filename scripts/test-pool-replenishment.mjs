@@ -72,7 +72,12 @@ if sys.argv[3]=='app':
   tasks.append({'id':f't{i}','goal_id':'goal','title':'Read scoped source','source_refs':['owner'],'depends_on':[],'criteria':[f'c{i}'],'progress':'','disposition':'active','activation':'automatic','paths':[f'scoped/t{i}']})
   criteria.append({'id':f'c{i}','task_id':f't{i}','expected':'Scoped written work, not acceptance','source_refs':['owner'],'kind':'implementation'})
  api('record_request',{'goal':{'id':'goal','outcome':'Unknown App queue reservations','source_refs':['owner'],'disposition':'active'},'tasks':tasks,'criteria':criteria,'constraints':[]})
-`, ROOT, repo, appOnly ? "app" : "native", stateRepo, agentRoot ? "agent-root" : "worktree-root"]);
+ if sys.argv[6] in {'root-capacity','same-root-capacity'}:
+  for i in range(2 if sys.argv[6]=='root-capacity' else 1):
+   api('claim_task',{'id':f'existing-{i}','task_id':f't{i}','worker':f'app-owner-t{i}',
+                    'host':'copilot-app-root:app-root' if sys.argv[6]=='same-root-capacity' else 'manual-metadata',
+                    'read_only':True})
+`, ROOT, repo, appOnly ? "app" : "native", stateRepo, agentRoot ? "agent-root" : "worktree-root", correction || ""]);
     if (correction) {
       for (const owner of appOwners.values()) { owner.model = "gpt-fixture"; delete owner.last_error; }
       outsideApp.clear();
@@ -126,7 +131,8 @@ if sys.argv[3]=='app':
           if (args.project_session_id === "app-root")
             return result(agentRoot ?
               { id: "app-root", session_type: "agent", activity: { status: "busy" }, was_interrupted: false } :
-              { id: "app-root", active_session_id: joinedOwner, session_type: "worktree",
+              { id: "app-root", active_session_id: correction === "root-event-foreign" ? "another-runtime" : joinedOwner,
+                session_type: "worktree",
                 path: rootWorkspace, project_id: "fixture-project", activity: { status: "busy" }, was_interrupted: false });
           if (args.project_session_id === "app-target") {
             if (correction === "agent-root-metadata-denied")
@@ -300,6 +306,16 @@ print(json.dumps({'attempts':list(s['attempts'].values())}))
         let armed;
         try { armed = await call("arm"); }
         catch (error) {
+          if (correction === "root-event-foreign") {
+            assert.match(error.message, /APP_ROOT_BINDING_REQUIRED/);
+            assert.equal(messages.length, 0); assert.equal(canonical().attempts.length, 0);
+            assert.equal((await call("status")).status, "not_registered");
+            emit({ type: "pending_messages.modified" });
+            await ticks();
+            assert.equal(messages.length, 0);
+            return { correction, requests: 0, claims: 0, foreignRootArmRefused: true,
+              caller: joinedOwner, actualRootRuntime: "another-runtime" };
+          }
           if (agentRoot && correction !== "agent-root-positive" &&
               !["agent-root-source-changed", "agent-root-owner-workspace"].includes(correction)) {
             assert.match(error.message, /APP_TARGET_|APP_METADATA_UNAVAILABLE/);
@@ -312,6 +328,18 @@ print(json.dumps({'attempts':list(s['attempts'].values())}))
           assert.match(error.message, /APP_TARGET/);
           assert.equal(messages.length, 0); assert.equal(canonical().attempts.length, 0);
           return { correction, requests: 0, claims: 0, targetRefused: true };
+        }
+        if (correction === "same-root-capacity") {
+          await observe(async () => (await call("status")).outcomes.length === 1);
+          const state = await call("status"), owners = canonical().attempts;
+          assert.equal(messages.length, 1);
+          assert.equal(owners.length, 2, "same Root App claim outside this task list retains its slot");
+          assert.equal(owners.find(row => row.id === "existing-0").activity, "unknown");
+          assert.equal(state.unconfirmedTaskIds.length, 1);
+          assert.ok(state.remainingTaskIds.includes("t3"));
+          await call("disarm");
+          return { correction, requests: 1, sameRootExistingUnknown: 1, claims: 2,
+            unknownReservationRetained: true };
         }
         if (agentRoot) {
           assert.ok(tool.parameters.properties.target_session_id, "explicit reference is in the public schema");
@@ -428,11 +456,20 @@ print(json.dumps({'attempts':list(s['attempts'].values())}))
         }
         await observe(async () => (await call("status")).outcomes.length === 2);
         const state = await call("status");
-        assert.equal(messages.length, 2); assert.equal(canonical().attempts.length, 2);
+        assert.equal(messages.length, 2);
+        const owners = canonical().attempts;
+        assert.equal(owners.length, correction === "root-capacity" ? 4 : 2);
+        if (correction === "root-capacity") {
+          assert.ok(owners.filter(row => row.host === "manual-metadata").every(row => row.activity === "unknown"));
+          assert.equal(owners.filter(row => row.host === "copilot-app-root:app-root").length, 2);
+        }
+        assert.equal(state.binding.owner, joinedOwner, "the event source is the actual joined Root runtime");
+        assert.equal(state.binding.rootClientId, "app-root", "native client/runtime aliases stay distinct");
         assert.ok(state.outcomes.every(row => row.outcome.status === "requested" &&
           row.outcome.disposition === "unknown" && !row.outcome.actualStartedAt));
         await call("disarm"); assert.equal(starts, 0);
-        return { correction, requests: 2, claims: 2, authorizedWorktreeAllowed: true };
+        return { correction, requests: 2, claims: owners.length, authorizedWorktreeAllowed: true,
+          eventSourceOwner: state.binding.owner, rootClientId: state.binding.rootClientId };
       }
       const initial = await call("arm");
       assert.equal(initial.binding?.provider, "app-lifecycle");
@@ -1002,7 +1039,7 @@ if (process.argv.includes("--safe-admission-corrections")) {
   const selected = process.argv.includes("--case") ? process.argv[process.argv.indexOf("--case") + 1] : "all";
   assert.ok(["all", "target", "coordinator", "queue", "capacity", "pool-queue",
     "delayed-queue", "outer-queue", "agent-root", "agent-root-positive",
-    "agent-root-source-changed"].includes(selected));
+    "agent-root-source-changed", "root-capacity"].includes(selected));
   const cases = [
     ...(["all", "target"].includes(selected) ?
       ["wrong-target", "wrong-workspace", "unknown-target", "isolated", "root-files", "source-changed"] : []),
@@ -1010,6 +1047,8 @@ if (process.argv.includes("--safe-admission-corrections")) {
     ...(["all", "queue"].includes(selected) ?
       ["queue-denied", "queue-failure", "queue-rejected", "queue-timeout", "queue-transport", "queue-success", "queue-local"] : []),
     ...(["all", "capacity"].includes(selected) ? ["capacity", "capacity-unknown"] : []),
+    ...(selected === "root-capacity" ?
+      ["root-capacity", "same-root-capacity", "root-event-foreign", "isolated"] : []),
     ...(selected === "delayed-queue" ?
       ["queue-delayed-denied", "queue-delayed-transport", "queue-success", "queue-local"] : []),
     ...(selected === "agent-root-positive" ? ["agent-root-positive"] : []),

@@ -27,10 +27,92 @@ from worker_adapters import command_for, execute_work_packet
 from workspaces import WorkspaceManager
 from architrave_runtime import find_task, worker_result_registered
 from native_host import (_owner_hold, actionable_routes, blocker_routes, ownership_report, routing_observation, requirements_kickoff,
-                         refuse_unreconciled_native_workers, incremental_readiness)
+                         refuse_unreconciled_native_workers, incremental_readiness, selected_lifecycle_action)
+from lifecycle import StateStore
 
 
 class NativeHostTests(unittest.TestCase):
+    def selected_app_fixture(self):
+        with (self.repo / ".gitignore").open("a", encoding="utf-8") as handle:
+            handle.write(".architrave/\n")
+        subprocess.run(["git", "add", ".gitignore"], cwd=self.repo, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-qm", "ignore selected fixture state"],
+                       cwd=self.repo, check=True, capture_output=True)
+        store = StateStore(self.repo)
+        store.initialize("app-capacity")
+        def api(operation, payload):
+            state = store.read()
+            return store.apply({"project_id": state["project_id"], "expected_revision": state["revision"],
+                                "command_id": f"app-fixture-{state['revision']}",
+                                "operation": operation, "payload": payload})
+        api("record_source", {"id": "owner", "kind": "owner", "reference": "fixture:app-capacity",
+                             "excerpt": "Independent scoped App capacity fixture.", "available": True})
+        ids = ["manual", "metadata", "other-root", "same-root", "next", "after"]
+        api("record_request", {
+            "goal": {"id": "goal", "outcome": "Exact Root App capacity", "source_refs": ["owner"],
+                     "disposition": "active"},
+            "tasks": [{"id": tid, "goal_id": "goal", "title": tid, "source_refs": ["owner"],
+                       "depends_on": [], "criteria": [f"criterion-{tid}"], "progress": "",
+                       "disposition": "active", "activation": "automatic", "paths": [f"scope/{tid}"]}
+                      for tid in ids],
+            "criteria": [{"id": f"criterion-{tid}", "task_id": tid, "expected": tid,
+                          "source_refs": ["owner"], "kind": "implementation"} for tid in ids],
+            "constraints": [],
+        })
+        root = {"clientId": "app-root", "runtimeOwner": "joined-root", "repository": str(self.repo)}
+        common = {"repo": str(self.repo), "owner": "joined-root", "appRoot": root}
+        scope = selected_lifecycle_action({**common, "action": "app-scope", "taskIds": ["next", "after"]})
+        bound = selected_lifecycle_action({**common, "action": "app-bind-owner",
+            "targetBinding": scope["targetBinding"], "ownerWorkspace": str(self.repo)})
+        def native(action, **extra):
+            return selected_lifecycle_action({**common, "projectId": scope["projectId"], "action": action,
+                "targetBinding": scope["targetBinding"], "ownerWorkspace": str(self.repo),
+                "workspaceBinding": bound["workspace"], **extra})
+        return store, api, native
+
+    def test_selected_app_capacity_counts_same_root_unknowns_across_scopes_only(self):
+        store, api, native = self.selected_app_fixture()
+        for tid, host, read_only in [
+            ("manual", "copilot-app:local:coordinator:app-root", False),
+            ("metadata", "manual-metadata", True),
+            ("other-root", "copilot-app-root:another-root", False),
+            ("same-root", "copilot-app-root:app-root", False),
+        ]:
+            api("claim_task", {"id": f"attempt-{tid}", "task_id": tid, "worker": f"owner-{tid}",
+                              "host": host, "read_only": read_only})
+        original = store.read()["attempts"]
+        reading = native("app-ready", taskIds=["next", "after"])
+        self.assertEqual(["attempt-same-root"], reading["liveAttemptIds"])
+        self.assertEqual(["owner-same-root"], reading["liveWorkerIds"])
+        self.assertEqual(["same-root"], reading["liveTaskIds"])
+        claimed = native("app-claim", taskIds=["next"], attemptId="app-next", ownerSessionId="owner-next",
+                         capacity=2, commandId="app-claim-next")
+        self.assertTrue(claimed["claimRecorded"])
+        with self.assertRaises(RuntimeFailure) as error:
+            native("app-claim", taskIds=["after"], attemptId="app-after", ownerSessionId="owner-after",
+                   capacity=2, commandId="app-claim-after")
+        self.assertEqual("CHILD_LIMIT", error.exception.code)
+        current = store.read()["attempts"]
+        for aid, attempt in original.items():
+            self.assertEqual(attempt, current[aid], "capacity inspection must not release or reclassify owners")
+
+    def test_selected_app_request_and_verification_reject_other_root_and_manual_claims(self):
+        store, api, native = self.selected_app_fixture()
+        for tid, host in [("manual", "manual-metadata"), ("other-root", "copilot-app-root:another-root")]:
+            api("claim_task", {"id": f"attempt-{tid}", "task_id": tid, "worker": f"owner-{tid}",
+                              "host": host, "read_only": False})
+        before = store.read()
+        for tid in ["manual", "other-root"]:
+            for action, code in [("app-verify-claim", "APP_CLAIM_CHANGED"),
+                                 ("app-observe-request", "APP_REQUEST_OWNER_CHANGED")]:
+                with self.subTest(task=tid, action=action):
+                    with self.assertRaises(RuntimeFailure) as error:
+                        native(action, attemptId=f"attempt-{tid}", ownerSessionId=f"owner-{tid}",
+                               commandId=f"wrong-root-{tid}", receipt={"status": "queued"},
+                               observedAt="2026-12-28T13:00:00Z")
+                    self.assertEqual(code, error.exception.code)
+                    self.assertEqual(before, store.read())
+
     def test_incremental_reserves_ready_subset_without_inspecting_whole_backlog(self):
         run, task_id = self.task()
         self.store.add_task(run, {"id": "slow-plan", "objective": "Not yet reconciled",
