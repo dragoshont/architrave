@@ -18,6 +18,10 @@ const ticks = async () => { for (let i = 0; i < 8; i++) await Promise.resolve();
 const sha = value => createHash("sha256").update(value).digest("hex");
 
 async function joinedRpcCase(appOnly = false, stopBeforeQueue = false, correction = null) {
+  const delayedQueue = correction?.startsWith("queue-delayed-");
+  const secondPreRequest = defer(), releasePreRequest = defer(), releaseObservation = defer();
+  let observationPending = false;
+  const timeline = [];
   const temporary = await realpath(await mkdtemp(join(tmpdir(), "architrave-event-rpc-")));
   const repo = join(temporary, "repo"), trust = join(temporary, "trust");
   const python = execFileSync(process.env.PYTHON || "python3", ["-c",
@@ -70,7 +74,8 @@ if sys.argv[3]=='app':
     if (correction) {
       for (const owner of appOwners.values()) { owner.model = "gpt-fixture"; delete owner.last_error; }
       outsideApp.clear();
-      if (correction.startsWith("queue-") || ["capacity", "capacity-unknown", "coordinator-changed", "source-changed"].includes(correction))
+      if (correction.startsWith("queue-") && !delayedQueue ||
+          ["capacity", "capacity-unknown", "coordinator-changed", "source-changed"].includes(correction))
         outsideApp.add("outside-app-one");
       if (["wrong-target", "wrong-workspace"].includes(correction)) {
         ownerWorkspace = join(temporary, "wrong-repository");
@@ -121,6 +126,12 @@ if sys.argv[3]=='app':
               path: rootWorkspace, project_id: "fixture-project", activity: { status: "busy" }, was_interrupted: false });
           const owner = appOwners.get(args.project_session_id);
           assert.ok(owner, "no guessed App session ID");
+          if (delayedQueue && owner.id === "app-owner-t3" &&
+              metadataReads.filter(id => id === owner.id).length === 2) {
+            timeline.push("B-claimed-before-request");
+            secondPreRequest.resolve();
+            await releasePreRequest.promise;
+          }
           if (correction === "source-changed" &&
               metadataReads.filter(id => id === owner.id).length === 2) {
             await writeFile(join(ownerWorkspace, "changed-after-claim.txt"), "Changed scoped source\n");
@@ -171,7 +182,15 @@ st.apply({'project_id':state['project_id'],'expected_revision':state['revision']
           assert.equal(args.interrupt, undefined); assert.equal(args.mode, undefined);
           assert.ok(appOwners.has(args.session_id));
           messages.push(args);
-          if (correction?.startsWith("queue-")) {
+          if (delayedQueue) {
+            timeline.push(`queue-${args.session_id}`);
+            if (args.session_id === "app-owner-t2") {
+              await secondPreRequest.promise;
+              timeline.push("A-queue-failure-returned");
+              if (correction === "queue-delayed-transport") throw new Error("Existing native queue transport failed");
+              return { resultType: "denied", textResultForLlm: "", error: "Operation denied or failed" };
+            }
+          } else if (correction?.startsWith("queue-")) {
             if (correction === "queue-transport") throw new Error("Existing native queue transport failed");
             if (correction === "queue-local") return { resultType: "failure", textResultForLlm: JSON.stringify({
               status: "failed", error: { code: "TASK_NOT_READY", message: "Explicit task-local refusal" } }) };
@@ -206,7 +225,25 @@ st.apply({'project_id':state['project_id'],'expected_revision':state['revision']
       },
     });
     await module.link(async name => {
-      const values = name === "@github/copilot-sdk/extension" ? sdk : await import(name);
+      let values = name === "@github/copilot-sdk/extension" ? sdk : await import(name);
+      if (delayedQueue && name === "node:child_process") {
+        const native = values;
+        values = { ...native, spawn: (...args) => {
+          const child = native.spawn(...args);
+          const write = child.stdin.write.bind(child.stdin);
+          child.stdin.write = (chunk, ...options) => {
+            const input = JSON.parse(String(chunk));
+            if (input.action === "app-observe-request" && input.ownerSessionId === "app-owner-t2") {
+              observationPending = true;
+              timeline.push("A-observation-pending");
+              void releaseObservation.promise.then(() => write(chunk, ...options));
+              return true;
+            }
+            return write(chunk, ...options);
+          };
+          return child;
+        } };
+      }
       return new vm.SyntheticModule(Object.keys(values), function () {
         for (const [key, value] of Object.entries(values)) this.setExport(key, value);
       }, { context });
@@ -268,6 +305,36 @@ print(json.dumps({'attempts':list(s['attempts'].values())}))
           assert.equal(state.outcomes[0].outcome.requestMade, false);
           await call("disarm");
           return { correction, requests: 0, claims: 1, unknownReservationRetained: true };
+        }
+        if (delayedQueue) {
+          await observe(async () => observationPending);
+          assert.equal(canonical().attempts.length, 2, "both packets already claimed");
+          releasePreRequest.resolve();
+          await observe(async () => messages.length === 2 ||
+            (await call("status")).outcomes.some(row => row.taskId === "t3"));
+          const pending = await call("status"), requestsBeforeObservation = messages.length;
+          releaseObservation.resolve();
+          await observe(async () => (await call("status")).outcomes.length === 2);
+          const state = await call("status");
+          await call("disarm");
+          const finding = { correction, requestsBeforeObservation, timeline,
+            heldBeforeObservation: Boolean(pending.error), unknownReservationsRetained: state.unconfirmedTaskIds.length,
+            outcomes: state.outcomes, claims: canonical().attempts.length };
+          console.error(JSON.stringify(finding));
+          assert.equal(requestsBeforeObservation, 1, "known queue failure fences B before A observation settles");
+          assert.equal(messages.length, 1);
+          assert.ok(pending.error, "shared failure fence is already visible");
+          assert.equal(state.unconfirmedTaskIds.length, 2);
+          assert.equal(canonical().attempts.length, 2);
+          const first = state.outcomes.find(row => row.taskId === "t2").outcome;
+          const second = state.outcomes.find(row => row.taskId === "t3").outcome;
+          assert.equal(first.disposition, "unknown"); assert.equal(first.requestMade, true);
+          assert.equal(second.disposition, "unknown"); assert.equal(second.requestMade, false);
+          if (correction === "queue-delayed-transport")
+            assert.equal(first.nativeQueueReceipt.transportError.message, "Existing native queue transport failed");
+          else assert.equal(first.nativeQueueReceipt.error, "Operation denied or failed");
+          assert.equal((await call("status")).unconfirmedTaskIds.length, 2);
+          return finding;
         }
         await observe(async () => (await call("status")).outcomes.length === 1 || messages.length === 2);
         if (correction.startsWith("queue-")) {
@@ -450,6 +517,7 @@ StateStore(Path(sys.argv[2])).initialize('selected-fixture')
       startedAfterArmReturned: 4, replacementWaves: 2, deputyCalls: 0, nativeOutcomes: 4,
       invalidScope: "TASK_NOT_FOUND; zero requests", selectedLifecycle: "LIFECYCLE_SELECTED; no bypass" };
   } finally {
+    releasePreRequest.resolve(); releaseObservation.resolve();
     if (previousHome === undefined) delete process.env.COPILOT_HOME;
     else process.env.COPILOT_HOME = previousHome;
     for (const listener of [...listeners]) listeners.delete(listener);
@@ -492,14 +560,24 @@ async function selectedFiftyAdmission() {
     packets: fixture.packets, queued: requests.length, unknownReserved: fixture.capacity, accepted: 0, duplicates: 0 };
 }
 
-async function appReceiptControls() {
+async function appReceiptControls(outerOnly = false) {
   const source = execFileSync("git", ["show",
     "0c2c175180a1c7b16f4b543a7dc69c648c391cde:extensions/architrave-native/pool_replenishment.mjs"],
   { cwd: ROOT, encoding: "utf8" });
   const frozen = new vm.SourceTextModule(source);
   await frozen.link(() => { throw new Error("pure helper imports no provider"); });
   await frozen.evaluate();
-  const receipts = [
+  const localBody = JSON.stringify({ status: "failed", error: { code: "TASK_NOT_READY", message: "local" } });
+  const receipts = outerOnly ? [
+    { resultType: "denied", error: "Operation denied", textResultForLlm: localBody },
+    { resultType: "rejected", error: "Operation rejected", textResultForLlm: localBody },
+    { resultType: "timeout", error: "Queue outcome unknown", textResultForLlm: localBody },
+    { resultType: "failure", transportError: { message: "Transport unknown" }, textResultForLlm: localBody },
+    { resultType: "failure", error: "Conflicting outer failure", textResultForLlm: localBody },
+    { resultType: "success", error: "Conflicting outer diagnostic", textResultForLlm: localBody },
+    { resultType: "failure", textResultForLlm: localBody },
+    { resultType: "success", textResultForLlm: "queued" },
+  ] : [
     { resultType: "denied", textResultForLlm: "", error: "Operation denied" },
     { resultType: "timeout", textResultForLlm: "", error: "Queue outcome unknown" },
     { resultType: "success", textResultForLlm: "queued" },
@@ -520,19 +598,23 @@ async function appReceiptControls() {
       requests.push(packet.taskId);
       return { status: "requested", disposition: "unknown", attemptId: `attempt-${packet.taskId}`,
         ownerSessionId: `owner-${packet.taskId}`, requestMade: true, nativeQueueReceipt: receipt,
-        ...(index === 6 ? { observationError: { code: "APP_REQUEST_OBSERVATION_UNKNOWN" } } : {}) };
+        ...(index === 6 && !outerOnly ? { observationError: { code: "APP_REQUEST_OBSERVATION_UNKNOWN" } } : {}) };
     } });
     await pool.wake(); await ticks();
     await pool.wake("capacity-return"); await ticks();
     const state = pool.snapshot();
-    const failure = ![2, 3].includes(index) && arm === "corrected";
+    const failure = !(outerOnly ? [6, 7] : [2, 3]).includes(index) && arm === "corrected";
+    if (outerOnly) console.error(JSON.stringify({ arm, receipt, requests,
+      error: state.error?.code ?? null, unknownReservations: state.unconfirmedTaskIds.length }));
     assert.deepEqual(requests, failure ? ["A"] : ["A", "B"]);
     assert.equal(Boolean(state.error), failure);
     assert.equal(state.unconfirmedTaskIds.length, requests.length);
     assert.equal(state.outcomes[0].outcome.nativeQueueReceipt?.error, receipt?.error);
+    assert.equal(JSON.stringify(state.outcomes[0].outcome.nativeQueueReceipt), JSON.stringify(receipt));
     pool.disarm();
     assert.equal(pool.snapshot().unconfirmedTaskIds.length, requests.length);
     controls.push({ arm, resultType: receipt?.resultType ?? "unknown", requests, unknownReservations: requests.length,
+      ...(outerOnly ? { receipt, classifiedError: poolHelpers.appQueueError(receipt)?.code ?? null } : {}),
       error: state.error?.code ?? null, noReleaseOnDisarm: true });
   }
   return { evidence: "same source-contract receipts on exact frozen/current pure App pool; not host outcome", controls };
@@ -851,7 +933,8 @@ async function replay(arm, pattern) {
 
 if (process.argv.includes("--safe-admission-corrections")) {
   const selected = process.argv.includes("--case") ? process.argv[process.argv.indexOf("--case") + 1] : "all";
-  assert.ok(["all", "target", "coordinator", "queue", "capacity", "pool-queue"].includes(selected));
+  assert.ok(["all", "target", "coordinator", "queue", "capacity", "pool-queue",
+    "delayed-queue", "outer-queue"].includes(selected));
   const cases = [
     ...(["all", "target"].includes(selected) ?
       ["wrong-target", "wrong-workspace", "unknown-target", "isolated", "root-files", "source-changed"] : []),
@@ -859,11 +942,14 @@ if (process.argv.includes("--safe-admission-corrections")) {
     ...(["all", "queue"].includes(selected) ?
       ["queue-denied", "queue-failure", "queue-rejected", "queue-timeout", "queue-transport", "queue-success", "queue-local"] : []),
     ...(["all", "capacity"].includes(selected) ? ["capacity", "capacity-unknown"] : []),
+    ...(selected === "delayed-queue" ?
+      ["queue-delayed-denied", "queue-delayed-transport", "queue-success", "queue-local"] : []),
   ];
   const results = [];
   for (const name of cases) results.push(await joinedRpcCase(true, false, name));
   console.log(JSON.stringify({ evidence: "existing selected SDK/Python pipe fixture; no actual App/provider calls", results,
-    ...(["all", "queue", "pool-queue"].includes(selected) ? { poolReceipts: await appReceiptControls() } : {}) }, null, 2));
+    ...(["all", "queue", "pool-queue", "outer-queue"].includes(selected) ?
+      { poolReceipts: await appReceiptControls(selected === "outer-queue") } : {}) }, null, 2));
 } else if (process.argv.includes("--app-admission")) {
   const selected = process.argv.includes("--case") ? process.argv[process.argv.indexOf("--case") + 1] : "all";
   assert.ok(["all", "graph", "selected", "stopped"].includes(selected));

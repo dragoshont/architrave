@@ -1326,7 +1326,7 @@ async function appInspect(args, invocation, ids, scope, progress) {
   return { slots, ready, held };
 }
 
-async function appDispatch(args, invocation, packet, scope, claim, armed) {
+async function appDispatch(args, invocation, packet, scope, claim, armed, fail) {
   if (!armed()) return { status: "refused", claimMade: false,
     error: { code: "APP_DISARMED", message: "Scope disarmed before claiming" } };
   const attemptId = `app-${randomUUID().replaceAll("-", "")}`;
@@ -1399,6 +1399,7 @@ async function appDispatch(args, invocation, packet, scope, claim, armed) {
     receipt = { transportError: { name: error.name, message: String(error.message ?? error) } };
     queueError = appQueueError(receipt);
   }
+  if (queueError) fail(queueError);
   const observedAt = new Date().toISOString();
   let observation;
   try {
@@ -1452,7 +1453,8 @@ async function armAppPool(args, invocation, key) {
     binding: scope, taskIds: scope.taskIds,
     inspect: (ids, binding, progress) => appInspect(target, context, ids, binding, progress),
     dispatch: packet => appDispatch(target, context, packet, scope, claim,
-      () => pool.snapshot().status === "watching" && !semanticScope && !pendingDispatches && !active.size),
+      () => pool.snapshot().status === "watching" && !semanticScope && !pendingDispatches && !active.size,
+      error => pool.fail(error)),
   });
   watchedPools.set(key, pool);
   const reading = await pool.wake("register-app");

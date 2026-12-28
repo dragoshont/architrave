@@ -30,7 +30,8 @@ export function appQueueError(receipt) {
   let reported;
   try { reported = JSON.parse(receipt.textResultForLlm); }
   catch (error) { if (!(error instanceof SyntaxError)) throw error; }
-  if (reported?.status === "failed" && isLocalDispatchRefusal(reported.error) &&
+  if (receipt.resultType === "failure" && !receipt.error &&
+      reported?.status === "failed" && isLocalDispatchRefusal(reported.error) &&
       typeof reported.error.message === "string")
     return { ...reported.error, details: receipt };
   if (receipt.resultType === "success" && !receipt.error &&
@@ -76,6 +77,10 @@ export function createPoolReplenishment({ binding, taskIds, inspect, dispatch })
     };
   }
 
+  function fail(error) {
+    if (error && !isLocalDispatchRefusal(error)) stopped ||= error;
+  }
+
   function settled(packet, outcome) {
     if (app) {
       const requested = ["requested", "reserved"].includes(outcome?.status) && outcome.disposition === "unknown" &&
@@ -87,7 +92,7 @@ export function createPoolReplenishment({ binding, taskIds, inspect, dispatch })
         { code: "APP_REQUEST_OBSERVATION_UNKNOWN", message: "App request observation is unavailable",
           details: outcome.observationError } :
         outcome?.requestMade ? appQueueError(outcome.nativeQueueReceipt) : undefined);
-      if (error && !isLocalDispatchRefusal(error)) stopped ||= error;
+      fail(error);
       if (refused) active.delete(packet.taskId);
       else if (!requested && !error) stopped ||= {
         code: "APP_ADMISSION_UNCLASSIFIED",
@@ -100,7 +105,7 @@ export function createPoolReplenishment({ binding, taskIds, inspect, dispatch })
     }
     outcome = normalizeDispatchOutcome(outcome);
     // Latch at promise settlement, not after the next awaited readiness read.
-    if (outcome.error && !isLocalDispatchRefusal(outcome.error)) stopped ||= outcome.error;
+    fail(outcome.error);
     active.delete(packet.taskId);
     outcomes.push({ taskId: packet.taskId, discoveredAt: packet.discoveredAt ?? null,
       readinessObservedAt: packet.readinessObservedAt ?? null, outcome });
@@ -155,6 +160,7 @@ export function createPoolReplenishment({ binding, taskIds, inspect, dispatch })
   return {
     snapshot,
     wake,
+    fail,
     disarm() { armed = false; dirty = false; return snapshot(); },
   };
 }
