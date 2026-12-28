@@ -1,6 +1,7 @@
 const LOCAL_REFUSALS = new Set([
   "NATIVE_RECOVERY_PENDING", "NATIVE_DISPATCH_ACTIVE", "RESOURCE_CONFLICT",
   "MUTATION_DENIED", "TASK_NOT_READY", "CHILD_LIMIT",
+  "APP_OWNER_RESERVED",
 ]);
 
 export function isLocalDispatchRefusal(error) {

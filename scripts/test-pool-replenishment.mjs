@@ -1710,14 +1710,41 @@ async function pendingPeerControl(earlyRefill = false) {
   }
 }
 
+async function reservedOwnerControl() {
+  const requests = [];
+  const pool = createPoolReplenishment({
+    binding: { provider: "app-lifecycle", owner: "joined", rootClientId: "root",
+      repo: "/controlled/repo", projectId: "project" }, taskIds: ["reserved", "independent"],
+    inspect: async ids => ({ slots: 1, ready: ids.map(taskId => ({ taskId })), held: [] }),
+    dispatch: packet => {
+      requests.push(packet.taskId);
+      return packet.taskId === "reserved" ? { status: "refused", claimMade: false,
+        error: { code: "APP_OWNER_RESERVED", message: "Existing owner retained by its original request" } } :
+        { status: "requested", disposition: "unknown", attemptId: "independent-attempt",
+          ownerSessionId: "independent-owner", inputs: "inputs", requestMade: true,
+          nativeQueueReceipt: { resultType: "success", textResultForLlm: "queued" } };
+    },
+  });
+  try {
+    await pool.wake(); await ticks(); await pool.wake();
+    assert.deepEqual(requests, ["reserved", "independent"],
+      "an existing owner's local refusal must not stop unrelated admission");
+    assert.equal(pool.snapshot().error, undefined);
+    assert.deepEqual(pool.snapshot().activeTaskIds, ["independent"]);
+    return { evidence: "Controlled source contract, not live App", localOwnerRefusal: true,
+      independentAdmitted: true, noReservedClaimOrSend: true };
+  } finally { pool.disarm(); }
+}
+
 if (process.argv.includes("--consumer-corrections")) {
   const selected = process.argv.includes("--case") ? process.argv[process.argv.indexOf("--case") + 1] : "all";
   const cases = ["disarm-binding", "disarm-issued", "terminal-replacement",
-    "core-independent", "core-early-refill", "terminal-peer-pending"];
+    "core-independent", "core-early-refill", "terminal-peer-pending", "reserved-owner-local"];
   assert.ok(["all", "early-stop", "terminal-refill", ...cases].includes(selected));
   const results = [];
   for (const name of selected === "all" ? cases : [selected]) results.push(name === "core-independent" ?
     await pendingPeerControl() : name === "core-early-refill" ? await pendingPeerControl(true) :
+      name === "reserved-owner-local" ? await reservedOwnerControl() :
       name === "early-stop" ? await joinedRpcCase(true, true) : await joinedRpcCase(true, false, name));
   console.log(JSON.stringify({ evidence: "Focused source contracts, not live App", results }, null, 2));
 } else if (process.argv.includes("--app-terminal")) {
