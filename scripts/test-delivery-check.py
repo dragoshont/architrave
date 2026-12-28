@@ -528,6 +528,9 @@ class DeliveryChecks(DeliveryFixture):
         caller = self.root / "caller"
         caller.mkdir()
         subprocess.check_call(["git", "-C", str(caller), "init", "--quiet"])
+        command = [sys.executable, "-B", str(ROOT / "gates/gate_runner.py"), "delivery-audit",
+                   "--repo", str(self.repo), "--session", SESSION, "--check"]
+        recovery = subprocess.list2cmdline(command) if os.name == "nt" else shlex.join(command)
         for state in ("prepared", "sealed"):
             self.report["state"] = state
             check.write_report(check.session_report_path(SESSION), self.report)
@@ -535,9 +538,13 @@ class DeliveryChecks(DeliveryFixture):
                 "Architrave handoff: NOT DELIVERED; no requirements accepted by this termination.",
                 "Read-only follow-up (no new delivery acceptance): unrelated question",
             ):
-                self.assertEqual(check.check_session(
-                    caller, SESSION, completion_hook=True, completion_summary=summary),
-                    ["delivery repository identity differs"])
+                errors = check.check_session(
+                    caller, SESSION, completion_hook=True, completion_summary=summary)
+                self.assertEqual(len(errors), 1, errors)
+                self.assertTrue(errors[0].startswith(
+                    f"delivery repository identity differs; declared repository: {self.repo}\n"), errors)
+                self.assertIn("From the declared repository, run:\n" + recovery + "\n", errors[0])
+                self.assertIn("does not rebind the declaration or accept delivery", errors[0])
 
     def test_completed_handoff_retires_only_after_exact_host_event_and_blocks_new_edits(self):
         import session_guard
@@ -1019,7 +1026,15 @@ class DeliveryChecks(DeliveryFixture):
         summary = "Read-only follow-up (no new delivery acceptance): Here is the explanation."
         self.assertEqual(check.check_session(
             caller, SESSION, completion_hook=True, completion_summary=summary), [])
-        self.assertEqual(check.check_session(caller, SESSION), ["delivery repository identity differs"])
+        command = [sys.executable, "-B", str(ROOT / "gates/gate_runner.py"), "delivery-audit",
+                   "--repo", str(self.repo), "--session", SESSION, "--check"]
+        recovery = subprocess.list2cmdline(command) if os.name == "nt" else shlex.join(command)
+        errors = check.check_session(caller, SESSION)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertTrue(errors[0].startswith(
+            f"delivery repository identity differs; declared repository: {self.repo}\n"), errors)
+        self.assertIn("From the declared repository, run:\n" + recovery + "\n", errors[0])
+        self.assertIn("does not rebind the declaration or accept delivery", errors[0])
         for root in (self.repo, subdir, caller):
             for ordinary in (
                 "The improvement plan has five areas.",
@@ -1038,9 +1053,13 @@ class DeliveryChecks(DeliveryFixture):
         plain.mkdir()
         self.assertEqual(check.check_session(
             plain, SESSION, completion_hook=True, completion_summary="The improvement plan has five areas."), [])
-        self.assertEqual(check.check_session(plain, SESSION, completion_hook=True,
-                                             allow_withdrawal=False, completion_summary=summary),
-                         ["delivery repository identity differs"])
+        errors = check.check_session(plain, SESSION, completion_hook=True,
+                                     allow_withdrawal=False, completion_summary=summary)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertTrue(errors[0].startswith(
+            f"delivery repository identity differs; declared repository: {self.repo}\n"), errors)
+        self.assertIn("From the declared repository, run:\n" + recovery + "\n", errors[0])
+        self.assertIn("does not rebind the declaration or accept delivery", errors[0])
         absolute_edit = {
             "type": "tool.execution_start", "timestamp": "2026-01-01T10:03:00Z",
             "data": {"toolName": "apply_patch", "arguments":
