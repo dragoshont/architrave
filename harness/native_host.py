@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -19,9 +20,11 @@ from architrave_runtime import (ROUTED_ACK_RE, TERMINAL_TASK_STATUSES, RunStore,
                                 require_mutation_allowed,
                                 primary_criterion_status, redact, requested_effort, safe_relative_path,
                                 sha256_file, sha256_value, state_summary, mutable_scopes_overlap, utc_now)
-from worker_adapters import path_allowed, render_prompt
+from architrave_runtime import run_command
+from worker_adapters import path_allowed, render_prompt, workspace_fingerprint
 from lifecycle import (StateError, StateStore, TERMINAL as LIFECYCLE_TERMINAL,
-                       attempt_applicability, holds as lifecycle_holds, snapshot as lifecycle_snapshot)
+                       attempt_applicability, holds as lifecycle_holds, snapshot as lifecycle_snapshot,
+                       location as lifecycle_location)
 
 BLOCKER_MARK = "ARCHITRAVE-BLOCKER "
 ROUTED_LINE = ROUTED_ACK_RE
@@ -677,18 +680,71 @@ def incremental_readiness(store: RunStore, run_id: str, task_ids: object, host_o
             "revision": state["revision"], "limit": ROUTE_LIMIT}
 
 
+def app_git_source(value: object) -> dict:
+    if not isinstance(value, str) or not Path(value).is_absolute():
+        raise RuntimeFailure("APP_TARGET_BINDING_REQUIRED", "native repository/workspace path is unavailable")
+    path = Path(value).resolve()
+    try:
+        common = Path(run_command(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], path)).resolve()
+        commit = run_command(["git", "rev-parse", "HEAD"], path)
+        fingerprint = workspace_fingerprint(path, include_ignored=False)
+    except (RuntimeFailure, OSError) as error:
+        raise RuntimeFailure("APP_TARGET_BINDING_UNAVAILABLE", "cannot verify native Git repository/source binding") from error
+    return {"repository": str(path), "commonDirectory": str(common),
+            "commit": commit, "sourceSha256": fingerprint}
+
+
+def app_target_binding(store: StateStore, state: dict, root: dict, workspace: object = None) -> dict:
+    if state["location"] != lifecycle_location(store.root):
+        raise RuntimeFailure("APP_TARGET_BINDING_MISMATCH", "selected state location needs its existing reconciliation")
+    target = app_git_source(root.get("repository"))
+    client_id = root["clientId"]
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", client_id):
+        raise RuntimeFailure("APP_ROOT_BINDING_REQUIRED", "native Root identity cannot bind its state directory")
+    home = Path(os.environ.get("COPILOT_HOME") or Path.home() / ".copilot")
+    own_files = (home / "session-state" / client_id / "files").resolve()
+    if not store.root.is_relative_to(own_files):
+        selected = app_git_source(str(store.root))
+        if any(selected[key] != target[key] for key in ("commonDirectory", "commit", "sourceSha256")):
+            raise RuntimeFailure("APP_TARGET_BINDING_MISMATCH", "selected state does not belong to the native target source")
+    binding = {"target": target}
+    if workspace is not None:
+        observed = app_git_source(workspace)
+        if any(observed[key] != target[key] for key in ("commonDirectory", "commit", "sourceSha256")):
+            raise RuntimeFailure("APP_TARGET_WORKSPACE_MISMATCH", "native owner workspace does not match the authorized target source")
+        binding["workspace"] = observed
+    return binding
+
+
+def selected_live_owners(state: dict) -> dict:
+    live = [attempt for attempt in state["attempts"].values() if attempt["activity"] not in LIFECYCLE_TERMINAL]
+    return {"liveAttemptIds": [attempt["id"] for attempt in live],
+            "liveTaskIds": [attempt["task_id"] for attempt in live],
+            "liveWorkerIds": [attempt["worker"] for attempt in live]}
+
+
 def selected_lifecycle_action(request: dict) -> dict:
     store = StateStore(request["repo"])
     if not store.selected():
         raise RuntimeFailure("LIFECYCLE_NOT_SELECTED", "App admission requires the existing selected lifecycle store")
     root = request.get("appRoot") or {}
-    if (root.get("runtimeOwner") != request.get("owner")
+    if (not isinstance(root, dict) or root.get("runtimeOwner") != request.get("owner")
             or not isinstance(root.get("clientId"), str) or not root["clientId"]):
         raise RuntimeFailure("APP_ROOT_BINDING_REQUIRED", "bind the actual native Root to the joined caller")
     state = store.read()
     if request.get("projectId") is not None and request["projectId"] != state["project_id"]:
         raise RuntimeFailure("LIFECYCLE_REPLACED", "registered lifecycle identity changed; rearm explicitly")
     action = request["action"]
+    if action != "app-observe-request":
+        binding = app_target_binding(store, state, root, request.get("ownerWorkspace"))
+        if action != "app-scope" and request.get("targetBinding") != binding["target"]:
+            raise RuntimeFailure("APP_TARGET_BINDING_CHANGED", "native target source changed; retain any existing reservation")
+        if action in {"app-claim", "app-verify-claim"} and request.get("workspaceBinding") != binding.get("workspace"):
+            raise RuntimeFailure("APP_TARGET_WORKSPACE_CHANGED", "owner source binding changed before admission/request")
+        if action == "app-bind-owner":
+            if "workspace" not in binding:
+                raise RuntimeFailure("APP_TARGET_BINDING_REQUIRED", "verify the native owner workspace before claim")
+            return binding
     if action == "app-verify-claim":
         attempt = state["attempts"].get(request["attemptId"])
         if (not attempt or attempt["worker"] != request["ownerSessionId"]
@@ -701,7 +757,8 @@ def selected_lifecycle_action(request: dict) -> dict:
                                    purpose=attempt.get("purpose"), criteria=attempt.get("criteria"))
         if blockers:
             raise RuntimeFailure("APP_CLAIM_HELD", "; ".join(blockers))
-        return {"verified": True, "revision": state["revision"], "attemptId": attempt["id"]}
+        return {"verified": True, "revision": state["revision"], "attemptId": attempt["id"],
+                **selected_live_owners(state)}
     if action == "app-observe-request":
         attempt_id = request["attemptId"]
         attempt = state["attempts"].get(attempt_id)
@@ -724,7 +781,8 @@ def selected_lifecycle_action(request: dict) -> dict:
     current = lifecycle_snapshot(state, now=utc_now(), task_ids=task_ids)
     if action == "app-scope":
         return {"provider": "app-lifecycle", "owner": request["owner"], "repo": str(store.root),
-                "projectId": state["project_id"], "rootClientId": root["clientId"], "taskIds": task_ids}
+                "projectId": state["project_id"], "rootClientId": root["clientId"], "taskIds": task_ids,
+                "targetBinding": binding["target"]}
     if action == "app-ready":
         ready, held = [], []
         for task in current["tasks"]:
@@ -736,12 +794,8 @@ def selected_lifecycle_action(request: dict) -> dict:
             else:
                 held.append({"taskId": task["id"], "code": "APP_CANONICAL_HELD",
                              "reason": dispatch["classification"], "holds": task["holds"]})
-        live = [attempt for attempt in state["attempts"].values()
-                if attempt["activity"] not in LIFECYCLE_TERMINAL]
         return {"ready": ready, "held": held, "revision": state["revision"],
-                "liveAttemptIds": [attempt["id"] for attempt in live],
-                "liveTaskIds": [attempt["task_id"] for attempt in live],
-                "liveWorkerIds": [attempt["worker"] for attempt in live]}
+                **selected_live_owners(state)}
     if action != "app-claim":
         raise RuntimeFailure("APP_SCOPE_INVALID", "unknown selected lifecycle action")
     task = current["tasks"][0]

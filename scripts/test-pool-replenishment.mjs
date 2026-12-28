@@ -17,7 +17,7 @@ const defer = () => { let resolve; const promise = new Promise(yes => { resolve 
 const ticks = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
 const sha = value => createHash("sha256").update(value).digest("hex");
 
-async function joinedRpcCase(appOnly = false, stopBeforeQueue = false) {
+async function joinedRpcCase(appOnly = false, stopBeforeQueue = false, correction = null) {
   const temporary = await realpath(await mkdtemp(join(tmpdir(), "architrave-event-rpc-")));
   const repo = join(temporary, "repo"), trust = join(temporary, "trust");
   const python = execFileSync(process.env.PYTHON || "python3", ["-c",
@@ -32,6 +32,11 @@ async function joinedRpcCase(appOnly = false, stopBeforeQueue = false) {
   const outsideApp = new Set(["outside-app-one", "outside-app-two"]);
   const ownCanvases = [{ instanceId: "own-radar", canvasId: "agent-radar", extensionId: "plugin:agent-radar:agent-radar" }];
   let canonicalStopRecorded = false;
+  let ownerWorkspace = repo, rootWorkspace = repo, appStatusReads = 0;
+  const previousHome = process.env.COPILOT_HOME;
+  const profile = join(temporary, "copilot-home");
+  const stateRepo = correction === "root-files" ?
+    join(profile, "session-state", "app-root", "files", "selected-state") : repo;
   try {
     execFileSync(python, ["-c", `
 import sys,json,subprocess
@@ -49,7 +54,8 @@ for i in range(4):
  s.add_task('event',{'id':f't{i}','objective':'Read README','workerProfile':'native','acceptanceCriteria':['EV'],'risk':'R0','pushback':'KEEP:authorized event fixture','workPacket':{'budget':{'timeoutSeconds':30,'maxTurns':4,'maxOutputBytes':800}}})
 if sys.argv[3]=='app':
  from lifecycle import StateStore
- st=StateStore(r);st.initialize('selected-existing-fixture')
+ state_root=Path(sys.argv[4]);state_root.mkdir(parents=True,exist_ok=True)
+ st=StateStore(state_root);st.initialize('selected-existing-fixture')
  def api(op,payload):
   state=st.read()
   return st.apply({'project_id':state['project_id'],'expected_revision':state['revision'],'command_id':f'fixture-{state["revision"]}','operation':op,'payload':payload})
@@ -60,7 +66,27 @@ if sys.argv[3]=='app':
   tasks.append({'id':f't{i}','goal_id':'goal','title':'Read scoped source','source_refs':['owner'],'depends_on':[],'criteria':[f'c{i}'],'progress':'','disposition':'active','activation':'automatic','paths':[f'scoped/t{i}']})
   criteria.append({'id':f'c{i}','task_id':f't{i}','expected':'Scoped written work, not acceptance','source_refs':['owner'],'kind':'implementation'})
  api('record_request',{'goal':{'id':'goal','outcome':'Unknown App queue reservations','source_refs':['owner'],'disposition':'active'},'tasks':tasks,'criteria':criteria,'constraints':[]})
-`, ROOT, repo, appOnly ? "app" : "native"]);
+`, ROOT, repo, appOnly ? "app" : "native", stateRepo]);
+    if (correction) {
+      for (const owner of appOwners.values()) { owner.model = "gpt-fixture"; delete owner.last_error; }
+      outsideApp.clear();
+      if (correction.startsWith("queue-") || ["capacity", "coordinator-changed", "source-changed"].includes(correction))
+        outsideApp.add("outside-app-one");
+      if (["wrong-target", "wrong-workspace"].includes(correction)) {
+        ownerWorkspace = join(temporary, "wrong-repository");
+        await mkdir(ownerWorkspace);
+        for (const args of [["init", "-q"], ["config", "user.name", "Fixture"],
+          ["config", "user.email", "fixture@example.invalid"], ["commit", "--allow-empty", "-qm", "other source"]])
+          execFileSync("git", args, { cwd: ownerWorkspace });
+        if (correction === "wrong-target") rootWorkspace = ownerWorkspace;
+      }
+      if (["isolated", "root-files", "source-changed"].includes(correction)) {
+        ownerWorkspace = join(temporary, "authorized-worktree");
+        execFileSync("git", ["worktree", "add", "--detach", ownerWorkspace, "HEAD"], { cwd: repo });
+      }
+      if (correction === "root-files") process.env.COPILOT_HOME = profile;
+      if (correction === "unknown-target") rootWorkspace = undefined;
+    }
     await mkdir(join(trust, "harness"), { recursive: true });
     const files = {};
     for (const name of await readdir(join(ROOT, "harness"))) if (name.endsWith(".py")) {
@@ -92,9 +118,15 @@ if sys.argv[3]=='app':
           metadataReads.push(args.project_session_id);
           if (args.project_session_id === "app-root")
             return result({ id: "app-root", active_session_id: "event-owner", session_type: "worktree",
-              project_id: "fixture-project", activity: { status: "busy" }, was_interrupted: false });
+              path: rootWorkspace, project_id: "fixture-project", activity: { status: "busy" }, was_interrupted: false });
           const owner = appOwners.get(args.project_session_id);
           assert.ok(owner, "no guessed App session ID");
+          if (correction === "source-changed" &&
+              metadataReads.filter(id => id === owner.id).length === 2) {
+            await writeFile(join(ownerWorkspace, "changed-after-claim.txt"), "Changed scoped source\n");
+            execFileSync("git", ["add", "."], { cwd: ownerWorkspace });
+            execFileSync("git", ["commit", "-qm", "changed fixture source"], { cwd: ownerWorkspace });
+          }
           if (appOnly && stopBeforeQueue && !canonicalStopRecorded && owner.id === "app-owner-t2" &&
               metadataReads.filter(id => id === owner.id).length === 2) {
             execFileSync(python, ["-c", `
@@ -109,17 +141,25 @@ st.apply({'project_id':state['project_id'],'expected_revision':state['revision']
 `, ROOT, repo, owner.id]);
             canonicalStopRecorded = true;
           }
-          return result({ id: owner.id, coordinating_creator_session_id: "app-root",
-            project_id: "fixture-project", path: repo, project_repo: "fixture/repository",
+          const reread = metadataReads.filter(id => id === owner.id).length > 1;
+          return result({ id: owner.id,
+            coordinating_creator_session_id: correction === "coordinator-unknown" ? null :
+              correction === "coordinator" || correction === "coordinator-changed" && reread ? "other-root" : "app-root",
+            creator_session_id: "app-root",
+            project_id: "fixture-project", path: ownerWorkspace, project_repo: "fixture/repository",
             activity: { status: owner.status }, was_interrupted: false, awaiting_user_input: false,
             ...(owner.last_error ? { last_error: owner.last_error } : {}) });
         }
-        if (name === "get_sessions_status") return result({ sessions: [
+        if (name === "get_sessions_status") {
+          appStatusReads++;
+          if (correction === "capacity" && appStatusReads > 1) outsideApp.add("outside-app-two");
+          return result({ sessions: [
           ...[...outsideApp].map(id => ({ id, coordinating_creator_session_id: "app-root",
             activity: { status: "busy" }, is_running: true })),
           ...[...appOwners.values()].map(owner => ({ id: owner.id, coordinating_creator_session_id: "app-root",
             activity: { status: owner.status }, is_running: true })),
-        ] });
+          ] });
+        }
         if (name === "invoke_canvas_action") {
           assert.equal(args.instanceId, "own-radar"); assert.equal(args.actionName, "snapshot");
           return result({ at: new Date().toISOString(), sessions: [...appOwners.values()].map(owner => ({
@@ -130,6 +170,13 @@ st.apply({'project_id':state['project_id'],'expected_revision':state['revision']
           assert.equal(args.interrupt, undefined); assert.equal(args.mode, undefined);
           assert.ok(appOwners.has(args.session_id));
           messages.push(args);
+          if (correction?.startsWith("queue-")) {
+            if (correction === "queue-transport") throw new Error("Existing native queue transport failed");
+            if (correction === "queue-local") return { resultType: "failure", textResultForLlm: JSON.stringify({
+              status: "failed", error: { code: "TASK_NOT_READY", message: "Explicit task-local refusal" } }) };
+            if (correction !== "queue-success") return { resultType: correction.slice("queue-".length),
+              textResultForLlm: "", error: "Operation denied or failed" };
+          }
           return { resultType: "success", textResultForLlm: `Message accepted for priority delivery. Session ID: ${args.session_id}` };
         }
         assert.fail(`Unapproved native tool ${name}`);
@@ -167,12 +214,91 @@ st.apply({'project_id':state['project_id'],'expected_revision':state['revision']
     const tool = tools.find(item => item.name === "architrave_native_watch");
     assert.ok(tool, "actual bridge lacks event scope registration");
     if (appOnly) {
-      const args = { repo, root_session_id: "app-root", model_canvas_instance: "own-radar",
+      const args = { repo: stateRepo, root_session_id: "app-root", model_canvas_instance: "own-radar",
         app_owners: Object.fromEntries([...appOwners.keys()].map((id, i) => [`t${i}`, id])), model: "gpt-fixture" };
       const call = action => tool.handler({ ...args, action,
-        ...(action === "arm" ? { task_ids: ["t0", "t1", "t2", "t3"] } : {}) },
+        ...(action === "arm" ? { task_ids: correction ? ["t2", "t3"] : ["t0", "t1", "t2", "t3"] } : {}) },
         { sessionId: "event-owner", toolCallId: `fixture-app-${action}` })
         .then(result => JSON.parse(result.textResultForLlm));
+      if (correction) {
+        const observe = async predicate => {
+          const until = Date.now() + 10000;
+          while (!await predicate()) {
+            assert.ok(Date.now() < until, JSON.stringify({ correction, state: await call("status"), messages }));
+            await new Promise(resolve => setTimeout(resolve, 10));
+          }
+        };
+        const canonical = () => JSON.parse(execFileSync(python, ["-c", `
+import sys,json
+sys.path.insert(0,sys.argv[1]+'/harness')
+from lifecycle import StateStore
+s=StateStore(sys.argv[2]).read()
+print(json.dumps({'attempts':list(s['attempts'].values())}))
+`, ROOT, stateRepo], { encoding: "utf8" }));
+        let armed;
+        try { armed = await call("arm"); }
+        catch (error) {
+          if (!["wrong-target", "unknown-target"].includes(correction)) throw error;
+          assert.match(error.message, /APP_TARGET/);
+          assert.equal(messages.length, 0); assert.equal(canonical().attempts.length, 0);
+          return { correction, requests: 0, claims: 0, targetRefused: true };
+        }
+        if (["wrong-target", "wrong-workspace", "coordinator", "coordinator-unknown"].includes(correction)) {
+          if (correction === "wrong-target" && armed.status === "failed") {
+            assert.match(armed.error.code, /APP_TARGET/);
+            assert.equal(messages.length, 0); assert.equal(canonical().attempts.length, 0);
+            return { correction, requests: 0, claims: 0, targetRefused: true };
+          }
+          await observe(async () => {
+            const state = await call("status");
+            return messages.length || state.error || state.held.length;
+          });
+          assert.equal(messages.length, 0, `${correction}: no wrong-target/coordinator request`);
+          assert.equal(canonical().attempts.length, 0, `${correction}: no claim`);
+          assert.ok(armed.error || armed.held.length);
+          return { correction, requests: 0, claims: 0, refused: true };
+        }
+        if (["capacity", "coordinator-changed", "source-changed"].includes(correction)) {
+          await observe(async () => (await call("status")).outcomes.length > 0);
+          const state = await call("status");
+          assert.equal(messages.length, 0, `${correction}: zero sends after claim`);
+          assert.equal(canonical().attempts.length, 1, `${correction}: retain existing claim`);
+          assert.equal(state.unconfirmedTaskIds.length, 1);
+          assert.equal(state.outcomes[0].outcome.requestMade, false);
+          await call("disarm");
+          return { correction, requests: 0, claims: 1, unknownReservationRetained: true };
+        }
+        await observe(async () => (await call("status")).outcomes.length === 1 || messages.length === 2);
+        if (correction.startsWith("queue-")) {
+          outsideApp.clear(); emit({ type: "pending_messages.modified" });
+          await observe(async () => {
+            const state = await call("status");
+            return state.error || state.outcomes.length === 2;
+          });
+          const state = await call("status");
+          const local = correction === "queue-local", success = correction === "queue-success";
+          assert.equal(messages.length, local || success ? 2 : 1, `${correction}: failure latch`);
+          assert.equal(canonical().attempts.length, messages.length);
+          assert.equal(state.unconfirmedTaskIds.length, messages.length);
+          if (!local && !success) {
+            assert.ok(state.error);
+            assert.equal(state.outcomes[0].outcome.disposition, "unknown");
+            if (correction !== "queue-transport")
+              assert.equal(state.outcomes[0].outcome.nativeQueueReceipt.error, "Operation denied or failed");
+          } else assert.equal(state.error, undefined);
+          await call("disarm");
+          return { correction, requests: messages.length, claims: canonical().attempts.length,
+            held: Boolean(state.error), unknownReservationsRetained: state.unconfirmedTaskIds.length,
+            firstOutcome: state.outcomes[0].outcome };
+        }
+        await observe(async () => (await call("status")).outcomes.length === 2);
+        const state = await call("status");
+        assert.equal(messages.length, 2); assert.equal(canonical().attempts.length, 2);
+        assert.ok(state.outcomes.every(row => row.outcome.status === "requested" &&
+          row.outcome.disposition === "unknown" && !row.outcome.actualStartedAt));
+        await call("disarm"); assert.equal(starts, 0);
+        return { correction, requests: 2, claims: 2, authorizedWorktreeAllowed: true };
+      }
       const initial = await call("arm");
       assert.equal(initial.binding?.provider, "app-lifecycle");
       assert.equal(messages.length, 0);
@@ -323,6 +449,8 @@ StateStore(Path(sys.argv[2])).initialize('selected-fixture')
       startedAfterArmReturned: 4, replacementWaves: 2, deputyCalls: 0, nativeOutcomes: 4,
       invalidScope: "TASK_NOT_FOUND; zero requests", selectedLifecycle: "LIFECYCLE_SELECTED; no bypass" };
   } finally {
+    if (previousHome === undefined) delete process.env.COPILOT_HOME;
+    else process.env.COPILOT_HOME = previousHome;
     for (const listener of [...listeners]) listeners.delete(listener);
     await rm(temporary, { recursive: true, maxRetries: 5, retryDelay: 100 });
   }
@@ -361,6 +489,52 @@ async function selectedFiftyAdmission() {
   assert.equal(requests.length, fixture.capacity);
   return { evidence: "original50graph controlled safe admission only; no model/host/terminal/full-refill proof",
     packets: fixture.packets, queued: requests.length, unknownReserved: fixture.capacity, accepted: 0, duplicates: 0 };
+}
+
+async function appReceiptControls() {
+  const source = execFileSync("git", ["show",
+    "0c2c175180a1c7b16f4b543a7dc69c648c391cde:extensions/architrave-native/pool_replenishment.mjs"],
+  { cwd: ROOT, encoding: "utf8" });
+  const frozen = new vm.SourceTextModule(source);
+  await frozen.link(() => { throw new Error("pure helper imports no provider"); });
+  await frozen.evaluate();
+  const receipts = [
+    { resultType: "denied", textResultForLlm: "", error: "Operation denied" },
+    { resultType: "timeout", textResultForLlm: "", error: "Queue outcome unknown" },
+    { resultType: "success", textResultForLlm: "queued" },
+    { resultType: "failure", textResultForLlm: JSON.stringify({
+      status: "failed", error: { code: "TASK_NOT_READY", message: "Explicit local refusal" } }) },
+    { transportError: { name: "Error", message: "Native request outcome unknown" } },
+    undefined,
+    { resultType: "success", textResultForLlm: "queued" },
+  ];
+  const controls = [];
+  for (const [index, receipt] of receipts.entries()) for (const arm of ["0c2", "corrected"]) {
+    const requests = [];
+    const create = arm === "0c2" ? frozen.namespace.createPoolReplenishment : createPoolReplenishment;
+    const pool = create({ binding: { provider: "app-lifecycle", owner: "joined-fixture", repo: "/synthetic/repo",
+      projectId: "selected-fixture", rootClientId: "app-root" }, taskIds: ["A", "B"],
+    inspect: async ids => ({ slots: 1, ready: ids.map(taskId => ({ taskId })), held: [] }),
+    dispatch: async packet => {
+      requests.push(packet.taskId);
+      return { status: "requested", disposition: "unknown", attemptId: `attempt-${packet.taskId}`,
+        ownerSessionId: `owner-${packet.taskId}`, requestMade: true, nativeQueueReceipt: receipt,
+        ...(index === 6 ? { observationError: { code: "APP_REQUEST_OBSERVATION_UNKNOWN" } } : {}) };
+    } });
+    await pool.wake(); await ticks();
+    await pool.wake("capacity-return"); await ticks();
+    const state = pool.snapshot();
+    const failure = ![2, 3].includes(index) && arm === "corrected";
+    assert.deepEqual(requests, failure ? ["A"] : ["A", "B"]);
+    assert.equal(Boolean(state.error), failure);
+    assert.equal(state.unconfirmedTaskIds.length, requests.length);
+    assert.equal(state.outcomes[0].outcome.nativeQueueReceipt?.error, receipt?.error);
+    pool.disarm();
+    assert.equal(pool.snapshot().unconfirmedTaskIds.length, requests.length);
+    controls.push({ arm, resultType: receipt?.resultType ?? "unknown", requests, unknownReservations: requests.length,
+      error: state.error?.code ?? null, noReleaseOnDisarm: true });
+  }
+  return { evidence: "same source-contract receipts on exact frozen/current pure App pool; not host outcome", controls };
 }
 
 async function failureDuringReadiness(code) {
@@ -674,7 +848,22 @@ async function replay(arm, pattern) {
     needsInputActive: 0, traces, cost: null };
 }
 
-if (process.argv.includes("--app-admission")) {
+if (process.argv.includes("--safe-admission-corrections")) {
+  const selected = process.argv.includes("--case") ? process.argv[process.argv.indexOf("--case") + 1] : "all";
+  assert.ok(["all", "target", "coordinator", "queue", "capacity", "pool-queue"].includes(selected));
+  const cases = [
+    ...(["all", "target"].includes(selected) ?
+      ["wrong-target", "wrong-workspace", "unknown-target", "isolated", "root-files", "source-changed"] : []),
+    ...(["all", "coordinator"].includes(selected) ? ["coordinator", "coordinator-unknown", "coordinator-changed"] : []),
+    ...(["all", "queue"].includes(selected) ?
+      ["queue-denied", "queue-failure", "queue-rejected", "queue-timeout", "queue-transport", "queue-success", "queue-local"] : []),
+    ...(["all", "capacity"].includes(selected) ? ["capacity"] : []),
+  ];
+  const results = [];
+  for (const name of cases) results.push(await joinedRpcCase(true, false, name));
+  console.log(JSON.stringify({ evidence: "existing selected SDK/Python pipe fixture; no actual App/provider calls", results,
+    ...(["all", "queue", "pool-queue"].includes(selected) ? { poolReceipts: await appReceiptControls() } : {}) }, null, 2));
+} else if (process.argv.includes("--app-admission")) {
   const selected = process.argv.includes("--case") ? process.argv[process.argv.indexOf("--case") + 1] : "all";
   assert.ok(["all", "graph", "selected", "stopped"].includes(selected));
   console.log(JSON.stringify({

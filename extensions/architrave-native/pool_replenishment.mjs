@@ -21,6 +21,25 @@ export function normalizeDispatchOutcome(outcome) {
     details: outcome.result ?? outcome } };
 }
 
+export function appQueueError(receipt) {
+  if (receipt?.transportError) return { code: "APP_QUEUE_OUTCOME_UNKNOWN",
+    message: "Native queue request outcome is unknown", details: receipt };
+  if (!receipt || !["success", "failure", "rejected", "denied", "timeout"].includes(receipt.resultType) ||
+      typeof receipt.textResultForLlm !== "string")
+    return { code: "APP_QUEUE_RECEIPT_INVALID", message: "Native queue request has no classified receipt", details: receipt ?? null };
+  let reported;
+  try { reported = JSON.parse(receipt.textResultForLlm); }
+  catch (error) { if (!(error instanceof SyntaxError)) throw error; }
+  if (reported?.status === "failed" && isLocalDispatchRefusal(reported.error) &&
+      typeof reported.error.message === "string")
+    return { ...reported.error, details: receipt };
+  if (receipt.resultType === "success" && !receipt.error &&
+      !["failed", "FAIL", "BLOCKED", "unknown"].includes(reported?.status)) return undefined;
+  return { code: `APP_QUEUE_${receipt.resultType.toUpperCase()}`,
+    message: receipt.error || reported?.error?.message || receipt.textResultForLlm || "Native queue request failed",
+    details: receipt };
+}
+
 function failure(error) {
   const message = String(error?.message ?? error);
   const code = /^([A-Z][A-Z0-9_]+):/.exec(message)?.[1] || "NATIVE_HOST_FAILED";
@@ -64,8 +83,13 @@ export function createPoolReplenishment({ binding, taskIds, inspect, dispatch })
         typeof outcome.ownerSessionId === "string" && outcome.ownerSessionId;
       const refused = outcome?.status === "refused" && outcome.claimMade === false &&
         typeof outcome.error?.code === "string" && outcome.error.code;
+      const error = outcome?.error || (outcome?.observationError ?
+        { code: "APP_REQUEST_OBSERVATION_UNKNOWN", message: "App request observation is unavailable",
+          details: outcome.observationError } :
+        outcome?.requestMade ? appQueueError(outcome.nativeQueueReceipt) : undefined);
+      if (error && !isLocalDispatchRefusal(error)) stopped ||= error;
       if (refused) active.delete(packet.taskId);
-      else if (!requested) stopped ||= outcome?.error || {
+      else if (!requested && !error) stopped ||= {
         code: "APP_ADMISSION_UNCLASSIFIED",
         message: "App admission has no classified claim/request receipt; retain its reservation",
         details: outcome ?? null,
