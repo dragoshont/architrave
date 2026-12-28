@@ -1309,10 +1309,11 @@ async function appRoot(args, invocation) {
   if (!session.openCanvases?.some(canvas => canvas.instanceId === args.model_canvas_instance &&
       canvas.canvasId === "agent-radar" && canvas.extensionId === "plugin:agent-radar:agent-radar"))
     throw new Error("APP_OWN_CANVAS_REQUIRED: the model snapshot must come from this Root's opened AgentRadar");
-  const radar = await appMetadata("invoke_canvas_action", {
+  const snapshot = await appMetadata("invoke_canvas_action", {
     instanceId: args.model_canvas_instance, actionName: "snapshot", input: { activeOnly: false },
   });
-  if (!Array.isArray(radar.sessions))
+  const radar = snapshot.result;
+  if (!radar || typeof radar !== "object" || Array.isArray(radar) || !Array.isArray(radar.sessions))
     throw new Error("APP_MODEL_METADATA_INVALID: own AgentRadar returned no session metadata");
   let target = root, appTarget;
   if (args.target_session_id !== undefined) {

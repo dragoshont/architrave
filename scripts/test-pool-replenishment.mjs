@@ -21,6 +21,7 @@ async function joinedRpcCase(appOnly = false, stopBeforeQueue = false, correctio
   const agentRoot = correction?.startsWith("agent-root-");
   const joinedOwner = agentRoot ? "app-root" : "event-owner";
   const toolRoute = correction?.startsWith("tool-route-");
+  const canvasEnvelope = correction?.startsWith("canvas-envelope-");
   const executedNames = [];
   let metadataCalls = 0;
   const delayedQueue = correction?.startsWith("queue-delayed-");
@@ -245,9 +246,15 @@ st.apply({'project_id':state['project_id'],'expected_revision':state['revision']
         }
         if (name === "invoke_canvas_action") {
           assert.equal(args.instanceId, "own-radar"); assert.equal(args.actionName, "snapshot");
-          return result({ at: new Date().toISOString(), sessions: [...appOwners.values()].map(owner => ({
+          const snapshot = { at: new Date().toISOString(), vscodeWindows: [], sessions: [...appOwners.values()].map(owner => ({
             id: owner.id, model: owner.model, status: owner.status, runningTools: [],
-          })) });
+          })) };
+          if (correction === "canvas-envelope-missing") return result(snapshot);
+          if (correction === "canvas-envelope-null") return result({ result: null });
+          if (correction === "canvas-envelope-array") return result({ result: [] });
+          if (correction === "canvas-envelope-no-sessions") return result({ result: { at: snapshot.at } });
+          if (correction === "canvas-envelope-sessions-map") return result({ result: { sessions: {} } });
+          return result({ result: snapshot });
         }
         if (name === "send_session_message") {
           if (correction === "tool-route-send-error")
@@ -333,7 +340,7 @@ st.apply({'project_id':state['project_id'],'expected_revision':state['revision']
         { sessionId: joinedOwner, toolCallId: `fixture-app-${action}` })
         .then(result => {
           const value = JSON.parse(result.textResultForLlm);
-          if (!toolRoute && value.error?.details?.boundary === "app-watch")
+          if (!toolRoute && !canvasEnvelope && value.error?.details?.boundary === "app-watch")
             throw new Error(`${value.error.code}: ${value.error.message} ${value.error.details.route?.cause?.message || ""}`);
           return value;
         });
@@ -352,6 +359,24 @@ from lifecycle import StateStore
 s=StateStore(sys.argv[2]).read()
 print(json.dumps({'attempts':list(s['attempts'].values())}))
 `, ROOT, stateRepo], { encoding: "utf8" }));
+        if (canvasEnvelope) {
+          const armed = await call("arm");
+          if (correction === "canvas-envelope-valid") {
+            assert.equal(armed.error, undefined, JSON.stringify(armed));
+            await observe(() => messages.length === 2);
+            assert.equal(canonical().attempts.length, 2);
+            assert.equal((await call("status")).unconfirmedTaskIds.length, 2);
+            await call("disarm");
+            return { correction, requests: 2, claims: 2, actualResultEnvelopeAccepted: true };
+          }
+          assert.equal(armed.status, "failed");
+          assert.equal(armed.error.code, "APP_MODEL_METADATA_INVALID");
+          assert.equal(armed.claimMade, false); assert.equal(armed.requestMade, false);
+          assert.equal(armed.error.details.admission, "not_requested");
+          assert.equal(messages.length, 0); assert.equal(canonical().attempts.length, 0);
+          assert.equal((await call("status")).status, "not_registered");
+          return { correction, requests: 0, claims: 0, error: armed.error.code };
+        }
         if (toolRoute) {
           const before = await call("status");
           assert.equal(before.status, "not_registered");
@@ -1158,7 +1183,7 @@ if (process.argv.includes("--safe-admission-corrections")) {
   const selected = process.argv.includes("--case") ? process.argv[process.argv.indexOf("--case") + 1] : "all";
   assert.ok(["all", "target", "coordinator", "queue", "capacity", "pool-queue",
     "delayed-queue", "outer-queue", "agent-root", "agent-root-positive",
-    "agent-root-source-changed", "root-capacity", "tool-route"].includes(selected));
+    "agent-root-source-changed", "root-capacity", "tool-route", "canvas-envelope"].includes(selected));
   const cases = [
     ...(["all", "target"].includes(selected) ?
       ["wrong-target", "wrong-workspace", "unknown-target", "isolated", "root-files", "source-changed"] : []),
@@ -1172,6 +1197,9 @@ if (process.argv.includes("--safe-admission-corrections")) {
       "tool-route-ambiguous", "tool-route-mcp", "tool-route-metadata-error", "tool-route-uninitialized",
       "tool-route-execute-error", "tool-route-result", "tool-route-json", "tool-route-denied",
       "tool-route-send-error", "tool-route-late-error"] : []),
+    ...(selected === "canvas-envelope" ? ["canvas-envelope-valid", "canvas-envelope-missing",
+      "canvas-envelope-null", "canvas-envelope-array", "canvas-envelope-no-sessions",
+      "canvas-envelope-sessions-map"] : []),
     ...(selected === "delayed-queue" ?
       ["queue-delayed-denied", "queue-delayed-transport", "queue-success", "queue-local"] : []),
     ...(selected === "agent-root-positive" ? ["agent-root-positive"] : []),
