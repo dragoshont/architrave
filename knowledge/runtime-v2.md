@@ -533,10 +533,13 @@ an executor. Nothing dispatches from them, and `task-start` stays authoritative.
   2. `reconcile`: the repository, commit, or branch has drifted, using the same
      predicate as admission. Dirty files are never drift. Use
      `resume --accept-commit`. Drift beside a live lease yields
-     `wait-for-worker` with a null command instead, because
-     `resume --accept-commit` abandons every RUNNING task. Drift refuses
-     `worker-finish` (STALE_REPOSITORY), so the live peer ends by lease expiry,
-     after which `reconcile` is named.
+     `wait-for-worker` with a null command instead. Direct `resume` refuses
+     unexpired RUNNING leases with `LIVE_WORKER_PENDING` before pausing the Run,
+     rewriting the baseline, or closing worker records, even with
+     `--accept-commit`. RUNNING native owners require positive host
+     cancellation/removal reconciliation (`NATIVE_RECOVERY_PENDING`) even after
+     lease expiry. Drift still refuses `worker-finish` (`STALE_REPOSITORY`);
+     expiry is not proof that the physical host stopped or its effects cleared.
   3. `recover-workers`: a lease has expired or a worker is stale.
   4. `reconcile-side-effect`: a side effect is UNCERTAIN. This includes tasks
      kept from a superseded objective, which `reconcile-side-effect` accepts.
@@ -556,10 +559,13 @@ an executor. Nothing dispatches from them, and `task-start` stays authoritative.
   8. `verify`.
   9. `wait-for-worker`. While any peer holds a live lease, `integrate-candidate`
      and `resume-run` yield to this action. Integration changes the frozen
-     base, and `resume` abandons every RUNNING task. The reason names the
-     deferred kinds. Non-destructive candidate kinds and `dispatch-ready` can
-     still be chosen while peers run. Only the recommendation changes. The
-     `resume` and `integrate` commands keep their own checks.
+     base; `resume` cannot release live leases or unreconciled native owners.
+     The reason names the deferred kinds. Non-destructive candidate kinds and
+     `dispatch-ready` can still be chosen while peers run. The direct `resume`
+     refusals above apply even without drift; `integrate` keeps its own checks.
+     Expired shell records retain their existing recovery behavior and
+     baseline/uncertain-effect guards. Record recovery is not physical host
+     termination or side-effect reconciliation.
   10. `owner-hold`: `ownerRequired` is true. This is chosen only when nothing
       else is actionable.
   11. `plan-tasks`.

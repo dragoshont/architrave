@@ -131,9 +131,14 @@ route without duplicate assignment; reports alone never clear a denied permissio
   `dispatch-ready`, `resume-run`, `verify`, `wait-for-worker`, or `owner-hold`.
   `reconcile-side-effect` also covers tasks kept from a superseded objective.
   While a peer holds a live lease, `integrate-candidate` and `resume-run` yield
-  to `wait-for-worker`. So does `reconcile` under baseline drift, because
-  `resume --accept-commit` abandons RUNNING tasks; drift refuses `worker-finish`,
-  so `reconcile` is named once the live lease expires.
+  to `wait-for-worker`. Under baseline drift, `reconcile` similarly defers beside
+  live leases. Direct `resume`, including `--accept-commit`, refuses an unexpired
+  RUNNING lease with `LIVE_WORKER_PENDING` before pausing the Run, rewriting its
+  baseline, or closing worker records. A RUNNING native owner instead requires
+  positive host cancellation/removal reconciliation (`NATIVE_RECOVERY_PENDING`),
+  even after lease expiry. Expired shell records retain their existing recovery
+  behavior and baseline/uncertain-effect guards; expiry does not terminate the
+  physical host or clear an uncertain effect.
 
 `nextAction` is a reading, not an executor. `task-start` stays authoritative. An
 owner hold never hides other authorized work. See
