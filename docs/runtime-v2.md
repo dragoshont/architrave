@@ -300,8 +300,10 @@ sessions and tools are not observed.
 
 ### Incremental native dispatch (#96)
 
-`architrave_native_watch` explicitly arms a finite `task_ids` scope for one
-native-tasks provider, repository, Run and joined host owner. `action: arm`
+`architrave_native_watch` explicitly arms one finite scope: a native Run or
+selected-lifecycle App admission. These are separate providers, not interchangeable
+task/owner namespaces. For a native Run, bind `repo`, `run_id` and `task_ids`
+to its joined host owner. `action: arm`
 returns the registration/requests snapshot; it is not actual-start or acceptance
 proof. After that invocation returns, a persistent supported session listener
 invalidates readiness on completion/background-change events. The coalesced,
@@ -314,17 +316,78 @@ is required for this registered native Run scope.
 Use `action: status` to read the registration and `action: disarm` to stop new
 admission without cancelling legitimate work. Restart/reload loses this
 session-local registration; rearming is explicit and unknown owners must still
-reconcile. Provider failures latch as their promises settle, including during
+reconcile. For native Run watch, provider failures latch as their promises settle, including during
 an awaited readiness pass, before any further request. Task-local refusals do
 not suppress independent work, and no attempted task is automatically retried.
 The installer pins and bundles the internal pool helper before it is imported.
 
-This is **not** default desktop/sidebar or selected-lifecycle actuation.
-Native task IDs, desktop Project session IDs and optional management peer IDs
-are different namespaces. No management opt-in, permission or model setting is
-enabled. Selected lifecycle still refuses competing Run dispatch. An actual
-permitted binding/loaded extension and two real replenishment waves remain
-required acceptance evidence; local SDK/synthetic tests cannot substitute.
+Native Run watch is not default desktop/sidebar actuation. Selected lifecycle
+still refuses competing Run dispatch (`LIFECYCLE_SELECTED`); the separate App
+provider below uses the selected store, never a substitute Run. No management
+opt-in, permission or model setting is enabled.
+
+The watch tool accepts only these parameters; `repo` and `action` are always
+required, and `action` is `arm`, `status` or `disarm`:
+
+| Parameter | Actual scope |
+| --- | --- |
+| `repo` | Absolute canonical-state location; App admission binds it to the native Root's verified target or own session files as below. |
+| `action` | `arm`, `status` or `disarm`; never permission or cancellation. |
+| `run_id` | Explicit native Run only; never combine with `root_session_id`. |
+| `task_ids` | Arm one to fifty distinct existing canonical task IDs; no decomposition. |
+| `root_session_id` | Select App admission using the actual native App Root identity, verified against this joined caller. |
+| `model_canvas_instance` | App arm: this Root's already-open AgentRadar instance, not another session's canvas. |
+| `app_owners` | App arm: explicit existing native App owner ID for every task ID; no ID conversion or owner allocation. |
+| `model` | App arm: only an explicit user-requested existing owner model to match; does not switch models. |
+
+Use the same provider identity for `status`/`disarm`. The App registration verifies
+Root metadata through the existing native `get_session` tool and obtains fresh
+model/activity context from its **own opened** AgentRadar. The Root must report
+an absolute native target path; the bridge binds its Git common directory, HEAD
+and current non-ignored source fingerprint. The selected store must retain its
+valid recorded location and either be under this Root's own session `files`
+directory or match that target's Git common directory, HEAD and source. Copied
+labels or project names do not establish this binding.
+
+An eligible owner must have this Root as its explicit **current coordinator**;
+historical creator/project labels alone do not authorize a new assignment.
+Project consistency, idle state, pending input/plan/trust/error holds, model and
+running tools are also checked. Every owner, including read-only work, needs an
+absolute workspace whose observed Git common directory, HEAD and source match
+the target. The eligible subset is inspected before unrelated owner metadata,
+preserving independent work rather than requiring a full inventory.
+
+Before queueing, it serializes canonical `claim_task` transactions with current
+revision/capacity and task scope, then revalidates Root, owner, model, observed
+target/workspace source, claim inputs, stops and protected decisions. Native and
+canonical capacity is rechecked before sending; unobserved non-idle outside
+owners retain capacity. Existing grants remain authoritative;
+Root/model/canvas metadata is not permission. The native App
+`send_session_message` call requests existing scoped work without mode/model
+overrides. Its raw queue/transport receipt is retained; `requested` or `failed`
+still has `disposition: unknown`, not acknowledgement, actual start, terminal
+outcome or acceptance. A claim made without a subsequent request remains an
+unknown reservation too. The current App path does not yet guarantee immediate
+pool-wide fencing for delayed generic failures or correct outer-denial versus
+local-payload precedence; do not infer safe continuation or release from a
+local-looking reply. That separately owned correction is not claimed complete here.
+
+After arm returns, supported events including `pending_messages.modified` cause
+coalesced canonical rereads and safe admission of other eligible tasks. They do
+not authenticate a terminal handback. Unknown claims retain capacity across idle
+observations, untrusted handback text and disarm; there is no automatic resend or
+terminal-owner reuse. Assignment-bound host terminal proof plus canonical result/
+release is not supplied by this App provider, so this is **safe admission, not
+automatic full refill**. Native Run settlement remains on its separate existing path.
+No new daemon, timer, deputy/LLM, client, filesystem observer, tracker or permission
+flag is introduced.
+
+Exact source/build and loaded-extension identities matter: the retained `1.2.2`
+version string alone does not identify this build. Source/SDK protocol checks are
+not actual App admission, a real Root two-wave demonstration or original #96
+acceptance. Actual scoped host terminal/release evidence and sustained two-wave
+refill remain open, as do the original #95/#94/#65 criteria; this guidance adds
+no qualification or upgrade gate.
 
 `architrave_native_incremental` accepts `repo`, `run_id` and one to fifty distinct
 `task_ids` already recorded in that Run. It does not decompose tasks or require the
@@ -381,11 +444,12 @@ unproven missing-owner recovery remain unavailable, not invented measurements.
 The focused joined-RPC fixture exercises actual native admission/persistence with
 a simulated SDK, not paid agents or product acceptance.
 
-This capability requires a host exposing the joined structured tasks RPC. Default
-sidebar session messages are incremental guidance, not a guarantee of launching
-while their coordinator is busy. Selected lifecycle state still forbids competing
-legacy Run task dispatch; use supported host/session tools and canonical lifecycle
-claims there. No second lifecycle store is created to bypass that boundary.
+Native Run incremental dispatch requires the joined structured tasks RPC.
+Selected-lifecycle App watch instead uses the native App metadata/message tools,
+its Root-owned model projection and canonical lifecycle claims described above.
+Default sidebar messages alone are not a guarantee of launch or refill while
+their coordinator is busy. Selected state still forbids competing legacy Run
+dispatch; neither path creates a second lifecycle store to bypass that boundary.
 Real-host acceptance is held until separately authorized: record discovery,
 readiness, reservation, request, host acknowledgement, actual start, useful
 outcome and independent acceptance on an actual supported session, with its

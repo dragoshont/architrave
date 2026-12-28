@@ -632,6 +632,60 @@ session ID. Its context is retained; results must belong to the delivered
 WorkPacket. Other hosts fail visibly before admission; there is no shell fallback
 or fake human-judgment checkpoint.
 
+`architrave_native_watch` has two explicit, separate scopes. Native Run watch
+uses `repo`, `run_id`, `action` and finite `task_ids`; selected lifecycle still
+refuses that competing Run dispatcher. Selected App admission uses `repo`,
+`action`, `task_ids`, `root_session_id`, `model_canvas_instance` and `app_owners`
+instead, never `run_id`. `action` is `arm`, `status` or `disarm`; arm binds one
+to fifty existing distinct task IDs. `app_owners` maps every task to an existing
+native App owner ID, not a native tasks-RPC ID or an inferred management-peer ID.
+Optional `model` only matches an explicit user-requested existing owner model;
+it never selects or changes a model. Full parameter scope is in
+[incremental native dispatch](../docs/runtime-v2.md#incremental-native-dispatch-96).
+
+App arm verifies the actual native Root against this joined caller using
+`get_session`, and requires that Root's **own already-open AgentRadar** instance
+for fresh model/activity context. The Root's observed absolute target path binds
+its Git common directory, HEAD and non-ignored source fingerprint. The selected
+store's recorded location must remain valid: a store under that Root's own
+session `files` directory is supported; otherwise its Git common directory,
+HEAD and source must match the target. An arbitrary copied store/project label
+does not satisfy that check.
+
+Public owner metadata must identify the Root as its explicit **current
+coordinator**; a historical creator or project label is not assignment authority.
+Project consistency, eligible idle context without pending input/plan/trust/error
+holds, the expected model and no running tools are also checked. Every owner
+needs an absolute workspace with observed matching Git common directory, HEAD
+and source, including read-only work. Unknown model/context/source/workspace or
+a foreign caller/canvas remains held, not guessed. Eligible tasks are inspected
+incrementally, not after a full owner inventory.
+
+The existing selected store supplies scope/readiness and locked, revision-bound
+`claim_task` before any native App queue request. Configured capacity includes
+canonical, unconfirmed and unobserved non-idle outside owners. Immediately before
+sending, the provider revalidates Root/owner/model, target/workspace source,
+canonical inputs, stops and decisions, and current native/canonical capacity.
+The host still enforces grants; metadata never authenticates authority or
+permits protected effects. `send_session_message` carries no mode/model override.
+The raw queue/transport receipt is retained; a `requested` or `failed` reply
+still has unknown disposition, not acknowledgement, start, terminal execution
+or acceptance. Post-claim observation failure/disarm retains an unknown
+reservation even when no message was requested. Immediate App-wide fencing for
+delayed generic failures and outer-denial/local-payload precedence remain a
+separately owned correction, not an already-working guarantee; local-looking
+error payloads neither prove safe continuation nor release an unknown claim.
+
+After arm returns, supported invalidations including `pending_messages.modified`
+wake a coalesced readiness pass. Idle badges and untrusted handback text do not
+release claims; disarm stops new requests without cancelling work or freeing
+unknown capacity. Assignment-bound host terminal proof and canonical result/
+release are still required for reusable owners and actual sustained refill;
+this provider implements safe App admission, not automatic full refill or the
+original #96 real-Root two-wave acceptance. Original #95/#94/#65 acceptance,
+native unknown-owner/frozen-review holds and independent reviews remain intact.
+No new timer, daemon, deputy/LLM, observer, tracker or permission flag follows.
+
 **Trust boundary:** the user installs the extension and pinned Python bridge
 outside target repositories. The extension, not repository JSON or a claimed
 actor, observes results over its existing host-owned RPC connection. A private
@@ -643,6 +697,11 @@ malicious same-OS-user code. The host owns permissions and execution context;
 the tasks RPC has no per-task cwd/sandbox parameter, so absolute isolated paths
 and post-execution scope checks are defense layers, not an invented host sandbox.
 Native workers cannot execute registered side effects.
+Retain exact source/build and loaded-extension hashes: an unchanged version such
+as `1.2.2` does not identify the candidate. A model/activity projection is not a
+reported execution/model-cost receipt, and source/protocol evidence is not
+installed or real-host qualification. Native Run receipts and App unknown queue
+receipts keep their separate provenance; neither waives protected decisions.
 
 `architrave_native_gate` / `gate-execute` executes the installed quick gate or
 configured build/test through the trusted Python executor, or observes an exact
