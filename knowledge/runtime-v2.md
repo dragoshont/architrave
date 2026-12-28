@@ -671,10 +671,14 @@ permits protected effects. `send_session_message` carries no mode/model override
 The raw queue/transport receipt is retained; a `requested` or `failed` reply
 still has unknown disposition, not acknowledgement, start, terminal execution
 or acceptance. Post-claim observation failure/disarm retains an unknown
-reservation even when no message was requested. Immediate App-wide fencing for
-delayed generic failures and outer-denial/local-payload precedence remain a
-separately owned correction, not an already-working guarantee; local-looking
-error payloads neither prove safe continuation nor release an unknown claim.
+reservation even when no message was requested. Generic queue/transport failure
+sets a shared same-operation admission fence before awaiting receipt observation.
+An authoritative outer denial, rejection, timeout, transport failure or conflicting
+error wins over a local-looking payload; genuine failure without an outer error
+preserves classified local refusal, and valid success stays success. This is
+retained source/SDK-Python proof, not actual Root acknowledgement/start/terminal,
+canonical release or a real two-wave guarantee. Raw receipts and unknown
+reservations remain intact.
 
 After arm returns, supported invalidations including `pending_messages.modified`
 wake a coalesced readiness pass. Idle badges and untrusted handback text do not

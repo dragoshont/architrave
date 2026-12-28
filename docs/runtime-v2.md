@@ -367,10 +367,14 @@ Root/model/canvas metadata is not permission. The native App
 overrides. Its raw queue/transport receipt is retained; `requested` or `failed`
 still has `disposition: unknown`, not acknowledgement, actual start, terminal
 outcome or acceptance. A claim made without a subsequent request remains an
-unknown reservation too. The current App path does not yet guarantee immediate
-pool-wide fencing for delayed generic failures or correct outer-denial versus
-local-payload precedence; do not infer safe continuation or release from a
-local-looking reply. That separately owned correction is not claimed complete here.
+unknown reservation too. Generic queue/transport failure sets the shared
+same-operation admission fence before awaiting receipt observation. Authoritative
+outer denial, rejection, timeout, transport failure or conflicting error takes
+precedence over a local-looking payload. A genuine failure envelope without an
+outer error preserves a classified local refusal; valid success remains success.
+Retained source/SDK-Python controls establish this ordering, not actual Root
+execution, acknowledgement, terminal proof, canonical release or two-wave refill.
+Raw receipts and unknown claims remain retained.
 
 After arm returns, supported events including `pending_messages.modified` cause
 coalesced canonical rereads and safe admission of other eligible tasks. They do
