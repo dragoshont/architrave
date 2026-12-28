@@ -566,6 +566,273 @@ to the actual Git root rather than falsely becoming another repository. A
 confirmed non-Git hook cwd can still close a retired or first paused scope
 against its declared repository; active declarations still require that repository.
 
+## Repeatable Copilot plugin and native refresh
+
+This is the documented manual option for
+[#56](https://github.com/dragoshont/architrave/issues/56), not a new installer or
+permission grant. Execute only an owner-approved target/source and operation;
+finish or safely hand back active work first. Never restart another session,
+Root or Freeform to complete this recipe. Commands below use a POSIX shell and
+Python 3.12+ (`python` may be `python3`); native Windows needs its own supported
+shell/readbacks, not a WSL qualification claim.
+
+### 1. Freeze source, settings and rollback before changing anything
+
+Set `GIT_SOURCE` to the verified checkout, `TAG` to the approved published tag,
+`ASSET` to its exact TAR asset name, and `ARCHIVE`/`EXTRACT`/`RECEIPTS` to new
+private durable paths. Do not select `latest` or overwrite an earlier package.
+Record the intended commit/tree from Git and the release metadata:
+
+```text
+git -C "$GIT_SOURCE" rev-parse "$TAG^{commit}" "$TAG^{tree}"
+gh release view "$TAG" --repo dragoshont/architrave --json tagName,targetCommitish,assets
+gh release download "$TAG" --repo dragoshont/architrave --pattern "$ASSET" --output "$ARCHIVE"
+copilot plugin list --json
+copilot plugin marketplace list --json
+```
+
+The resolved tag must match the approved release commit/tree; compare the asset
+hash below with its published or owner-approved digest. Missing assets or identity
+disagreement hold that refresh, not independent work.
+
+Save these outputs privately. Record the actual previous Architrave ID/path,
+enabled state and marketplace registrations, plus the host's current permission,
+trust and hook-enablement settings. Retain the exact old package, native
+`extension.mjs`, `installation.json` and referenced runtime directory. Hash the
+relevant settings files privately where the host exposes them; do not dump
+credentials. The only intended registry delta is the specifically approved
+Architrave switch: unrelated registrations, enabled/disabled states, permissions,
+hook settings and adopted repository config must remain unchanged.
+
+A local candidate with no approved published tag is a **different source mode**:
+retain its exact commit/tree, Git archive and inventory rather than invent a tag
+or reinstall a retired beta. It does not satisfy tagged-release execution proof.
+No release or publication is authorized by this recipe.
+
+### 2. Compare the complete archive with Git and the actual kit path
+
+List the archive first, then extract only into the new private directory using
+the standard safe extraction filter:
+
+```text
+python -m tarfile --list "$ARCHIVE"
+python -m tarfile --filter data --extract "$ARCHIVE" "$EXTRACT"
+```
+
+Set `PREFIX` to the archive's single enclosing directory, or the empty string
+for an unprefixed archive; set `INSTALLED` initially to that extracted kit root.
+The read-only comparison below verifies every tracked release file, rejecting
+missing/extra archive files, links and byte/mode differences. It prints a complete
+per-file SHA-256 inventory, archive hash, source commit/tree and all seven version
+fields. Run it again with `INSTALLED` set to the **actual path returned by the
+plugin manager** after the authorized switch, not a guessed `_direct` directory.
+Keep both JSON readbacks under `RECEIPTS`. Git/archives must contain only regular
+release files for this recipe; a mismatch is a scoped hold, not permission to
+rewrite source, hashes or filesystem permissions.
+
+```bash
+python - "$GIT_SOURCE" "$TAG" "$ARCHIVE" "$PREFIX" "$INSTALLED" <<'PY'
+import hashlib, json, os, stat, subprocess, sys, tarfile
+from pathlib import Path, PurePosixPath
+source, ref, archive, prefix, installed = sys.argv[1:]
+def git(*args):
+    return subprocess.check_output(["git", "-C", source, *args])
+def sha(raw):
+    return hashlib.sha256(raw).hexdigest()
+expected = {}
+for entry in git("ls-tree", "-rz", "--full-tree", ref).split(b"\0"):
+    if not entry:
+        continue
+    metadata, name = entry.split(b"\t", 1)
+    mode, kind, oid = metadata.decode().split()
+    assert kind == "blob" and mode in {"100644", "100755"}, entry
+    expected[os.fsdecode(name)] = (int(mode, 8) & 0o777, oid)
+rows, versions = [], {}
+with tarfile.open(archive, "r:*") as bundle:
+    files = {}
+    for member in bundle.getmembers():
+        path = PurePosixPath(member.name)
+        assert not path.is_absolute() and ".." not in path.parts, member.name
+        if member.isdir():
+            continue
+        assert member.isfile(), member.name
+        name = path.relative_to(prefix).as_posix() if prefix else path.as_posix()
+        assert name not in files, name
+        files[name] = member
+    assert set(files) == set(expected), "archive/release file sets differ"
+    for name in sorted(expected):
+        mode, oid = expected[name]
+        raw = git("cat-file", "blob", oid)
+        assert bundle.extractfile(files[name]).read() == raw, name
+        assert files[name].mode & 0o777 == mode, name
+        path = Path(installed) / name
+        assert not any(p.is_symlink() for p in (path, *path.parents)), name
+        assert path.is_file() and path.read_bytes() == raw, name
+        assert os.name != "nt", "record native Windows mode limitations separately"
+        assert stat.S_IMODE(path.stat().st_mode) == mode, name
+        rows.append(dict(path=name, sha256=sha(raw), bytes=len(raw), mode=mode))
+    for name, keys in (
+        ("plugin.json", ("version",)), (".claude-plugin/plugin.json", ("version",)),
+        (".codex-plugin/plugin.json", ("version",)),
+        (".github/plugin/marketplace.json", ("metadata", "version")),
+        (".github/plugin/marketplace.json", ("plugins", 0, "version")),
+        (".claude-plugin/marketplace.json", ("metadata", "version")),
+        (".claude-plugin/marketplace.json", ("plugins", 0, "version"))):
+        value = json.loads(git("show", ref + ":" + name))
+        for key in keys:
+            value = value[key]
+        versions[name + ":" + ".".join(map(str, keys))] = value
+assert len(set(versions.values())) == 1, versions
+print(json.dumps(dict(commit=git("rev-parse", ref + "^{commit}").decode().strip(),
+    tree=git("rev-parse", ref + "^{tree}").decode().strip(),
+    archive_sha256=sha(Path(archive).read_bytes()), matched_files=len(rows),
+    versions=versions, files=rows), indent=2))
+PY
+```
+
+Extra manager/cache files are not release files: inspect them separately rather
+than deleting them or allowing them to replace a release path. The comparison
+does not execute archive code or prove an actual loaded session.
+
+### 3. Switch only the authorized plugin registration
+
+Prefer a new immutable local marketplace root over overwriting a live directory.
+Copy the verified kit into a new root, preserving its files and modes:
+
+```text
+mkdir "$MARKETPLACE"
+mkdir -p "$MARKETPLACE/.github/plugin"
+cp -pR "$INSTALLED" "$MARKETPLACE/architrave"
+```
+
+Create only `MARKETPLACE/.github/plugin/marketplace.json` outside that kit, using a unique
+`architrave-release-<tag>-<commit12>` name and the verified version:
+
+```json
+{"name":"<unique-marketplace-name>","owner":{"name":"dragoshont"},
+ "metadata":{"version":"<verified-version>"},
+ "plugins":[{"name":"architrave","version":"<verified-version>","source":"./architrave"}]}
+```
+
+Set `NEW_ID=architrave@<unique-marketplace-name>` and `OLD_ID` to the actual
+previous enabled registration. With explicit switch authorization:
+
+```text
+copilot plugin marketplace add "$MARKETPLACE"
+copilot plugin disable "$OLD_ID"
+copilot plugin install "$NEW_ID"
+copilot plugin list --json
+copilot plugin marketplace list --json
+```
+
+If Architrave was disabled, preserve that choice: do not leave the new install
+enabled without authority. Retain all old registrations/roots for active sessions
+and rollback; do not uninstall unrelated plugins, rewrite registry JSON or clear
+the cache. A local marketplace is live source, not a copied installation;
+`plugin update` can be a no-op for it. No unsupported `--force` flag is required.
+Repeat the every-file comparison against the path actually reported, then compare
+the recorded settings/registrations, allowing only the approved target delta.
+
+### 4. Refresh and read back the separate native host
+
+Run exactly one applicable existing installer **from the verified kit**:
+
+```text
+python "$INSTALLED/tools/install_update.py" native-host-install
+```
+
+That is a user-scope native installation. If the grant is only for the current
+existing session directory, use the narrower alternative instead, not both:
+
+```text
+python "$INSTALLED/tools/install_update.py" native-host-stage "/absolute/session-state/<actual-own-session-uuid>"
+```
+
+Save its JSON stdout as `NATIVE_RECEIPT`. It names the real extension/root,
+version, wrapper/Python SHA-256 and every pinned runtime file. Check them against
+the full kit, not just a version label:
+
+```bash
+python - "$NATIVE_RECEIPT" "$INSTALLED" <<'PY'
+import hashlib, json, sys
+from pathlib import Path
+m = json.loads(Path(sys.argv[1]).read_text())
+kit, active, root = Path(sys.argv[2]), Path(m["extension"]), Path(m["root"])
+def sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+assert sha(active / "extension.mjs") == m["extensionSha256"]
+assert sha(kit / "extensions/architrave-native/bridge.mjs") == m["extensionSha256"]
+assert sha(Path(m["python"])) == m["pythonSha256"]
+actual = json.loads((active / "installation.json").read_text())
+assert all(actual[key] == m[key] for key in
+           ("version", "root", "python", "pythonSha256", "extensionSha256", "files"))
+assert m["version"] == json.loads((kit / "plugin.json").read_text())["version"]
+for name, digest in m["files"].items():
+    path = Path(name)
+    assert sha(path) == digest == sha(kit / path.relative_to(root)), name
+print(json.dumps(dict(version=m["version"], extensionSha256=m["extensionSha256"],
+    pythonSha256=m["pythonSha256"], matched_pins=len(m["files"]), root=str(root)), indent=2))
+PY
+```
+
+Use the supported host extension reload only for the authorized session; in
+the Copilot app these are `extensions_reload`, then `extensions_manage` inspect
+for the exact native extension. Retain actual PID/path/ready/import/bootstrap
+observations and reconcile them with the same wrapper/manifest hashes.
+Staged files, `ready`, builtin agent listing and direct `session.rpc.tasks.list`
+are different observations. Never create an empty Run, launch a model or bypass
+a denied capability merely to manufacture that proof.
+
+### 5. Run installed checks, then give an honest restart/rollback result
+
+Run the three required installed suites once for this changed candidate,
+retaining individual exit codes/output; stop and report a failure rather than
+looping or substituting source-checkout success:
+
+```text
+python -B "$INSTALLED/scripts/test-delivery-check.py"
+python -B "$INSTALLED/scripts/test-session-guard.py"
+python -B "$INSTALLED/scripts/test-delivery-audit.py"
+```
+
+Recheck release/native hashes afterwards and verify permissions, registrations
+and hook enablement are unchanged except for the approved switch. Report
+**source/tag/archive/install identity**, **native staged/executing identity**,
+**future default**, **installed checks**, and **actual loaded agent/skill/hook**
+separately. A fresh supported session must report its actual loaded paths/content;
+native reload does not replace retained skill text. An old `1.2.2` version or
+generic `hook.end` is not exact loaded-build proof. In-place refresh remains
+separate #65 qualification, not an assumption.
+
+Tell the owner: **restart the Copilot app only after active work is safely
+settled, settings/readbacks and required checks pass, and the scoped restart is
+authorized**. This recipe never restarts it automatically. After the owner
+reopens, retain fresh loaded-context evidence; until then say installed/future
+default changed, existing sessions may still use the old source.
+
+Rollback is a separate authorized operation: disable only `NEW_ID`, re-enable
+the retained `OLD_ID` if previously enabled, and verify all other records/settings.
+For native rollback, use the retained verified old kit with the same applicable
+installer scope, reload only the authorized host, and read it back again. Reconcile
+live owners, external effects and actual ledger/reader compatibility first;
+restoring files cannot undo an effect. Never prune/reseal state or reinstall a
+retired beta simply to make a reader accept it.
+
+**Retained local example, not tagged-release or whole-session acceptance:**
+accepted commit `8b000e626434a334ccd4c713df50a8b551c0a7f3`, tree
+`b48b4b7950c06cffdfa0c67a924f44ccd077195e`, version `1.2.2`, recorded 350
+byte/mode matches and seven version fields; archive SHA-256
+`1aa336275587d2e52573feab38f3cdde08a2f7bce32845bddb358069b3235016`,
+inventory SHA-256 `7f00e78562a6f6c2d5c76a73cdce3944b3cf630ad77e3ccffaa98ea8a9ad0f6a`.
+Its separately authorized 2026-12-28 native stage/reload recorded wrapper
+`5f3f4508c8a61079f7c76a84747c1bfbdeae0faf4a70e878ff3de105af1d8efe`
+and all 26 pins; future 8b registration was separately enabled with the prior
+registration retained. Those operations are not instructions to replay them.
+The later loaded readback still retained Feb-source skill context, lacked exact
+hook-source identity and did not establish direct SDK listing. Original #61
+feature selection and real multi-wave delivery remain separate, not gates on
+writing or adopting this manual recipe.
+
 ## Limits
 
 This is not a security sandbox or an assurance that every agent will declare

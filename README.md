@@ -665,9 +665,14 @@ Finish or safely pause work before updating, then start fresh sessions and
 verify the loaded skill, agent and hook paths and content identities. Read
 back the separately installed native bridge if used. An installed hash or
 restart request is not loaded-context evidence; in-place refresh remains
-[unqualified](https://github.com/dragoshont/architrave/issues/65). The installer
-handles the bridge separately; it is not the combined release refresh and
-readback procedure tracked in [#56](https://github.com/dragoshont/architrave/issues/56).
+[unqualified](https://github.com/dragoshont/architrave/issues/65). Use the
+[repeatable manual refresh recipe](docs/delivery-authenticity.md#repeatable-copilot-plugin-and-native-refresh)
+for an explicitly authorized exact release: tagged archive, every-file
+Git/archive/install comparison, preserved settings, separate native refresh,
+installed checks and loaded-version/hash readbacks. This documents the manual
+option in [#56](https://github.com/dragoshont/architrave/issues/56); it neither
+publishes a release nor proves that an existing session loaded it. An untagged
+local candidate remains identified by commit/tree/archive, not version alone.
 Remove superseded Architrave registrations and cached directories only after
 the sessions using them have reloaded. Do not clear the whole Copilot cache or
 delete unrelated plugins or session history.
