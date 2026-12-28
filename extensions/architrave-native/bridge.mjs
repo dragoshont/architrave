@@ -1238,7 +1238,7 @@ function appOutsideCapacity(status, current, rootId) {
   return status.sessions.filter(owner => owner.id !== rootId && !liveWorkers.has(owner.id) &&
     (appCoordinated(owner, rootId) || owner.coordinating_creator_session_id === undefined &&
       owner.creator_session_id === rootId) &&
-    (owner.activity?.status === "busy" || owner.activity?.status === "unknown" && owner.is_running === true)).length;
+    owner.activity?.status !== "idle").length;
 }
 
 async function appState(args, invocation, action, extra) {

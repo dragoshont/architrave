@@ -70,7 +70,7 @@ if sys.argv[3]=='app':
     if (correction) {
       for (const owner of appOwners.values()) { owner.model = "gpt-fixture"; delete owner.last_error; }
       outsideApp.clear();
-      if (correction.startsWith("queue-") || ["capacity", "coordinator-changed", "source-changed"].includes(correction))
+      if (correction.startsWith("queue-") || ["capacity", "capacity-unknown", "coordinator-changed", "source-changed"].includes(correction))
         outsideApp.add("outside-app-one");
       if (["wrong-target", "wrong-workspace"].includes(correction)) {
         ownerWorkspace = join(temporary, "wrong-repository");
@@ -152,10 +152,11 @@ st.apply({'project_id':state['project_id'],'expected_revision':state['revision']
         }
         if (name === "get_sessions_status") {
           appStatusReads++;
-          if (correction === "capacity" && appStatusReads > 1) outsideApp.add("outside-app-two");
+          if (["capacity", "capacity-unknown"].includes(correction) && appStatusReads > 1) outsideApp.add("outside-app-two");
           return result({ sessions: [
           ...[...outsideApp].map(id => ({ id, coordinating_creator_session_id: "app-root",
-            activity: { status: "busy" }, is_running: true })),
+            activity: { status: correction === "capacity-unknown" ? "unknown" : "busy" },
+            ...(correction === "capacity-unknown" ? {} : { is_running: true }) })),
           ...[...appOwners.values()].map(owner => ({ id: owner.id, coordinating_creator_session_id: "app-root",
             activity: { status: owner.status }, is_running: true })),
           ] });
@@ -258,7 +259,7 @@ print(json.dumps({'attempts':list(s['attempts'].values())}))
           assert.ok(armed.error || armed.held.length);
           return { correction, requests: 0, claims: 0, refused: true };
         }
-        if (["capacity", "coordinator-changed", "source-changed"].includes(correction)) {
+        if (["capacity", "capacity-unknown", "coordinator-changed", "source-changed"].includes(correction)) {
           await observe(async () => (await call("status")).outcomes.length > 0);
           const state = await call("status");
           assert.equal(messages.length, 0, `${correction}: zero sends after claim`);
@@ -857,7 +858,7 @@ if (process.argv.includes("--safe-admission-corrections")) {
     ...(["all", "coordinator"].includes(selected) ? ["coordinator", "coordinator-unknown", "coordinator-changed"] : []),
     ...(["all", "queue"].includes(selected) ?
       ["queue-denied", "queue-failure", "queue-rejected", "queue-timeout", "queue-transport", "queue-success", "queue-local"] : []),
-    ...(["all", "capacity"].includes(selected) ? ["capacity"] : []),
+    ...(["all", "capacity"].includes(selected) ? ["capacity", "capacity-unknown"] : []),
   ];
   const results = [];
   for (const name of cases) results.push(await joinedRpcCase(true, false, name));
