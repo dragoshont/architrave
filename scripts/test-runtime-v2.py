@@ -3417,7 +3417,8 @@ class RuntimeV2Tests(unittest.TestCase):
             self.assertEqual([], status["holds"])
             self.runtime_cli("task-start", run_id, "first", "--worker-id", "w-first")
             status = self.runtime_cli("status", run_id)["result"]
-            self.assertEqual([{"taskId": "second", "code": "PARALLELISM_EXCEEDED"}], status["execution"]["notDispatchable"])
+            self.assertEqual([{"taskId": "second", "code": "PARALLELISM_EXCEEDED", "classification": "held"}],
+                             status["execution"]["notDispatchable"])
             self.assertEqual([], status["execution"]["sequenced"])
             self.assertEqual("PARALLELISM_EXCEEDED", self.runtime_cli("task-start", run_id, "second", "--worker-id",
                                                                       "w-second", expected=1)["error"]["code"])
@@ -3430,7 +3431,8 @@ class RuntimeV2Tests(unittest.TestCase):
         (self.repo / "README.md").write_text("# Moved\n", encoding="utf-8")
         self.git("commit", "-qam", "baseline moved")
         status = self.runtime_cli("status", run_id)["result"]
-        self.assertEqual([{"taskId": "denied", "code": "STALE_REPOSITORY"}], status["execution"]["notDispatchable"])
+        self.assertEqual([{"taskId": "denied", "code": "STALE_REPOSITORY", "classification": "held"}],
+                         status["execution"]["notDispatchable"])
         self.assertEqual([], status["holds"])
         self.assertEqual("reconcile", status["nextAction"]["kind"])
         self.assertEqual("STALE_REPOSITORY", self.runtime_cli("task-start", run_id, "denied", "--worker-id", "w-denied",
