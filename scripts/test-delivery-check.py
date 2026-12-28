@@ -159,6 +159,84 @@ class DeliveryFixture(unittest.TestCase):
 
 
 class DeliveryChecks(DeliveryFixture):
+    def app_terminal_case(self):
+        journal = check.session_report_path(SESSION).parents[1] / "events.jsonl"
+        header = {"id": "app-header", "type": "session.start", "timestamp": "2026-01-01T10:00:00Z",
+                  "parentId": None, "data": {"sessionId": SESSION,
+                  "context": {"cwd": str(self.repo), "repository": "fixture/repo"}}}
+        prior = {"id": "app-prior", "type": "assistant.turn_end", "timestamp": "2026-01-01T10:00:01Z",
+                 "parentId": header["id"], "data": {"turnId": "prior"}}
+        self.write_log(SESSION, [header, prior])
+        anchor = check.app_session_anchor(SESSION, str(self.repo), "fixture/repo")
+        payload = {"stateRepository": str(self.repo), "verifiedAppWorkspace": str(self.repo),
+                   "reportedRepository": "fixture/repo", "canonicalWorkerId": "app-worker",
+                   "claimedAttemptId": "app-attempt", "claimedInputs": "app-inputs"}
+        prompt = ("Execute only selected lifecycle task app-task, attempt app-attempt.\n" +
+                  json.dumps(payload, separators=(",", ":")))
+        message = {"id": "app-message", "type": "user.message", "timestamp": "2026-01-01T10:00:02Z",
+                   "parentId": prior["id"], "data": {"content": prompt, "messageId": "native-message",
+                   "source": "agent-app-root", "turnId": "0", "interactionId": "app-interaction",
+                   "transformedContent": "<cross_session_message>\nfrom_session_id: app-root\n"
+                   "source_tool_call_id: app-tool-fixture\n</cross_session_message>\n" + prompt}}
+        turn = {"id": "app-turn", "type": "assistant.turn_start", "timestamp": "2026-01-01T10:00:03Z",
+                "parentId": message["id"], "data": {"turnId": "0", "interactionId": "app-interaction"}}
+        terminal = {"id": "app-terminal", "type": "session.task_complete",
+                    "timestamp": "2026-01-01T10:00:04Z", "parentId": turn["id"],
+                    "data": {"success": True, "summary": "Scoped execution ended; no acceptance."}}
+        rows = [header, prior, message, turn, terminal]
+        self.write_log(SESSION, rows)
+        binding = {"rootClientId": "app-root", "workerClientId": "app-worker", "taskId": "app-task",
+                   "attemptId": "app-attempt", "inputs": "app-inputs", "stateRepository": str(self.repo),
+                   "workspace": str(self.repo), "repository": "fixture/repo", "nativeToolCallId": "app-tool-fixture",
+                   "requestedAt": "2026-01-01T10:00:01Z", "promptSha256": hashlib.sha256(prompt.encode()).hexdigest(),
+                   "journal": anchor}
+        return journal, rows, binding
+
+    def test_app_host_terminal_exact_lineage_without_invented_generation(self):
+        _, rows, binding = self.app_terminal_case()
+        proof = check.app_host_terminal(SESSION, binding)
+        self.assertEqual("app-terminal", proof["terminalEventId"])
+        self.assertEqual("native-message", proof["messageId"])
+        self.assertNotIn("generation", proof)
+        rows.append({"id": "later-input", "parentId": "app-terminal", "type": "user.message",
+                     "timestamp": "2026-01-01T10:00:05Z", "data": {"content": "Independent later work"}})
+        self.write_log(SESSION, rows)
+        self.assertEqual(proof, check.app_host_terminal(SESSION, binding))
+
+    def test_app_host_terminal_unknown_stale_interleaved_and_duplicate_remain_unknown(self):
+        _, original, original_binding = self.app_terminal_case()
+        for case in ["missing", "stale-inputs", "wrong-root", "wrong-request", "interleaved",
+                     "resume", "checkpoint", "subagent", "interaction", "duplicate", "rotated"]:
+            with self.subTest(case=case):
+                rows, binding = copy.deepcopy(original), copy.deepcopy(original_binding)
+                if case == "missing":
+                    rows.pop()
+                elif case == "stale-inputs":
+                    binding["inputs"] = "changed"
+                elif case == "wrong-root":
+                    binding["rootClientId"] = "foreign-root"
+                elif case == "wrong-request":
+                    binding["nativeToolCallId"] = "another-request"
+                elif case in {"interleaved", "resume"}:
+                    rows.insert(-1, {"id": "barrier", "parentId": "app-turn",
+                        "timestamp": "2026-01-01T10:00:03Z",
+                        "type": "user.message" if case == "interleaved" else "session.resume",
+                        "data": {"content": "No authority to attribute the later terminal"}})
+                    rows[-1]["parentId"] = "barrier"
+                elif case == "checkpoint":
+                    rows[-1]["checkpoint"] = True
+                elif case == "subagent":
+                    rows[-1]["agentId"] = "not-the-root"
+                elif case == "interaction":
+                    rows[-2]["data"]["interactionId"] = "foreign-interaction"
+                elif case == "duplicate":
+                    rows.append({**copy.deepcopy(rows[-1]), "id": "second-terminal", "parentId": "app-terminal"})
+                elif case == "rotated":
+                    binding["journal"]["inode"] = "another-journal"
+                self.write_log(SESSION, rows)
+                with self.assertRaises((ValueError, OSError)):
+                    check.app_host_terminal(SESSION, binding)
+
     def test_scoped_done_excludes_unrelated_requirements_lanes_and_findings(self):
         (self.repo / "architrave.config.json").write_text(json.dumps({
             "kind": "knowledge", "build": "git diff --check", "test": "python checks.py"}))

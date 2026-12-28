@@ -82,19 +82,164 @@ def read_json(path: Path) -> dict:
     return value
 
 
-def events(session_id: str) -> list[dict]:
+def events(session_id: str, *, strict: bool = False, identity: dict | None = None) -> list[dict]:
     path = session_report_path(session_id).parents[1] / "events.jsonl"
     file_identity(path)
     result = []
     with path.open(encoding="utf-8") as handle:
+        if identity is not None:
+            info = os.fstat(handle.fileno())
+            identity.update(device=str(info.st_dev), inode=str(info.st_ino))
         for line in handle:
             try:
                 item = json.loads(line)
             except json.JSONDecodeError:
+                if strict:
+                    raise ValueError("host journal contains an incomplete record") from None
                 continue  # Concurrent trailing log fragments do not become evidence.
-            if isinstance(item, dict) and isinstance(item.get("data"), dict):
+            if strict:
+                if (not isinstance(item, dict) or not isinstance(item.get("id"), str) or not item["id"]
+                        or not isinstance(item.get("type"), str) or not item["type"]
+                        or item.get("parentId") is not None and not isinstance(item["parentId"], str)):
+                    raise ValueError("host journal contains an unidentified record")
+                result.append(item)
+            elif isinstance(item, dict) and isinstance(item.get("data"), dict):
                 result.append(item)
     return result
+
+
+def _app_event_data(row: dict) -> dict:
+    value = row.get("data")
+    return value if isinstance(value, dict) else {}
+
+
+def app_session_anchor(session_id: str, workspace: str, repository: str) -> dict:
+    identity: dict = {}
+    rows = events(session_id, strict=True, identity=identity)
+    path = session_report_path(session_id).parents[1] / "events.jsonl"
+    current = path.stat()
+    if identity != {"device": str(current.st_dev), "inode": str(current.st_ino)}:
+        raise ValueError("host journal was replaced during observation")
+    headers = [row for row in rows if row["type"] == "session.start"]
+    if not headers:
+        raise ValueError("host journal header is unavailable")
+    header = headers[0]
+    data = _app_event_data(header)
+    context = data.get("context") if isinstance(data.get("context"), dict) else {}
+    if (data.get("sessionId") != session_id or context.get("cwd") != workspace
+            or context.get("repository") != repository):
+        raise ValueError("host journal session/workspace/repository differs")
+    return {**identity, "headerId": header["id"], "afterEventId": rows[-1]["id"]}
+
+
+def app_host_terminal(session_id: str, binding: dict) -> dict:
+    required = ("rootClientId", "workerClientId", "taskId", "attemptId", "inputs", "stateRepository",
+                "workspace", "repository", "promptSha256", "requestedAt", "nativeToolCallId")
+    if not isinstance(binding, dict) or any(not isinstance(binding.get(key), str) or not binding[key] for key in required):
+        raise ValueError("exact App request binding is incomplete")
+    if not isinstance(binding.get("journal"), dict):
+        raise ValueError("host request journal anchor is unavailable")
+    identity: dict = {}
+    rows = events(session_id, strict=True, identity=identity)
+    path = session_report_path(session_id).parents[1] / "events.jsonl"
+    info = path.stat()
+    anchor = binding["journal"]
+    if (identity != {"device": str(info.st_dev), "inode": str(info.st_ino)}
+            or any(str(anchor.get(key)) != identity[key] for key in ("device", "inode"))):
+        raise ValueError("host journal identity changed")
+    headers = [row for row in rows if row["type"] == "session.start"]
+    if not headers or headers[0]["id"] != anchor["headerId"]:
+        raise ValueError("host journal header changed")
+    data = _app_event_data(headers[0])
+    context = data.get("context") if isinstance(data.get("context"), dict) else {}
+    if (data.get("sessionId") != session_id or context.get("cwd") != binding["workspace"]
+            or context.get("repository") != binding["repository"]):
+        raise ValueError("host journal binding differs")
+    anchors = [i for i, row in enumerate(rows) if row["id"] == anchor["afterEventId"]]
+    if len(anchors) != 1:
+        raise ValueError("host request journal anchor is unavailable or ambiguous")
+    window = rows[anchors[0]:]
+    by_id = {row["id"]: row for row in window}
+    if len(by_id) != len(window):
+        raise ValueError("host journal has duplicate identities")
+    prefix = f"Execute only selected lifecycle task {binding['taskId']}, attempt {binding['attemptId']}.\n"
+    messages = [row for row in window[1:] if row["type"] == "user.message" and not row.get("agentId")
+                and _app_event_data(row).get("source") == f"agent-{binding['rootClientId']}"
+                and isinstance(_app_event_data(row).get("content"), str)
+                and row["data"]["content"].startswith(prefix)
+                and hashlib.sha256(row["data"]["content"].encode()).hexdigest() == binding["promptSha256"]]
+    if len(messages) != 1:
+        raise ValueError("exact host request is unavailable or ambiguous")
+    message = messages[0]
+    received = message["data"]
+    content = received["content"]
+    marker = content.find('{"stateRepository":')
+    if marker < 0:
+        raise ValueError("scoped native request payload is unavailable")
+    payload, end = json.JSONDecoder().raw_decode(content[marker:])
+    expected = {"stateRepository": binding["stateRepository"], "verifiedAppWorkspace": binding["workspace"],
+                "reportedRepository": binding["repository"], "canonicalWorkerId": binding["workerClientId"],
+                "claimedAttemptId": binding["attemptId"]}
+    if (not isinstance(payload, dict) or content[marker + end:].strip()
+            or any(payload.get(key) != value for key, value in expected.items())):
+        raise ValueError("scoped native request payload differs")
+    if "claimedInputs" in payload:
+        if payload["claimedInputs"] != binding["inputs"]:
+            raise ValueError("scoped native request inputs differ")
+    else:
+        preclaim = payload.get("observedPreClaimContext")
+        tasks = preclaim.get("tasks", []) if isinstance(preclaim, dict) else []
+        scoped = [task for task in tasks if isinstance(task, dict) and task.get("id") == binding["taskId"]] if isinstance(tasks, list) else []
+        if (len(scoped) != 1 or not isinstance(scoped[0].get("acceptance"), list)
+                or not scoped[0]["acceptance"] or any(
+                    not isinstance(item, dict) or item.get("inputs") != binding["inputs"]
+                    for item in scoped[0]["acceptance"])):
+            raise ValueError("legacy scoped native request inputs are unavailable")
+    if (any(not isinstance(received.get(key), str) or not received[key] for key in ("messageId", "interactionId"))
+            or timestamp(message["timestamp"]) < timestamp(binding["requestedAt"])):
+        raise ValueError("host request identity/time is unavailable")
+    transformed = received.get("transformedContent")
+    wrapper = re.search(r"<cross_session_message>\n(.*?)</cross_session_message>",
+                        transformed, re.S) if isinstance(transformed, str) else None
+    if (not wrapper or f"from_session_id: {binding['rootClientId']}\n" not in wrapper[1]
+            or f"source_tool_call_id: {binding['nativeToolCallId']}\n" not in wrapper[1]):
+        raise ValueError("current native request wrapper differs")
+    starts = [row for row in window if row["type"] == "assistant.turn_start" and not row.get("agentId")
+              and row.get("parentId") == message["id"]
+              and _app_event_data(row).get("turnId") == received.get("turnId")
+              and _app_event_data(row).get("interactionId") == received["interactionId"]]
+    if len(starts) != 1:
+        raise ValueError("exact consuming host turn is unavailable or ambiguous")
+    barriers = {"session.start", "session.resume", "session.checkpoint", "session.compaction_complete"}
+    positions = {row["id"]: i for i, row in enumerate(window)}
+    terminals = []
+    for terminal in window:
+        if (terminal["type"] != "session.task_complete" or terminal.get("agentId")
+                or _app_event_data(terminal).get("success") is not True):
+            continue
+        cursor, chain, seen = terminal, [], set()
+        while cursor["id"] != message["id"]:
+            if (cursor["id"] in seen or cursor.get("parentId") not in by_id
+                    or positions[cursor["parentId"]] >= positions[cursor["id"]]):
+                break
+            seen.add(cursor["id"])
+            chain.append(cursor)
+            cursor = by_id[cursor["parentId"]]
+        else:
+            between = window[1:window.index(terminal) + 1]
+            if (timestamp(terminal["timestamp"]) < timestamp(starts[0]["timestamp"])
+                    or starts[0]["id"] not in seen or any(row.get("checkpoint") for row in chain)
+                    or any(not row.get("agentId") and (row["type"] in barriers or
+                           row["type"] == "user.message" and row["id"] != message["id"]) for row in between)):
+                continue
+            terminals.append(terminal)
+    if len(terminals) != 1:
+        raise ValueError("unique uninterrupted successful host terminal is unavailable")
+    terminal = terminals[0]
+    return {"messageEventId": message["id"], "messageId": received["messageId"],
+            "turnStartEventId": starts[0]["id"], "interactionId": received["interactionId"],
+            "terminalEventId": terminal["id"], "terminalAt": terminal["timestamp"],
+            "runtimeSessionId": session_id, "journal": {**identity, "headerId": headers[0]["id"]}}
 
 
 def timestamp(value: object) -> datetime:

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import hashlib
+import os
 import datetime as dt
 from pathlib import Path
 import shutil
@@ -112,6 +113,83 @@ class NativeHostTests(unittest.TestCase):
                                observedAt="2026-12-28T13:00:00Z")
                     self.assertEqual(code, error.exception.code)
                     self.assertEqual(before, store.read())
+
+    def test_selected_app_settlement_requires_host_terminal_and_is_exactly_idempotent(self):
+        store, api, native = self.selected_app_fixture()
+        native("app-claim", taskIds=["next"], attemptId="app-next", ownerSessionId="owner-next",
+               capacity=2, commandId="app-claim-next")
+        api("claim_task", {"id": "manual-owner", "task_id": "manual", "worker": "unrelated",
+                          "host": "manual", "read_only": True})
+        identity = {"candidate": "fixture:result", "source": "fixture:source",
+                    "base": "fixture:base", "check_inputs": "fixture:checks"}
+        api("record_result", {"attempt_id": "app-next", "artifact": identity["candidate"],
+                              "summary": "Scoped result, not acceptance", "identity": identity})
+        attempt = store.read()["attempts"]["app-next"]
+        runtime = "11111111-1111-4111-8111-111111111111"
+        home = (self.repo.parent / "host-profile").resolve()
+        with mock.patch.dict(os.environ, {"COPILOT_HOME": str(home)}):
+            sys.path.insert(0, str(ROOT / "gates"))
+            import delivery_check as check
+            journal = check.session_report_path(runtime).parents[1] / "events.jsonl"
+            journal.parent.mkdir(parents=True)
+            rows = [
+                {"id": "header", "type": "session.start", "timestamp": "2026-01-01T10:00:00Z",
+                 "parentId": None, "data": {"sessionId": runtime,
+                 "context": {"cwd": str(self.repo), "repository": "fixture/repository"}}},
+                {"id": "prior", "type": "assistant.turn_end", "timestamp": "2026-01-01T10:00:01Z",
+                 "parentId": "header", "data": {"turnId": "previous"}},
+            ]
+            def write_log():
+                journal.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+            write_log()
+            anchor = check.app_session_anchor(runtime, str(self.repo), "fixture/repository")
+            payload = {"stateRepository": str(store.root), "verifiedAppWorkspace": str(self.repo),
+                       "reportedRepository": "fixture/repository", "canonicalWorkerId": "owner-next",
+                       "claimedAttemptId": "app-next", "claimedInputs": attempt["inputs"]}
+            prompt = ("Execute only selected lifecycle task next, attempt app-next.\n" +
+                      json.dumps(payload, separators=(",", ":")))
+            rows.extend([
+                {"id": "received", "type": "user.message", "timestamp": "2026-01-01T10:00:02Z",
+                 "parentId": "prior", "data": {"content": prompt, "messageId": "native-message",
+                 "source": "agent-app-root", "turnId": "0", "interactionId": "interaction",
+                 "transformedContent": "<cross_session_message>\nfrom_session_id: app-root\n"
+                 "source_tool_call_id: app-tool-fixture\n</cross_session_message>\n" + prompt}},
+                {"id": "turn", "type": "assistant.turn_start", "timestamp": "2026-01-01T10:00:03Z",
+                 "parentId": "received", "data": {"turnId": "0", "interactionId": "interaction"}},
+            ])
+            write_log()
+            binding = {"rootClientId": "app-root", "workerClientId": "owner-next", "runtimeSessionId": runtime,
+                       "taskId": "next", "attemptId": "app-next", "inputs": attempt["inputs"],
+                       "stateRepository": str(store.root), "workspace": str(self.repo),
+                       "repository": "fixture/repository", "nativeToolCallId": "app-tool-fixture",
+                       "requestedAt": "2026-01-01T10:00:01Z", "journal": anchor,
+                       "promptSha256": hashlib.sha256(prompt.encode()).hexdigest()}
+            owner = {"id": "owner-next", "active_session_id": runtime,
+                     "coordinating_creator_session_id": "app-root", "path": str(self.repo),
+                     "project_repo": "fixture/repository"}
+            api("observe_attempt", {"attempt_id": "app-next", "activity": "completed",
+                "stop_acknowledged": False, "reference": "Canonical completion alone",
+                "observed_at": "2026-01-01T10:00:03Z"})
+            before = store.read()
+            with self.assertRaises(RuntimeFailure):
+                native("app-terminal", ownerMetadata=owner, binding=binding)
+            self.assertEqual(before, store.read())
+            rows.append({"id": "terminal", "type": "session.task_complete",
+                         "timestamp": "2026-01-01T10:00:04Z", "parentId": "turn", "data": {"success": True}})
+            write_log()
+            for changed in [{**binding, "inputs": "stale"}, {**binding, "rootClientId": "other-root"}]:
+                with self.assertRaises(RuntimeFailure):
+                    native("app-terminal", ownerMetadata=owner, binding=changed)
+                self.assertEqual(before, store.read())
+            settled = native("app-terminal", ownerMetadata=owner, binding=binding)
+            self.assertTrue(settled["verified"])
+            self.assertEqual("terminal", settled["terminalEventId"])
+            after = store.read()
+            self.assertEqual(before["attempts"]["manual-owner"], after["attempts"]["manual-owner"])
+            self.assertEqual(before["tasks"]["next"]["progress"], after["tasks"]["next"]["progress"])
+            self.assertFalse(after["attempts"]["app-next"]["integrated"])
+            self.assertEqual(settled, native("app-terminal", ownerMetadata=owner, binding=binding))
+            self.assertEqual(after, store.read())
 
     def test_incremental_reserves_ready_subset_without_inspecting_whole_backlog(self):
         run, task_id = self.task()

@@ -731,6 +731,59 @@ def selected_live_owners(state: dict, root_client_id: str) -> dict:
             "liveWorkerIds": [attempt["worker"] for attempt in live]}
 
 
+def settle_app_terminal(store: StateStore, state: dict, root: dict, owner: dict, binding: dict) -> dict:
+    if not isinstance(owner, dict) or not isinstance(binding, dict):
+        raise RuntimeFailure("APP_TERMINAL_UNCONFIRMED", "native owner/request binding is unavailable")
+    attempt = state["attempts"].get(binding.get("attemptId"))
+    result = (attempt or {}).get("result")
+    if (not attempt or attempt["host"] != f"copilot-app-root:{root['clientId']}"
+            or binding.get("rootClientId") != root["clientId"]
+            or binding.get("workerClientId") != attempt["worker"]
+            or binding.get("taskId") != attempt["task_id"] or binding.get("inputs") != attempt["inputs"]
+            or binding.get("stateRepository") != str(store.root)
+            or attempt["stop"] != "none" or attempt_applicability(state, attempt) != "current"
+            or attempt["activity"] in LIFECYCLE_TERMINAL and attempt["activity"] != "completed"
+            or not result or (result.get("identity") or {}).get("candidate") != result["artifact"]):
+        raise RuntimeFailure("APP_TERMINAL_UNCONFIRMED", "current scoped claim and result are required")
+    if (owner.get("id") != attempt["worker"]
+            or owner.get("coordinating_creator_session_id") != root["clientId"]
+            or not isinstance(owner.get("active_session_id"), str)
+            or owner["active_session_id"] != binding.get("runtimeSessionId")
+            or owner.get("path") != binding.get("workspace")
+            or owner.get("project_repo") != binding.get("repository") or owner.get("archived_at")):
+        raise RuntimeFailure("APP_TERMINAL_UNCONFIRMED", "explicit current public owner/runtime binding is required")
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gates"))
+    from delivery_check import app_host_terminal
+    try:
+        proof = app_host_terminal(owner["active_session_id"], binding)
+    except PermissionError as error:
+        raise RuntimeFailure("APP_HOST_PROOF_DENIED", "host journal inspection was denied; no alternate reader") from error
+    except (ValueError, OSError, KeyError) as error:
+        raise RuntimeFailure("APP_TERMINAL_UNCONFIRMED", "exact uninterrupted host terminal proof is unavailable") from error
+    previous = attempt.get("observation") or {}
+    try:
+        retained = json.loads(previous.get("reference", ""))
+    except (ValueError, TypeError):
+        retained = {}
+    if not isinstance(retained, dict):
+        retained = {}
+    already = (attempt["activity"] == "completed" and retained.get("kind") == "app-host-terminal"
+               and retained.get("binding") == binding and retained.get("proof") == proof
+               and retained.get("resultIdentity") == result["identity"])
+    reference = json.dumps({"kind": "app-host-terminal", "binding": binding, "proof": proof,
+                            "resultIdentity": result["identity"], "requestObservation": previous}, sort_keys=True)
+    command = {"project_id": state["project_id"], "expected_revision": state["revision"],
+               "command_id": f"app-terminal-{attempt['id']}-{proof['terminalEventId']}",
+               "operation": "observe_attempt", "payload": {
+                   "attempt_id": attempt["id"], "activity": "completed", "stop_acknowledged": False,
+                   "reference": reference, "observed_at": proof["terminalAt"]}}
+    if not already:
+        store.apply(command)
+    return {"verified": True, "taskId": attempt["task_id"], "attemptId": attempt["id"],
+            "appOwnerId": attempt["worker"], "rootClientId": root["clientId"], "inputs": attempt["inputs"],
+            "terminalEventId": proof["terminalEventId"], "resultSha256": sha256_value(result)}
+
+
 def selected_lifecycle_action(request: dict) -> dict:
     store = StateStore(request["repo"])
     if not store.selected():
@@ -743,6 +796,9 @@ def selected_lifecycle_action(request: dict) -> dict:
     if request.get("projectId") is not None and request["projectId"] != state["project_id"]:
         raise RuntimeFailure("LIFECYCLE_REPLACED", "registered lifecycle identity changed; rearm explicitly")
     action = request["action"]
+    if action == "app-terminal":
+        return settle_app_terminal(store, state, root, request.get("ownerMetadata") or {},
+                                   request.get("binding") or {})
     if action != "app-observe-request":
         binding = app_target_binding(store, state, root, request.get("ownerWorkspace"))
         if action != "app-scope" and request.get("targetBinding") != binding["target"]:
