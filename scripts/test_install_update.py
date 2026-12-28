@@ -189,10 +189,17 @@ class InstallUpdateTests(unittest.TestCase):
         )
         self.assertEqual(
             len(list((knowledge / ".github/agents").glob("*.agent.md"))),
-            6,
+            4,
         )
-        self.assertTrue((knowledge / ".github/agents/cto.agent.md").is_file())
+        self.assertEqual(
+            {path.name for path in (knowledge / ".github/agents").glob("*.agent.md")},
+            {"architrave.agent.md", "adversarial-judge.agent.md",
+             "product-research.agent.md", "runtime-observer.agent.md"},
+        )
+        self.assertFalse((knowledge / ".github/agents/cto.agent.md").exists())
+        self.assertFalse((knowledge / ".github/agents/tournament-analyst.agent.md").exists())
         self.assertTrue((application / ".github/agents/cto.agent.md").is_file())
+        self.assertTrue((application / ".github/agents/tournament-analyst.agent.md").is_file())
         self.assertFalse((knowledge / ".github/agents/ui-visual.agent.md").exists())
         self.assertFalse(any(knowledge.glob("constitution-*.md")))
         for relative in (
@@ -202,6 +209,15 @@ class InstallUpdateTests(unittest.TestCase):
         ):
             self.assertTrue((knowledge / relative).is_file(), relative)
         for target in (application, knowledge):
+            ignore_rules = (target / ".gitignore").read_text(encoding="utf-8").splitlines()
+            self.assertEqual(1, ignore_rules.count(".architrave/runs/"))
+            subprocess.run(["git", "init", "-q", str(target)], check=True)
+            private = subprocess.run(["git", "-C", str(target), "check-ignore", ".architrave/runs/session.json"],
+                                     capture_output=True, text=True)
+            self.assertEqual(0, private.returncode, private.stderr)
+            learning = subprocess.run(["git", "-C", str(target), "check-ignore", ".architrave/learning/lesson.md"],
+                                      capture_output=True, text=True)
+            self.assertEqual(1, learning.returncode, learning.stdout or learning.stderr)
             self.assertEqual(
                 (ROOT / "agents/architrave.agent.md").read_bytes(),
                 (target / ".github/agents/architrave.agent.md").read_bytes(),
@@ -232,15 +248,21 @@ class InstallUpdateTests(unittest.TestCase):
             str(target),
         )
         self.assertEqual(len(list((target / ".codex/agents").glob("*.toml"))), 2)
+        self.assertEqual(len(list((target / ".github/agents").glob("*.agent.md"))), 4)
         custom = target / ".github/agents/custom.agent.md"
         application_agent = target / ".github/agents/ui-visual.agent.md"
         custom.write_text("custom\n", encoding="utf-8")
         shutil.copy2(ROOT / "agents/ui-visual.agent.md", application_agent)
+        legacy_agents = [target / ".github/agents" / f"{role}.agent.md"
+                         for role in ("cto", "tournament-analyst")]
+        for path in legacy_agents:
+            shutil.copy2(ROOT / "agents" / path.name, path)
 
         codex_judge = target / ".codex/agents/architrave-judge.toml"
         baseline_judge = adoption_baseline(".codex/agents/architrave-judge.toml")
         codex_judge.write_bytes(baseline_judge)
         self.run_cli("update", str(target))
+        self.assertTrue(all(path.exists() for path in legacy_agents))
         self.assertEqual(codex_judge.read_bytes(), baseline_judge)
         self.run_cli("update", "--codex", str(target))
         self.assertEqual(codex_judge.read_bytes(), (ROOT / ".codex/agents/architrave-judge.toml").read_bytes())
@@ -248,7 +270,13 @@ class InstallUpdateTests(unittest.TestCase):
         self.run_cli("update", "--agents", "--codex", str(target))
         self.assertEqual(codex_judge.read_bytes(), (ROOT / ".codex/agents/architrave-judge.toml").read_bytes())
         self.assertFalse(application_agent.exists())
+        self.assertTrue(all(not path.exists() for path in legacy_agents))
         self.assertEqual(custom.read_text(encoding="utf-8"), "custom\n")
+        self.assertEqual(
+            {path.name for path in (target / ".github/agents").glob("*.agent.md")},
+            {"architrave.agent.md", "adversarial-judge.agent.md", "product-research.agent.md",
+             "runtime-observer.agent.md", "custom.agent.md"},
+        )
         self.assertEqual(
             (ROOT / "agents/architrave.agent.md").read_bytes(),
             (target / ".github/agents/architrave.agent.md").read_bytes(),
