@@ -1367,8 +1367,9 @@ async function appTool(name, args, consume, issued) {
   const toolCallId = issued?.id || `app-tool-${randomUUID()}`;
   const startedAt = Date.now();
   let value;
+  if (issued?.onInvoke?.() === false)
+    throw Object.assign(new Error("APP_DISARMED: scope stopped before native execute"), { code: "APP_DISARMED" });
   try {
-    issued?.onInvoke?.();
     value = await session.rpc.tools.execute({ name: resolvedName, arguments: requestArguments, toolCallId });
   }
   catch (cause) {
@@ -1506,7 +1507,7 @@ async function appReconcile(args, invocation, scope, progress, claim) {
     throw new Error("APP_ROOT_CHANGED: registered Root identity changed");
   if (host.root.was_interrupted) throw new Error("APP_ROOT_INTERRUPTED: Root execution is interrupted");
   for (const reservation of progress.reservations) {
-    if (!reservation.attemptId || !reservation.requestMade) continue;
+    if (!reservation.attemptId || !reservation.requestMade && !reservation.recovered) continue;
     let owner;
     try { owner = await appMetadata("get_session", { project_session_id: reservation.ownerSessionId }); }
     catch (error) {
@@ -1552,7 +1553,7 @@ async function appInspect(args, invocation, ids, scope, progress) {
     throw new Error("APP_METADATA_INVALID: native App status has no session array");
   const liveWorkers = new Set(current.liveWorkerIds);
   const outside = appOutsideCapacity(status, { ...current, liveWorkerIds: [...new Set([
-    ...current.liveWorkerIds, ...progress.activeTaskIds.map(id => args.app_owners[id]),
+    ...current.liveWorkerIds, ...progress.reservations.map(row => row.ownerSessionId),
   ])] }, host.root.id);
   const pending = progress.activeTaskIds.filter(id => !current.liveTaskIds.includes(id)).length;
   const slots = Math.max(0, childCap(scope.targetBinding.repository) - current.liveAttemptIds.length - outside - pending);
@@ -1560,7 +1561,7 @@ async function appInspect(args, invocation, ids, scope, progress) {
     ...current.held, ...current.ready.map(packet => ({ taskId: packet.taskId, code: "CHILD_LIMIT",
       reason: "Canonical and unconfirmed App owners retain the configured slots" })),
   ] };
-  const reserved = new Set(progress.activeTaskIds.map(id => args.app_owners[id]));
+  const reserved = new Set(progress.reservations.map(row => row.ownerSessionId));
   const ready = [], held = [...current.held];
   for (const packet of current.ready) {
     if (ready.length >= slots) break;
@@ -1639,7 +1640,7 @@ async function appDispatch(args, invocation, packet, scope, claim, armed, fail) 
       claimed.appOwnerId !== packet.ownerSessionId)
     throw new Error("APP_CLAIM_UNCONFIRMED: retain canonical ownership before any message");
   const reserve = (reason, error) => ({ status: "reserved", disposition: "unknown", attemptId,
-    ownerSessionId: packet.ownerSessionId, requestMade: false, reason,
+    ownerSessionId: packet.ownerSessionId, inputs: claimed.inputs, requestMade: false, reason,
     ...(error ? { error: { code: error.code || /^([A-Z][A-Z0-9_]+):/.exec(String(error.message))?.[1] ||
         "APP_OBSERVATION_UNAVAILABLE", message: String(error.message ?? error),
         ...(error.details ? { details: error.details } : {}) },
@@ -1698,12 +1699,18 @@ async function appDispatch(args, invocation, packet, scope, claim, armed, fail) 
   if (bound.status !== "ok" || !bound.result?.bound)
     return reserve("Native request binding unavailable; no message requested", bound.error);
   Object.assign(packet, { attemptId, inputs: claimed.inputs, requestMade: false });
+  if (!armed()) return reserve("Scope stopped after native request binding");
   let receipt, queueError;
   try {
     receipt = await appTool("send_session_message", { session_id: packet.ownerSessionId, message: prompt }, undefined,
-      { id: nativeToolCallId, onInvoke: () => { packet.requestMade = true; } });
+      { id: nativeToolCallId, onInvoke: () => {
+        if (!armed()) return false;
+        packet.requestMade = true;
+      } });
     queueError = appQueueError(receipt);
   } catch (error) {
+    if (!packet.requestMade && error.code === "APP_DISARMED")
+      return reserve("Scope stopped before native execute");
     receipt = { transportError: { name: error.name, message: String(error.message ?? error),
       ...(error.code ? { code: error.code } : {}), ...(error.details ? { route: error.details } : {}) } };
     queueError = appQueueError(receipt);
@@ -1761,6 +1768,7 @@ async function armAppPool(args, invocation, key) {
   };
   const registered = createPoolReplenishment({
     binding: scope, taskIds: scope.taskIds,
+    reservations: scope.reservations.map(row => ({ ...row, ownerSessionId: row.appOwnerId })),
     inspect: async (ids, binding, progress) => {
       try { return await appInspect(target, context, ids, binding, progress); }
       catch (error) { routeFailure = error.details; throw error; }

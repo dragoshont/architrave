@@ -96,6 +96,11 @@ class NativeHostTests(unittest.TestCase):
         current = store.read()["attempts"]
         for aid, attempt in original.items():
             self.assertEqual(attempt, current[aid], "capacity inspection must not release or reclassify owners")
+        api("observe_attempt", {"attempt_id": "attempt-same-root", "activity": "completed",
+            "stop_acknowledged": False, "reference": "Legacy metadata without an issued App request",
+            "observed_at": "2026-01-01T10:00:00Z"})
+        self.assertEqual(["app-next"], native("app-ready", taskIds=["after"])["liveAttemptIds"],
+                         "terminal metadata without issued/receipt records is not an App queue reservation")
 
     def test_selected_app_request_and_verification_reject_other_root_and_manual_claims(self):
         store, api, native = self.selected_app_fixture()
@@ -173,6 +178,13 @@ class NativeHostTests(unittest.TestCase):
                 "stop_acknowledged": False, "reference": "Canonical completion alone",
                 "observed_at": "2026-01-01T10:00:03Z"})
             before = store.read()
+            self.assertEqual(["app-next"], native("app-ready", taskIds=["after"])["liveAttemptIds"],
+                             "an issued App request survives canonical-only completion")
+            with self.assertRaises(RuntimeFailure) as unconfirmed:
+                native("app-claim", taskIds=["after"], attemptId="reuse-unconfirmed",
+                       ownerSessionId=owner["id"], capacity=2, commandId="reuse-unconfirmed")
+            self.assertEqual("APP_OWNER_RESERVED", unconfirmed.exception.code)
+            self.assertEqual(before, store.read())
             with self.assertRaises(RuntimeFailure):
                 native("app-terminal", ownerMetadata=owner, binding=binding)
             self.assertEqual(before, store.read())
@@ -192,6 +204,7 @@ class NativeHostTests(unittest.TestCase):
             settled = native("app-terminal", ownerMetadata=owner, binding=binding)
             self.assertTrue(settled["verified"])
             self.assertEqual("terminal", settled["terminalEventId"])
+            self.assertNotIn("app-next", native("app-ready", taskIds=["after"])["liveAttemptIds"])
             after = store.read()
             self.assertEqual(before["attempts"]["manual-owner"], after["attempts"]["manual-owner"])
             self.assertEqual(before["tasks"]["next"]["progress"], after["tasks"]["next"]["progress"])

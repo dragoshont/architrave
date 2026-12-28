@@ -53,7 +53,7 @@ function recoverableAppFailure(error) {
     ![429, 403, "QUOTA_EXCEEDED", "RATE_LIMITED", "RESOURCE_EXHAUSTED", "PERMISSION_DENIED"].includes(cause);
 }
 
-export function createPoolReplenishment({ binding, taskIds, inspect, dispatch, reconcile }) {
+export function createPoolReplenishment({ binding, taskIds, inspect, dispatch, reconcile, reservations = [] }) {
   const app = binding?.provider === "app-lifecycle";
   if (!["native-tasks", "app-lifecycle"].includes(binding?.provider) ||
       ["owner", "repo", ...(app ? ["projectId", "rootClientId"] : ["runId"])]
@@ -64,6 +64,19 @@ export function createPoolReplenishment({ binding, taskIds, inspect, dispatch, r
   const scope = Object.freeze({ ...binding });
   const remaining = new Set(taskIds);
   const active = new Map();
+  if (!Array.isArray(reservations) || reservations.length > 20 ||
+      reservations.some(row => !app || !row || typeof row !== "object" ||
+        ["taskId", "attemptId", "ownerSessionId", "inputs", "requestSourceId"]
+          .some(key => typeof row[key] !== "string" || !row[key]) ||
+        typeof row.requestMade !== "boolean") ||
+      new Set(reservations.map(row => row.taskId)).size !== reservations.length)
+    throw new Error("NATIVE_SCOPE_INVALID: recovered App reservations must retain exact issued identities");
+  for (const row of reservations) {
+    active.set(row.taskId, { ...row, recovered: true });
+    remaining.delete(row.taskId);
+  }
+  const reconciling = new Set();
+  const reconcileAgain = new Set();
   const outcomes = [];
   const terminals = [], failures = new Map();
   let terminalHolds = [], unscopedFailure = false;
@@ -84,7 +97,8 @@ export function createPoolReplenishment({ binding, taskIds, inspect, dispatch, r
         reservations: [...active].map(([taskId, entry]) => {
           const issued = entry.outcome || entry;
           return { taskId, attemptId: issued.attemptId, ownerSessionId: issued.ownerSessionId,
-            inputs: issued.inputs, requestMade: issued.requestMade === true };
+            inputs: issued.inputs, requestMade: issued.requestMade === true,
+            ...(entry.recovered ? { recovered: true, requestSourceId: entry.requestSourceId } : {}) };
         }) } : {}),
       outcomes: [...outcomes], held: held.filter(row => remaining.has(row.taskId)),
       ...(stopped ? { error: stopped } : {}),
@@ -98,6 +112,11 @@ export function createPoolReplenishment({ binding, taskIds, inspect, dispatch, r
       if (app && error.attemptId) failures.set(error.attemptId, error);
       else if (app) unscopedFailure = true;
     }
+  }
+
+  for (const entry of active.values()) {
+    const error = entry.requestMade ? appQueueError(entry.nativeQueueReceipt) : undefined;
+    if (error) fail({ ...error, attemptId: entry.attemptId, taskId: entry.taskId });
   }
 
   function settled(packet, outcome) {
@@ -133,39 +152,63 @@ export function createPoolReplenishment({ binding, taskIds, inspect, dispatch, r
     void wake("dispatch-settled");
   }
 
+  function reconcileReservations() {
+    if (!app || !reconcile || stopped && (!recoverableAppFailure(stopped) || unscopedFailure)) return;
+    const progress = snapshot();
+    for (const reservation of progress.reservations) reconcileReservation(reservation, progress);
+  }
+
+  function reconcileReservation(reservation, progress) {
+    if (!reservation.attemptId || !reservation.requestMade && !reservation.recovered) return;
+    if (reconciling.has(reservation.attemptId)) {
+      reconcileAgain.add(reservation.attemptId);
+      return;
+    }
+    reconciling.add(reservation.attemptId);
+    void Promise.resolve().then(() => reconcile(scope, { ...progress, reservations: [reservation] })).then(observed => {
+      if (!armed) return;
+      if (!Array.isArray(observed?.settled) || !Array.isArray(observed?.held)) {
+        fail({ code: "APP_TERMINAL_RECEIPT_INVALID", message: "Invalid exact-attempt reconciliation result" });
+        return;
+      }
+      terminalHolds = terminalHolds.filter(row => row.taskId !== reservation.taskId).concat(observed.held);
+      let released = false;
+      for (const proof of observed.settled) {
+        if (!proof || typeof proof !== "object" || Array.isArray(proof)) {
+          terminalHolds.push({ code: "APP_TERMINAL_RECEIPT_INVALID" });
+          continue;
+        }
+        const entry = active.get(proof.taskId), issued = entry?.outcome || entry;
+        if (!issued || (issued.requestMade !== true && entry.recovered !== true) || proof.verified !== true ||
+            proof.taskId !== reservation.taskId || proof.attemptId !== reservation.attemptId ||
+            proof.attemptId !== issued.attemptId || proof.appOwnerId !== issued.ownerSessionId ||
+            proof.rootClientId !== scope.rootClientId || typeof issued.inputs !== "string" || !issued.inputs ||
+            proof.inputs !== issued.inputs ||
+            typeof proof.terminalEventId !== "string" || !proof.terminalEventId) {
+          terminalHolds.push({ taskId: proof.taskId, code: "APP_TERMINAL_RECEIPT_INVALID" });
+          continue;
+        }
+        active.delete(proof.taskId);
+        failures.delete(proof.attemptId);
+        terminals.push(proof);
+        released = true;
+      }
+      if (stopped && recoverableAppFailure(stopped) && !unscopedFailure && !failures.size) stopped = undefined;
+      if (released) void wake("app-terminal-observed");
+    }).catch(error => { fail(failure(error)); }).finally(() => {
+      reconciling.delete(reservation.attemptId);
+      if (reconcileAgain.delete(reservation.attemptId) && armed &&
+          (!stopped || recoverableAppFailure(stopped) && !unscopedFailure)) {
+        const latest = snapshot(), current = latest.reservations.find(row => row.attemptId === reservation.attemptId);
+        if (current) reconcileReservation(current, latest);
+      }
+    });
+  }
+
   async function drain() {
     while (dirty && armed && (remaining.size || app && active.size)) {
       dirty = false;
-      if (app && reconcile && active.size && (!stopped || recoverableAppFailure(stopped) && !unscopedFailure)) {
-        let observed;
-        try { observed = await reconcile(scope, snapshot()); }
-        catch (error) { fail(failure(error)); break; }
-        if (!armed) break;
-        if (!Array.isArray(observed?.settled) || !Array.isArray(observed?.held)) {
-          fail({ code: "APP_TERMINAL_RECEIPT_INVALID", message: "Invalid exact-attempt reconciliation result" });
-          break;
-        }
-        terminalHolds = [...observed.held];
-        for (const proof of observed.settled) {
-          if (!proof || typeof proof !== "object" || Array.isArray(proof)) {
-            terminalHolds.push({ code: "APP_TERMINAL_RECEIPT_INVALID" });
-            continue;
-          }
-          const entry = active.get(proof.taskId), issued = entry?.outcome || entry;
-          if (!issued || issued.requestMade !== true || proof.verified !== true ||
-              proof.attemptId !== issued.attemptId || proof.appOwnerId !== issued.ownerSessionId ||
-              proof.rootClientId !== scope.rootClientId || typeof issued.inputs !== "string" || !issued.inputs ||
-              proof.inputs !== issued.inputs ||
-              typeof proof.terminalEventId !== "string" || !proof.terminalEventId) {
-            terminalHolds.push({ taskId: proof.taskId, code: "APP_TERMINAL_RECEIPT_INVALID" });
-            continue;
-          }
-          active.delete(proof.taskId);
-          failures.delete(proof.attemptId);
-          terminals.push(proof);
-        }
-        if (stopped && recoverableAppFailure(stopped) && !unscopedFailure && !failures.size) stopped = undefined;
-      }
+      reconcileReservations();
       if (stopped || !remaining.size) break;
       let result;
       try { result = await inspect([...remaining], scope, snapshot()); }

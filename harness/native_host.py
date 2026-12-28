@@ -722,13 +722,89 @@ def app_target_binding(store: StateStore, state: dict, root: dict, workspace: ob
     return binding
 
 
+def issued_app_binding(state: dict, attempt: dict, root_client_id: str) -> dict | None:
+    source = state["sources"].get(f"app-request-{attempt['id']}") or {}
+    if (source.get("kind") != "observation"
+            or source.get("reference") != f"native-app-request:{root_client_id}:{attempt['id']}"):
+        return None
+    try:
+        binding = json.loads(source["excerpt"])
+    except (ValueError, KeyError):
+        return None
+    if (not isinstance(binding, dict) or binding.get("rootClientId") != root_client_id
+            or binding.get("attemptId") != attempt["id"] or binding.get("taskId") != attempt["task_id"]
+            or binding.get("workerClientId") != attempt["worker"] or binding.get("inputs") != attempt["inputs"]):
+        return None
+    return binding
+
+
+def recorded_app_terminal(state: dict, attempt: dict, binding: dict) -> bool:
+    if attempt["activity"] != "completed" or not attempt["result"]:
+        return False
+    try:
+        retained = json.loads((attempt.get("observation") or {}).get("reference", ""))
+    except (ValueError, TypeError):
+        return False
+    if not isinstance(retained, dict):
+        return False
+    observed = retained.get("binding")
+    proof = retained.get("proof")
+    if (retained.get("kind") != "app-host-terminal" or not isinstance(observed, dict)
+            or not isinstance(proof, dict)
+            or retained.get("resultIdentity") != attempt["result"].get("identity")
+            or any(observed.get(key) != value for key, value in binding.items()
+                   if key != "runtimeSessionId" or value is not None)
+            or proof.get("runtimeSessionId") != observed.get("runtimeSessionId")
+            or any(not isinstance(proof.get(key), str) or not proof[key] for key in
+                   ("messageEventId", "messageId", "turnStartEventId", "interactionId", "terminalEventId", "terminalAt"))):
+        return False
+    prefix = f"app-terminal-{attempt['id']}-{proof['terminalEventId']}-"
+    return any(cid.startswith(prefix) and receipt["worker"] is None
+               and receipt["result"].get("operation") == "observe_attempt"
+               for cid, receipt in state["receipts"].items())
+
+
+def unconfirmed_app_owner(state: dict, attempt: dict, root_client_id: str) -> bool:
+    if attempt["activity"] not in LIFECYCLE_TERMINAL:
+        return True
+    issued = state["sources"].get(f"app-request-{attempt['id']}")
+    receipt = state["sources"].get(f"app-receipt-{attempt['id']}")
+    if not issued and not receipt:
+        return False  # Terminal manual/legacy metadata without an App request is not a queued reservation.
+    binding = issued_app_binding(state, attempt, root_client_id)
+    return binding is None or not recorded_app_terminal(state, attempt, binding)
+
+
 def selected_live_owners(state: dict, root_client_id: str) -> dict:
     live = [attempt for attempt in state["attempts"].values()
             if attempt["host"] == f"copilot-app-root:{root_client_id}"
-            and attempt["activity"] not in LIFECYCLE_TERMINAL]
+            and unconfirmed_app_owner(state, attempt, root_client_id)]
     return {"liveAttemptIds": [attempt["id"] for attempt in live],
             "liveTaskIds": [attempt["task_id"] for attempt in live],
             "liveWorkerIds": [attempt["worker"] for attempt in live]}
+
+
+def selected_app_reservations(state: dict, root_client_id: str) -> list:
+    result = []
+    for attempt in state["attempts"].values():
+        if (attempt["host"] != f"copilot-app-root:{root_client_id}"
+                or not unconfirmed_app_owner(state, attempt, root_client_id)):
+            continue
+        binding = issued_app_binding(state, attempt, root_client_id)
+        if binding is not None:
+            original = state["sources"].get(f"app-receipt-{attempt['id']}")
+            receipt = None
+            if original is not None:
+                try:
+                    receipt = json.loads(original["excerpt"])
+                except (ValueError, KeyError) as error:
+                    raise RuntimeFailure("APP_REQUEST_OWNER_CHANGED", "retained native receipt is invalid") from error
+            result.append({"taskId": attempt["task_id"], "attemptId": attempt["id"],
+                           "appOwnerId": attempt["worker"], "inputs": attempt["inputs"],
+                           "requestSourceId": f"app-request-{attempt['id']}",
+                           "requestMade": original is not None,
+                           **({"nativeQueueReceipt": receipt} if original is not None else {})})
+    return result
 
 
 def settle_app_terminal(store: StateStore, state: dict, root: dict, owner: dict, binding: dict,
@@ -964,7 +1040,8 @@ def selected_lifecycle_action(request: dict) -> dict:
     if action == "app-scope":
         return {"provider": "app-lifecycle", "owner": request["owner"], "repo": str(store.root),
                 "projectId": state["project_id"], "rootClientId": root["clientId"], "taskIds": task_ids,
-                "targetBinding": binding["target"]}
+                "targetBinding": binding["target"],
+                "reservations": selected_app_reservations(state, root["clientId"])}
     if action == "app-ready":
         ready, held = [], []
         for task in current["tasks"]:
@@ -987,8 +1064,11 @@ def selected_lifecycle_action(request: dict) -> dict:
     capacity = request.get("capacity")
     if type(capacity) is not int or not 1 <= capacity <= 20:
         raise RuntimeFailure("APP_SCOPE_INVALID", "use the configured bounded worker capacity")
-    if len(selected_live_owners(state, root["clientId"])["liveAttemptIds"]) >= capacity:
+    owners = selected_live_owners(state, root["clientId"])
+    if len(owners["liveAttemptIds"]) >= capacity:
         raise RuntimeFailure("CHILD_LIMIT", "canonical owners retain all configured slots")
+    if request["ownerSessionId"] in owners["liveWorkerIds"]:
+        raise RuntimeFailure("APP_OWNER_RESERVED", "the same Root's unconfirmed App owner cannot be reused")
     payload = {"id": request["attemptId"], "task_id": task["id"], "worker": request["ownerSessionId"],
                "host": f"copilot-app-root:{root['clientId']}", "read_only": dispatch["read_only"]}
     if dispatch["read_only"]:

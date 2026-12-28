@@ -44,6 +44,8 @@ async function joinedRpcCase(appOnly = false, stopBeforeQueue = false, correctio
   let outputReads = 0, outputOpens = 0, outputCloses = 0, outputPathReads = 0, outputChanged = false;
   const executedNames = [];
   let metadataCalls = 0;
+  let disarmForProbe, probeDisarmed = false, peerReadPending = false, peerReleased = false;
+  const releasePeer = defer();
   const delayedQueue = correction?.startsWith("queue-delayed-");
   const secondPreRequest = defer(), releasePreRequest = defer(), releaseObservation = defer();
   let observationPending = false;
@@ -166,6 +168,11 @@ if sys.argv[3]=='app':
       }, rpc: { tools: {
         getCurrentMetadata: async () => {
           metadataCalls++;
+          if (correction === "disarm-issued" && disarmForProbe && !probeDisarmed &&
+              outputFs.readFileSync(join(stateRepo, ".architrave", "state.yaml"), "utf8").includes('"app-request-')) {
+            probeDisarmed = true;
+            await disarmForProbe();
+          }
           if (correction === "tool-route-metadata-error")
             throw Object.assign(new Error("Operation denied"), { code: -32603 });
           if (correction === "tool-route-uninitialized") return { tools: null };
@@ -264,6 +271,11 @@ if sys.argv[3]=='app':
           }
           const owner = appOwners.get(args.project_session_id);
           assert.ok(owner, "no guessed App session ID");
+          if (correction === "terminal-peer-pending" && owner.id === "app-owner-t1" &&
+              messages.length >= 2 && !peerReleased) {
+            peerReadPending = true;
+            await releasePeer.promise;
+          }
           if (delayedQueue && owner.id === "app-owner-t3" &&
               metadataReads.filter(id => id === owner.id).length === 2) {
             timeline.push("B-claimed-before-request");
@@ -403,7 +415,8 @@ st.apply({'project_id':state['project_id'],'expected_revision':state['revision']
       } } };
     } };
     const context = vm.createContext({ Buffer, process, performance, setTimeout, clearTimeout });
-    const module = new vm.SourceTextModule(source + (readBoundary ? "\nexport { appMetadata };\n" : ""), { context, identifier: entry,
+    const module = new vm.SourceTextModule(source + (readBoundary ? "\nexport { appMetadata };\n" : "") +
+      (correction === "terminal-replacement" ? "\nexport { watchedPools };\n" : ""), { context, identifier: entry,
       initializeImportMeta: meta => { meta.url = new URL(`file://${entry}`).href; },
       importModuleDynamically: async () => {
         const helperModule = new vm.SourceTextModule(await readFile(helper, "utf8"), { context });
@@ -438,13 +451,24 @@ st.apply({'project_id':state['project_id'],'expected_revision':state['revision']
           if (openedOutputs.delete(fd)) outputCloses++;
         } };
       }
-      if (delayedQueue && name === "node:child_process") {
+      if ((delayedQueue || correction === "disarm-binding") && name === "node:child_process") {
         const native = values;
         values = { ...native, spawn: (...args) => {
           const child = native.spawn(...args);
           const write = child.stdin.write.bind(child.stdin);
           child.stdin.write = (chunk, ...options) => {
             const input = JSON.parse(String(chunk));
+            if (correction === "disarm-binding" && input.action === "app-bind-request") {
+              const emit = child.stdout.emit.bind(child.stdout);
+              child.stdout.emit = (event, ...data) => {
+                if (event === "data" && !probeDisarmed) {
+                  probeDisarmed = true;
+                  void disarmForProbe().then(() => emit(event, ...data));
+                  return true;
+                }
+                return emit(event, ...data);
+              };
+            }
             if (input.action === "app-observe-request" && input.ownerSessionId === "app-owner-t2") {
               observationPending = true;
               timeline.push("A-observation-pending");
@@ -478,6 +502,7 @@ st.apply({'project_id':state['project_id'],'expected_revision':state['revision']
             throw new Error(`${value.error.code}: ${value.error.message} ${value.error.details.route?.cause?.message || ""}`);
           return value;
         });
+      disarmForProbe = () => call("disarm");
       if (correction) {
         const observe = async predicate => {
           const until = Date.now() + 10000;
@@ -521,6 +546,53 @@ st.apply({'project_id':state['project_id'],'expected_revision':state['revision']
           };
           await call("arm");
           await observe(() => messages.length === 2);
+          if (["terminal-replacement", "terminal-peer-pending"].includes(correction)) {
+            const first = messages[0], second = messages[1], payload = scopedResult(first);
+            if (correction === "terminal-replacement") {
+              execFileSync(python, ["-c", `
+import sys
+sys.path.insert(0,sys.argv[1]+'/harness')
+from lifecycle import StateStore
+st=StateStore(sys.argv[2]);s=st.read()
+st.apply({'project_id':s['project_id'],'expected_revision':s['revision'],'command_id':'replacement-canonical-only',
+ 'operation':'observe_attempt','payload':{'attempt_id':sys.argv[3],'activity':'completed',
+ 'stop_acknowledged':False,'reference':'Canonical only: no host TaskComplete','observed_at':sys.argv[4]}})
+`, ROOT, stateRepo, payload.claimedAttemptId, new Date().toISOString()]);
+              appOwners.get(first.session_id).status = "idle";
+              notify();
+              await observe(async () => (await call("status")).terminalHolds?.length === 2);
+              const old = await call("disarm");
+              assert.equal(old.unconfirmedTaskIds.length, 2);
+              module.namespace.watchedPools.clear();
+              const replacement = JSON.parse((await tool.handler({ ...args, action: "arm", task_ids: ["t2", "t3"] },
+                { sessionId: joinedOwner, toolCallId: "replacement-arm" })).textResultForLlm);
+              assert.equal(messages.length, 2, "replacement cannot reuse canonical-completed/idle without host terminal");
+              assert.equal(replacement.unconfirmedTaskIds.length, 2, "recover existing issued reservations");
+            } else {
+              await observe(() => peerReadPending);
+            }
+            await finish(first, false);
+            await observe(() => messages.length === 3);
+            assert.equal(messages[2].session_id, first.session_id);
+            assert.equal(canonical().attempts.find(row => row.worker === second.session_id).activity, "unknown");
+            if (correction === "terminal-peer-pending") {
+              assert.equal(peerReleased, false, "reuse verified owner before unrelated metadata resolves");
+              peerReleased = true;
+              releasePeer.resolve();
+            }
+            await finish(second);
+            await observe(() => messages.length === 4);
+            await finish(messages[2]); await finish(messages[3]);
+            await observe(async () => (await call("status")).status === "settled");
+            const final = await call("status");
+            assert.equal(final.activeTaskIds.length, 0);
+            assert.equal(new Set(messages.map(request => nativeRequestIds.get(request))).size, 4);
+            await call("disarm");
+            return { correction, evidence: "Controlled bridge/Python/journal contract, not live App/reload",
+              requests: 4, completed: 4, finalActive: 0,
+              ...(correction === "terminal-replacement" ? { recoveredUnconfirmed: 2, noCanonicalOnlyReuse: true } :
+                { reusedBeforePendingPeerResolved: true }) };
+          }
           if (baseline) {
             const first = messages[0], payload = scopedResult(first);
             await finish(first, false);
@@ -783,6 +855,16 @@ st.apply({'project_id':s['project_id'],'expected_revision':s['revision'],'comman
           assert.match(error.message, /APP_TARGET/);
           assert.equal(messages.length, 0); assert.equal(canonical().attempts.length, 0);
           return { correction, requests: 0, claims: 0, targetRefused: true };
+        }
+        if (["disarm-binding", "disarm-issued"].includes(correction)) {
+          await observe(async () => probeDisarmed && (await call("status")).outcomes.length > 0);
+          const state = await call("status");
+          assert.equal(state.status, "disarmed");
+          assert.equal(messages.length, 0, "disarm before native execute must make zero new sends");
+          assert.ok(state.unconfirmedTaskIds.length > 0);
+          assert.ok(canonical().attempts.length > 0);
+          assert.ok(state.outcomes.every(row => row.outcome.requestMade === false));
+          return { correction, requests: 0, unknownReservationsRetained: true, disarmedBeforeNativeExecute: true };
         }
         if (correction === "same-root-capacity") {
           await observe(async () => (await call("status")).outcomes.length === 1);
@@ -1226,6 +1308,25 @@ async function appTerminalControls() {
     pool.disarm();
     assert.equal(pool.snapshot().unconfirmedTaskIds.length, 1);
     controls.push({ error: error.code, cause: error.details ? 429 : null, requests, proofReads: reads });
+    const recoveredReceipt = error.code === "APP_QUEUE_OUTCOME_UNKNOWN" ?
+      { transportError: { route: { cause: { code: 429 } } } } :
+      { resultType: error.code === "APP_QUEUE_DENIED" ? "denied" : "timeout",
+        textResultForLlm: "Original protected refusal" };
+    const recovered = createPoolReplenishment({
+      binding: { provider: "app-lifecycle", owner: "joined", rootClientId: "root",
+        repo: "/synthetic/repo", projectId: "project" }, taskIds: ["two"],
+      reservations: [{ taskId: "one", attemptId: "attempt", ownerSessionId: "owner",
+        inputs: "inputs", requestSourceId: "app-request-attempt", requestMade: true,
+        nativeQueueReceipt: recoveredReceipt }],
+      inspect: async () => assert.fail("an original protected refusal cannot admit replacement work"),
+      dispatch: async () => assert.fail("an original protected refusal cannot send replacement work"),
+      reconcile: async () => assert.fail("an original protected refusal cannot inspect an alternate terminal"),
+    });
+    await recovered.wake();
+    assert.equal(recovered.snapshot().error.code, error.code);
+    assert.equal(recovered.snapshot().unconfirmedTaskIds.length, 1);
+    recovered.disarm();
+    controls.push({ recovered: true, error: error.code, originalRefusalRetained: true });
   }
   const read = defer();
   let readingProof = false;
@@ -1560,7 +1661,66 @@ async function replay(arm, pattern) {
     needsInputActive: 0, traces, cost: null };
 }
 
-if (process.argv.includes("--app-terminal")) {
+async function pendingPeerControl(earlyRefill = false) {
+  const peer = defer(), first = defer();
+  let ready = false;
+  const requests = [];
+  const proof = { verified: true, taskId: "first", attemptId: "attempt-first",
+    appOwnerId: "owner-first", rootClientId: "root", inputs: "inputs-first", terminalEventId: "terminal-first" };
+  const pool = createPoolReplenishment({
+    binding: { provider: "app-lifecycle", owner: "joined", rootClientId: "root",
+      repo: "/controlled/repo", projectId: "project" },
+    taskIds: earlyRefill ? ["first", "second", "independent"] : ["active", "independent"],
+    inspect: async (ids, scope, progress) => ({ slots: 2 - progress.activeTaskIds.length,
+      ready: ids.filter(taskId => taskId !== "independent" || ready).map(taskId => ({ taskId })), held: [] }),
+    dispatch: packet => {
+      requests.push(packet.taskId);
+      return { status: "requested", disposition: "unknown", attemptId: `attempt-${packet.taskId}`,
+        ownerSessionId: packet.taskId === "independent" && earlyRefill ? "owner-first" : `owner-${packet.taskId}`,
+        inputs: `inputs-${packet.taskId}`, requestMade: true,
+        nativeQueueReceipt: { resultType: "success", textResultForLlm: "queued" } };
+    },
+    reconcile: async (scope, progress) => {
+      if (earlyRefill && progress.reservations.some(row => row.taskId === "first")) {
+        await first.promise;
+        if (progress.reservations.length === 1) return { settled: [proof], held: [] };
+      }
+      await peer.promise;
+      return { settled: [], held: [] };
+    },
+  });
+  try {
+    await pool.wake();
+    await ticks();
+    ready = true;
+    if (earlyRefill) first.resolve();
+    const pending = pool.wake("independent-ready");
+    for (let i = 0; i < 4; i++) await ticks();
+    assert.ok(requests.includes("independent"), "pending peer read cannot hold an independently free slot");
+    assert.ok(pool.snapshot().activeTaskIds.includes(earlyRefill ? "second" : "active"),
+      "the unresolved peer retains its own slot");
+    if (earlyRefill) assert.equal(pool.snapshot().terminalReconciliations.length, 1);
+    peer.resolve();
+    await pending;
+    return { evidence: "Controlled event core, not live App", earlyRefill,
+      requests, independentDispatchedBeforePeerReadReturned: true, unknownPeerRetained: true };
+  } finally {
+    pool.disarm();
+    first.resolve(); peer.resolve();
+  }
+}
+
+if (process.argv.includes("--consumer-corrections")) {
+  const selected = process.argv.includes("--case") ? process.argv[process.argv.indexOf("--case") + 1] : "all";
+  const cases = ["disarm-binding", "disarm-issued", "terminal-replacement",
+    "core-independent", "core-early-refill", "terminal-peer-pending"];
+  assert.ok(["all", "early-stop", "terminal-refill", ...cases].includes(selected));
+  const results = [];
+  for (const name of selected === "all" ? cases : [selected]) results.push(name === "core-independent" ?
+    await pendingPeerControl() : name === "core-early-refill" ? await pendingPeerControl(true) :
+      name === "early-stop" ? await joinedRpcCase(true, true) : await joinedRpcCase(true, false, name));
+  console.log(JSON.stringify({ evidence: "Focused source contracts, not live App", results }, null, 2));
+} else if (process.argv.includes("--app-terminal")) {
   const results = [];
   for (const name of process.argv.includes("--baseline") ? ["terminal-refill"] :
     ["terminal-refill", "terminal-pending-ack", "terminal-lost-ack"])
