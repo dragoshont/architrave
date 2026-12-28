@@ -99,9 +99,20 @@ next action and review/delivery phase from canonical state and host evidence.
   Never spawn for role availability or shell out to another agent harness.
   An explicit request for a named agent overrides the direct-work preference:
   invoke it or report unavailable.
-- Give each child its matching role: Copilot app kickoff
-  `agent: "architrave:<role>"`, otherwise default with `architrave-work`
-  (assigned only).
+- Give each child its matching role through the host's actually offered role
+  selector; otherwise use assigned `architrave-work` task context, not an
+  invented kickoff parameter.
+  When the owner explicitly selects a model, propagate it through the supported
+  real-work kickoff model field; never assume idle creation inherited it or
+  override unspecified host/subagent preferences. Reuse initialized provenance;
+  dormant missing fields stay unknown, not a global approval or identity-only
+  bootstrap gate. An actual model mismatch or host denial holds the affected
+  action; never bypass providers, settings or management controls.
+  For reused autonomous App lanes, request `notify_on_idle: "always"` at
+  creation; `"once"` is for a one-off handoff. Verify the actual callback during
+  real work, not before the first task or with a fake completion. A notification
+  only invalidates observations: it is not product/terminal authority, a grant
+  or permission to override stops.
   Only a detached successor may use `architrave:architrave`.
   Read-only roles stay read-only. Honor the owner's selected mode; keep unattended
   autopilot runs in autopilot. Report blocked prompts, never bypass them. Verify
