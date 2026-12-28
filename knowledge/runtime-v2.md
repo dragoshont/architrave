@@ -639,14 +639,22 @@ refuses that competing Run dispatcher. Selected App admission uses `repo`,
 instead, never `run_id`. `action` is `arm`, `status` or `disarm`; arm binds one
 to fifty existing distinct task IDs. `app_owners` maps every task to an existing
 native App owner ID, not a native tasks-RPC ID or an inferred management-peer ID.
+Optional `target_session_id` names one existing native worktree currently
+coordinated by this Root; it is required when an agent Root has no path.
 Optional `model` only matches an explicit user-requested existing owner model;
 it never selects or changes a model. Full parameter scope is in
 [incremental native dispatch](../docs/runtime-v2.md#incremental-native-dispatch-96).
 
 App arm verifies the actual native Root against this joined caller using
 `get_session`, and requires that Root's **own already-open AgentRadar** instance
-for fresh model/activity context. The Root's observed absolute target path binds
-its Git common directory, HEAD and non-ignored source fingerprint. The selected
+for fresh model/activity context. Worktree Roots keep their existing own-path
+route. Agent Roots require an explicit `target_session_id`, fresh native target
+metadata and a matching Root-selected repository registration. Current
+coordination and `in_this_project` association do not grant permission; no target
+is guessed from a cwd, historical creator or project label. The target's
+session/project/repository identity is bound separately from the joined Root and
+revalidated before requests. Its absolute path binds its Git common directory,
+HEAD and non-ignored source fingerprint. The selected
 store's recorded location must remain valid: a store under that Root's own
 session `files` directory is supported; otherwise its Git common directory,
 HEAD and source must match the target. An arbitrary copied store/project label

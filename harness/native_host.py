@@ -698,6 +698,12 @@ def app_target_binding(store: StateStore, state: dict, root: dict, workspace: ob
     if state["location"] != lifecycle_location(store.root):
         raise RuntimeFailure("APP_TARGET_BINDING_MISMATCH", "selected state location needs its existing reconciliation")
     target = app_git_source(root.get("repository"))
+    if "appTarget" in root:
+        declared = root["appTarget"]
+        if (not isinstance(declared, dict) or set(declared) != {"clientId", "projectId", "repository"}
+                or any(not isinstance(value, str) or not value for value in declared.values())):
+            raise RuntimeFailure("APP_TARGET_BINDING_REQUIRED", "explicit native target metadata is incomplete")
+        target["appTarget"] = dict(declared)
     client_id = root["clientId"]
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", client_id):
         raise RuntimeFailure("APP_ROOT_BINDING_REQUIRED", "native Root identity cannot bind its state directory")

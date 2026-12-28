@@ -1201,7 +1201,14 @@ async function appMetadata(name, args) {
   const value = await appTool(name, args);
   if (value.resultType !== "success")
     throw new Error(`APP_METADATA_UNAVAILABLE: ${name}: ${value.error || value.textResultForLlm}`);
-  const data = JSON.parse(value.textResultForLlm);
+  const text = name === "list_repositories" ? value.textResultForLlm.replace(
+    /^Found \d+ configured container\(s\) \(repositories, folders, or collections\):\s*/, "") :
+    value.textResultForLlm;
+  const data = JSON.parse(text);
+  if (name === "list_repositories") {
+    if (!Array.isArray(data)) throw new Error("APP_METADATA_INVALID: native repository registry is not an array");
+    return data;
+  }
   if (!data || typeof data !== "object" || Array.isArray(data))
     throw new Error(`APP_METADATA_INVALID: ${name} did not return structured metadata`);
   return data;
@@ -1222,9 +1229,29 @@ async function appRoot(args, invocation) {
   });
   if (!Array.isArray(radar.sessions))
     throw new Error("APP_MODEL_METADATA_INVALID: own AgentRadar returned no session metadata");
-  if (typeof root.path !== "string" || !isAbsolute(root.path))
-    throw new Error("APP_TARGET_BINDING_REQUIRED: native Root target repository is unavailable");
-  return { root, radar, binding: { clientId: root.id, runtimeOwner: session.sessionId, repository: root.path } };
+  let target = root, appTarget;
+  if (args.target_session_id !== undefined) {
+    if (typeof args.target_session_id !== "string" || !args.target_session_id)
+      throw new Error("APP_TARGET_SESSION_REQUIRED: supply one explicit existing native target session");
+    target = await appMetadata("get_session", { project_session_id: args.target_session_id });
+    if (target.id !== args.target_session_id || target.session_type !== "worktree" ||
+        !appCoordinated(target, root.id) || target.archived_at || target.was_interrupted ||
+        typeof target.project_id !== "string" || !target.project_id ||
+        typeof target.project_repo !== "string" || !target.project_repo ||
+        root.project_id && target.project_id !== root.project_id)
+      throw new Error("APP_TARGET_NOT_COORDINATED: target must belong to this Root's current selected repository");
+    const repositories = await appMetadata("list_repositories", {});
+    const selected = repositories.filter(repo => repo.id === target.project_id &&
+      repo.github_repo === target.project_repo && repo.container_kind === "repository" &&
+      repo.in_this_project === true);
+    if (selected.length !== 1)
+      throw new Error("APP_TARGET_NOT_SELECTED: target repository is not uniquely selected in this Root Project");
+    appTarget = { clientId: target.id, projectId: target.project_id, repository: target.project_repo };
+  }
+  if (typeof target.path !== "string" || !isAbsolute(target.path))
+    throw new Error("APP_TARGET_BINDING_REQUIRED: native target path is unavailable; agent Roots need target_session_id");
+  return { root, target, radar, binding: { clientId: root.id, runtimeOwner: session.sessionId,
+    repository: target.path, ...(appTarget ? { appTarget } : {}) } };
 }
 
 function appCoordinated(owner, rootId) {
@@ -1289,8 +1316,10 @@ async function appInspect(args, invocation, ids, scope, progress) {
         continue;
       }
       if (owner.id !== ownerId || !appCoordinated(owner, host.root.id)) reason = "APP_OWNER_NOT_COORDINATED";
-      else if (host.root.project_id && owner.project_id !== host.root.project_id)
+      else if (host.target.project_id && owner.project_id !== host.target.project_id)
         reason = "APP_OWNER_PROJECT_MISMATCH";
+      else if (host.binding.appTarget && owner.project_repo !== host.binding.appTarget.repository)
+        reason = "APP_OWNER_REPOSITORY_MISMATCH";
       else if (owner.activity?.status !== "idle" || owner.was_interrupted ||
           owner.awaiting_user_input || owner.awaiting_plan_approval || owner.awaiting_input ||
           owner.pending_plan || owner.repository_trust || owner.last_error || owner.archived_at)
@@ -1331,7 +1360,8 @@ async function appDispatch(args, invocation, packet, scope, claim, armed, fail) 
     error: { code: "APP_DISARMED", message: "Scope disarmed before claiming" } };
   const attemptId = `app-${randomUUID().replaceAll("-", "")}`;
   const response = await claim(() => armed() ? appState(args, invocation, "app-claim", {
-    appRoot: { clientId: scope.rootClientId, runtimeOwner: scope.owner, repository: scope.targetBinding.repository },
+    appRoot: { clientId: scope.rootClientId, runtimeOwner: scope.owner, repository: scope.targetBinding.repository,
+      ...(scope.targetBinding.appTarget ? { appTarget: scope.targetBinding.appTarget } : {}) },
     projectId: scope.projectId, taskIds: [packet.taskId], ownerSessionId: packet.ownerSessionId,
     attemptId, commandId: `claim-${attemptId}`, capacity: childCap(scope.targetBinding.repository),
     targetBinding: scope.targetBinding, ownerWorkspace: packet.ownerWorkspace, workspaceBinding: packet.workspaceBinding,
@@ -1360,7 +1390,8 @@ async function appDispatch(args, invocation, packet, scope, claim, armed, fail) 
     const models = host.radar.sessions.filter(row => row.id === packet.ownerSessionId);
     if (host.root.id !== scope.rootClientId || owner.id !== packet.ownerSessionId ||
         !appCoordinated(owner, scope.rootClientId) ||
-        host.root.project_id && owner.project_id !== host.root.project_id ||
+        host.target.project_id && owner.project_id !== host.target.project_id ||
+        host.binding.appTarget && owner.project_repo !== host.binding.appTarget.repository ||
         owner.activity?.status !== "idle" || owner.was_interrupted || owner.last_error || owner.archived_at ||
         owner.awaiting_user_input || owner.awaiting_plan_approval || owner.awaiting_input ||
         owner.pending_plan || owner.repository_trust ||
@@ -1470,6 +1501,8 @@ tools.push({
     action: { type: "string", enum: ["arm", "status", "disarm"] },
     task_ids: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 50, uniqueItems: true },
     root_session_id: { type: "string", description: "Actual native App Root reference, verified against this joined caller" },
+    target_session_id: { type: "string", minLength: 1,
+      description: "Optional explicit current-Root-coordinated native worktree target; required when the agent Root has no path. Its project/repository must be selected by this Root; never a permission grant." },
     model_canvas_instance: { type: "string", description: "This Root's already-open AgentRadar instance; never another session's canvas" },
     app_owners: { type: "object", additionalProperties: { type: "string" },
       description: "Explicit native App owner IDs keyed by canonical task ID; no inferred namespace conversion" },
@@ -1478,6 +1511,9 @@ tools.push({
   handler: async (args, invocation) => {
     const input = request(args, "incremental-ready", invocation);
     const app = args.root_session_id !== undefined;
+    if (!app && args.target_session_id !== undefined)
+      return result({ status: "failed", error: { code: "APP_PROVIDER_MISMATCH",
+        message: "target_session_id requires selected-lifecycle App Root binding" } });
     if (app && args.run_id !== undefined)
       return result({ status: "failed", error: { code: "APP_PROVIDER_MISMATCH",
         message: "Selected lifecycle App scope and native Run scope cannot be combined" } });

@@ -336,14 +336,22 @@ required, and `action` is `arm`, `status` or `disarm`:
 | `run_id` | Explicit native Run only; never combine with `root_session_id`. |
 | `task_ids` | Arm one to fifty distinct existing canonical task IDs; no decomposition. |
 | `root_session_id` | Select App admission using the actual native App Root identity, verified against this joined caller. |
+| `target_session_id` | Optional explicit existing native worktree target, currently coordinated by this Root and associated with its selected repository; required when an agent Root has no native path. |
 | `model_canvas_instance` | App arm: this Root's already-open AgentRadar instance, not another session's canvas. |
 | `app_owners` | App arm: explicit existing native App owner ID for every task ID; no ID conversion or owner allocation. |
 | `model` | App arm: only an explicit user-requested existing owner model to match; does not switch models. |
 
 Use the same provider identity for `status`/`disarm`. The App registration verifies
 Root metadata through the existing native `get_session` tool and obtains fresh
-model/activity context from its **own opened** AgentRadar. The Root must report
-an absolute native target path; the bridge binds its Git common directory, HEAD
+model/activity context from its **own opened** AgentRadar. A worktree Root can
+use its own absolute native path without another reference. An agent Root without
+a path must supply `target_session_id`; the bridge reads that exact native
+`get_session`, requires current Root coordination and one matching repository
+registration with `in_this_project: true`, and never guesses a target or Root cwd.
+Selection/association metadata is not a permission grant. The explicit target's
+session/project/repository identity remains bound through admission and prequeue
+verification, separately from the joined Root/canvas identity.
+The bridge binds the target's Git common directory, HEAD
 and current non-ignored source fingerprint. The selected store must retain its
 valid recorded location and either be under this Root's own session `files`
 directory or match that target's Git common directory, HEAD and source. Copied
@@ -351,7 +359,7 @@ labels or project names do not establish this binding.
 
 An eligible owner must have this Root as its explicit **current coordinator**;
 historical creator/project labels alone do not authorize a new assignment.
-Project consistency, idle state, pending input/plan/trust/error holds, model and
+Target-project/repository consistency, idle state, pending input/plan/trust/error holds, model and
 running tools are also checked. Every owner, including read-only work, needs an
 absolute workspace whose observed Git common directory, HEAD and source match
 the target. The eligible subset is inspected before unrelated owner metadata,

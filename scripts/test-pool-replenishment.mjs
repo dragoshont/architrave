@@ -18,6 +18,8 @@ const ticks = async () => { for (let i = 0; i < 8; i++) await Promise.resolve();
 const sha = value => createHash("sha256").update(value).digest("hex");
 
 async function joinedRpcCase(appOnly = false, stopBeforeQueue = false, correction = null) {
+  const agentRoot = correction?.startsWith("agent-root-");
+  const joinedOwner = agentRoot ? "app-root" : "event-owner";
   const delayedQueue = correction?.startsWith("queue-delayed-");
   const secondPreRequest = defer(), releasePreRequest = defer(), releaseObservation = defer();
   let observationPending = false;
@@ -51,7 +53,7 @@ r=Path(sys.argv[2]);r.mkdir()
 def git(*args):subprocess.run(['git',*args],cwd=r,check=True,capture_output=True)
 git('init','-q');git('config','user.name','Fixture');git('config','user.email','fixture@example.invalid')
 (r/'README.md').write_text('Synthetic source\\n');(r/'.gitignore').write_text('.architrave/\\n')
-(r/'architrave.config.json').write_text(json.dumps({'workers':{'maxParallel':2}}))
+(r/'architrave.config.json').write_text(json.dumps({'workers':{'maxParallel':3 if sys.argv[5]=='agent-root' else 2}}))
 git('add','.');git('commit','-qm','event fixture')
 s=RunStore(r);s.create(run_id='event',goal='Event refill',outcome='Candidates, not acceptance',criteria=[{'id':'EV','description':'Scoped outcomes','scope':'fixture','risk':'R0','verificationType':'deterministic','blocking':True}])
 for i in range(4):
@@ -70,14 +72,14 @@ if sys.argv[3]=='app':
   tasks.append({'id':f't{i}','goal_id':'goal','title':'Read scoped source','source_refs':['owner'],'depends_on':[],'criteria':[f'c{i}'],'progress':'','disposition':'active','activation':'automatic','paths':[f'scoped/t{i}']})
   criteria.append({'id':f'c{i}','task_id':f't{i}','expected':'Scoped written work, not acceptance','source_refs':['owner'],'kind':'implementation'})
  api('record_request',{'goal':{'id':'goal','outcome':'Unknown App queue reservations','source_refs':['owner'],'disposition':'active'},'tasks':tasks,'criteria':criteria,'constraints':[]})
-`, ROOT, repo, appOnly ? "app" : "native", stateRepo]);
+`, ROOT, repo, appOnly ? "app" : "native", stateRepo, agentRoot ? "agent-root" : "worktree-root"]);
     if (correction) {
       for (const owner of appOwners.values()) { owner.model = "gpt-fixture"; delete owner.last_error; }
       outsideApp.clear();
       if (correction.startsWith("queue-") && !delayedQueue ||
           ["capacity", "capacity-unknown", "coordinator-changed", "source-changed"].includes(correction))
         outsideApp.add("outside-app-one");
-      if (["wrong-target", "wrong-workspace"].includes(correction)) {
+      if (["wrong-target", "wrong-workspace", "agent-root-owner-workspace"].includes(correction)) {
         ownerWorkspace = join(temporary, "wrong-repository");
         await mkdir(ownerWorkspace);
         for (const args of [["init", "-q"], ["config", "user.name", "Fixture"],
@@ -85,7 +87,7 @@ if sys.argv[3]=='app':
           execFileSync("git", args, { cwd: ownerWorkspace });
         if (correction === "wrong-target") rootWorkspace = ownerWorkspace;
       }
-      if (["isolated", "root-files", "source-changed"].includes(correction)) {
+      if (["isolated", "root-files", "source-changed", "agent-root-source-changed"].includes(correction)) {
         ownerWorkspace = join(temporary, "authorized-worktree");
         execFileSync("git", ["worktree", "add", "--detach", ownerWorkspace, "HEAD"], { cwd: repo });
       }
@@ -115,15 +117,28 @@ if sys.argv[3]=='app':
     const emit = event => { for (const listener of listeners) listener(event); };
     const sdk = { joinSession: async options => {
       tools = options.tools;
-      return { sessionId: "event-owner", openCanvases: ownCanvases, on: listener => {
+      return { sessionId: joinedOwner, openCanvases: ownCanvases, on: listener => {
         listeners.add(listener); return () => listeners.delete(listener);
       }, rpc: { tools: { execute: async ({ name, arguments: args }) => {
         const result = data => ({ resultType: "success", textResultForLlm: JSON.stringify(data) });
         if (name === "get_session") {
           metadataReads.push(args.project_session_id);
           if (args.project_session_id === "app-root")
-            return result({ id: "app-root", active_session_id: "event-owner", session_type: "worktree",
-              path: rootWorkspace, project_id: "fixture-project", activity: { status: "busy" }, was_interrupted: false });
+            return result(agentRoot ?
+              { id: "app-root", session_type: "agent", activity: { status: "busy" }, was_interrupted: false } :
+              { id: "app-root", active_session_id: joinedOwner, session_type: "worktree",
+                path: rootWorkspace, project_id: "fixture-project", activity: { status: "busy" }, was_interrupted: false });
+          if (args.project_session_id === "app-target") {
+            if (correction === "agent-root-metadata-denied")
+              return { resultType: "denied", error: "Operation denied", textResultForLlm: "Target metadata denied" };
+            return result({ id: "app-target", session_type: "worktree", path: rootWorkspace,
+              project_id: "fixture-project",
+              project_repo: correction === "agent-root-wrong-repo" ? "foreign/repository" : "fixture/repository",
+              creator_session_id: "app-root",
+              coordinating_creator_session_id: correction === "agent-root-foreign" ? "foreign-root" :
+                correction === "agent-root-uncoordinated" ? null : "app-root",
+              activity: { status: "busy" }, was_interrupted: false });
+          }
           const owner = appOwners.get(args.project_session_id);
           assert.ok(owner, "no guessed App session ID");
           if (delayedQueue && owner.id === "app-owner-t3" &&
@@ -132,7 +147,7 @@ if sys.argv[3]=='app':
             secondPreRequest.resolve();
             await releasePreRequest.promise;
           }
-          if (correction === "source-changed" &&
+          if (["source-changed", "agent-root-source-changed"].includes(correction) &&
               metadataReads.filter(id => id === owner.id).length === 2) {
             await writeFile(join(ownerWorkspace, "changed-after-claim.txt"), "Changed scoped source\n");
             execFileSync("git", ["add", "."], { cwd: ownerWorkspace });
@@ -161,10 +176,18 @@ st.apply({'project_id':state['project_id'],'expected_revision':state['revision']
             activity: { status: owner.status }, was_interrupted: false, awaiting_user_input: false,
             ...(owner.last_error ? { last_error: owner.last_error } : {}) });
         }
+        if (name === "list_repositories") {
+          const repositories = [{ id: "fixture-project", github_repo: "fixture/repository",
+            container_kind: "repository", in_this_project: correction !== "agent-root-unselected" }];
+          return { resultType: "success", textResultForLlm:
+            `Found 1 configured container(s) (repositories, folders, or collections):\n${JSON.stringify(repositories)}` };
+        }
         if (name === "get_sessions_status") {
           appStatusReads++;
           if (["capacity", "capacity-unknown"].includes(correction) && appStatusReads > 1) outsideApp.add("outside-app-two");
           return result({ sessions: [
+          ...(agentRoot ? [{ id: "app-target", coordinating_creator_session_id: "app-root",
+            activity: { status: "busy" }, is_running: true }] : []),
           ...[...outsideApp].map(id => ({ id, coordinating_creator_session_id: "app-root",
             activity: { status: correction === "capacity-unknown" ? "unknown" : "busy" },
             ...(correction === "capacity-unknown" ? {} : { is_running: true }) })),
@@ -253,10 +276,11 @@ st.apply({'project_id':state['project_id'],'expected_revision':state['revision']
     assert.ok(tool, "actual bridge lacks event scope registration");
     if (appOnly) {
       const args = { repo: stateRepo, root_session_id: "app-root", model_canvas_instance: "own-radar",
-        app_owners: Object.fromEntries([...appOwners.keys()].map((id, i) => [`t${i}`, id])), model: "gpt-fixture" };
+        app_owners: Object.fromEntries([...appOwners.keys()].map((id, i) => [`t${i}`, id])), model: "gpt-fixture",
+        ...(agentRoot && correction !== "agent-root-missing" ? { target_session_id: "app-target" } : {}) };
       const call = action => tool.handler({ ...args, action,
         ...(action === "arm" ? { task_ids: correction ? ["t2", "t3"] : ["t0", "t1", "t2", "t3"] } : {}) },
-        { sessionId: "event-owner", toolCallId: `fixture-app-${action}` })
+        { sessionId: joinedOwner, toolCallId: `fixture-app-${action}` })
         .then(result => JSON.parse(result.textResultForLlm));
       if (correction) {
         const observe = async predicate => {
@@ -276,10 +300,53 @@ print(json.dumps({'attempts':list(s['attempts'].values())}))
         let armed;
         try { armed = await call("arm"); }
         catch (error) {
+          if (agentRoot && correction !== "agent-root-positive" &&
+              !["agent-root-source-changed", "agent-root-owner-workspace"].includes(correction)) {
+            assert.match(error.message, /APP_TARGET_|APP_METADATA_UNAVAILABLE/);
+            if (correction === "agent-root-metadata-denied") assert.match(error.message, /Operation denied/);
+            assert.equal(messages.length, 0); assert.equal(canonical().attempts.length, 0);
+            if (correction === "agent-root-missing") assert.equal(metadataReads.includes("app-target"), false);
+            return { correction, requests: 0, claims: 0, refused: true, error: error.message };
+          }
           if (!["wrong-target", "unknown-target"].includes(correction)) throw error;
           assert.match(error.message, /APP_TARGET/);
           assert.equal(messages.length, 0); assert.equal(canonical().attempts.length, 0);
           return { correction, requests: 0, claims: 0, targetRefused: true };
+        }
+        if (agentRoot) {
+          assert.ok(tool.parameters.properties.target_session_id, "explicit reference is in the public schema");
+          if (["agent-root-foreign", "agent-root-uncoordinated", "agent-root-wrong-repo",
+            "agent-root-unselected", "agent-root-missing", "agent-root-metadata-denied"].includes(correction))
+            assert.fail(`${correction}: explicit target must be rejected before claims`);
+          if (correction === "agent-root-owner-workspace") {
+            assert.equal(messages.length, 0); assert.equal(canonical().attempts.length, 0);
+            assert.ok(armed.held.some(row => row.code === "APP_TARGET_WORKSPACE_MISMATCH"));
+            await call("disarm");
+            return { correction, requests: 0, claims: 0, refused: true };
+          }
+          if (correction === "agent-root-source-changed") {
+            await observe(async () => (await call("status")).outcomes.some(row => row.taskId === "t2"));
+            const state = await call("status");
+            assert.equal(messages.length, 0); assert.equal(canonical().attempts.length, 1);
+            assert.equal(state.unconfirmedTaskIds.length, 1);
+            console.error(JSON.stringify({ correction, outcomes: state.outcomes }));
+            const claimed = state.outcomes.find(row => row.taskId === "t2").outcome;
+            assert.equal(claimed.requestMade, false);
+            assert.match(claimed.error.code, /APP_TARGET_/);
+            await call("disarm");
+            return { correction, requests: 0, claims: 1, unknownReservationRetained: true };
+          }
+          await observe(async () => (await call("status")).outcomes.length === 2);
+          const state = await call("status");
+          assert.equal(messages.length, 2); assert.equal(canonical().attempts.length, 2);
+          assert.equal(state.unconfirmedTaskIds.length, 2);
+          assert.deepEqual(state.binding.targetBinding.appTarget,
+            { clientId: "app-target", projectId: "fixture-project", repository: "fixture/repository" });
+          assert.equal(state.binding.rootClientId, "app-root");
+          assert.ok(state.outcomes.every(row => row.outcome.requestMade && row.outcome.disposition === "unknown"));
+          await call("disarm"); assert.equal(starts, 0);
+          return { correction, requests: 2, claims: 2, unknownReservationsRetained: 2,
+            explicitTarget: state.binding.targetBinding.appTarget, root: state.binding.rootClientId };
         }
         if (["wrong-target", "wrong-workspace", "coordinator", "coordinator-unknown"].includes(correction)) {
           if (correction === "wrong-target" && armed.status === "failed") {
@@ -934,7 +1001,8 @@ async function replay(arm, pattern) {
 if (process.argv.includes("--safe-admission-corrections")) {
   const selected = process.argv.includes("--case") ? process.argv[process.argv.indexOf("--case") + 1] : "all";
   assert.ok(["all", "target", "coordinator", "queue", "capacity", "pool-queue",
-    "delayed-queue", "outer-queue"].includes(selected));
+    "delayed-queue", "outer-queue", "agent-root", "agent-root-positive",
+    "agent-root-source-changed"].includes(selected));
   const cases = [
     ...(["all", "target"].includes(selected) ?
       ["wrong-target", "wrong-workspace", "unknown-target", "isolated", "root-files", "source-changed"] : []),
@@ -944,6 +1012,11 @@ if (process.argv.includes("--safe-admission-corrections")) {
     ...(["all", "capacity"].includes(selected) ? ["capacity", "capacity-unknown"] : []),
     ...(selected === "delayed-queue" ?
       ["queue-delayed-denied", "queue-delayed-transport", "queue-success", "queue-local"] : []),
+    ...(selected === "agent-root-positive" ? ["agent-root-positive"] : []),
+    ...(selected === "agent-root-source-changed" ? ["agent-root-source-changed"] : []),
+    ...(selected === "agent-root" ? ["agent-root-positive", "agent-root-missing", "agent-root-foreign",
+      "agent-root-uncoordinated", "agent-root-wrong-repo", "agent-root-unselected",
+      "agent-root-metadata-denied", "agent-root-source-changed", "agent-root-owner-workspace", "isolated"] : []),
   ];
   const results = [];
   for (const name of cases) results.push(await joinedRpcCase(true, false, name));
