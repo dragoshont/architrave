@@ -120,6 +120,12 @@ class NativeHostTests(unittest.TestCase):
                     self.assertEqual(before, store.read())
 
     def test_selected_app_settlement_requires_host_terminal_and_is_exactly_idempotent(self):
+        self.assert_selected_app_terminal_settlement(initial_journal=True)
+
+    def test_selected_app_late_journal_terminal_releases_owner_and_reservation(self):
+        self.assert_selected_app_terminal_settlement(initial_journal=False)
+
+    def assert_selected_app_terminal_settlement(self, *, initial_journal):
         store, api, native = self.selected_app_fixture()
         native("app-claim", taskIds=["next"], attemptId="app-next", ownerSessionId="owner-next",
                capacity=2, commandId="app-claim-next")
@@ -157,12 +163,20 @@ class NativeHostTests(unittest.TestCase):
             owner = {"id": "owner-next", "active_session_id": runtime,
                      "coordinating_creator_session_id": "app-root", "path": str(self.repo),
                      "project_repo": "fixture/repository"}
-            bound = native("app-bind-request", attemptId="app-next", ownerMetadata=owner,
-                           nativeToolCallId=native_id, requestedAt="2026-01-01T10:00:01Z",
-                           promptSha256=hashlib.sha256(prompt.encode()).hexdigest())
-            self.assertEqual("anchored", bound["proofReadiness"])
+            unavailable = journal.with_name("initially-unavailable.jsonl")
+            if not initial_journal:
+                journal.rename(unavailable)
+            try:
+                bound = native("app-bind-request", attemptId="app-next", ownerMetadata=owner,
+                               nativeToolCallId=native_id, requestedAt="2026-01-01T10:00:01Z",
+                               promptSha256=hashlib.sha256(prompt.encode()).hexdigest())
+            finally:
+                if not initial_journal:
+                    unavailable.rename(journal)
+            self.assertEqual("anchored" if initial_journal else "journal_unavailable", bound["proofReadiness"])
+            issued = store.read()["sources"][bound["requestSourceId"]]
             binding = json.loads(store.read()["sources"][bound["requestSourceId"]]["excerpt"])
-            self.assertEqual(anchor, binding["journal"])
+            self.assertEqual(anchor if initial_journal else None, binding["journal"])
             self.assertEqual(attempt["inputs"], store.read()["attempts"]["app-next"]["inputs"])
             rows.extend([
                 {"id": "received", "type": "user.message", "timestamp": "2026-01-01T10:00:02Z",
@@ -180,6 +194,8 @@ class NativeHostTests(unittest.TestCase):
             before = store.read()
             self.assertEqual(["app-next"], native("app-ready", taskIds=["after"])["liveAttemptIds"],
                              "an issued App request survives canonical-only completion")
+            self.assertEqual(["app-next"], [
+                row["attemptId"] for row in native("app-scope", taskIds=["after"])["reservations"]])
             with self.assertRaises(RuntimeFailure) as unconfirmed:
                 native("app-claim", taskIds=["after"], attemptId="reuse-unconfirmed",
                        ownerSessionId=owner["id"], capacity=2, commandId="reuse-unconfirmed")
@@ -205,7 +221,9 @@ class NativeHostTests(unittest.TestCase):
             self.assertTrue(settled["verified"])
             self.assertEqual("terminal", settled["terminalEventId"])
             self.assertNotIn("app-next", native("app-ready", taskIds=["after"])["liveAttemptIds"])
+            self.assertEqual([], native("app-scope", taskIds=["after"])["reservations"])
             after = store.read()
+            self.assertEqual(issued, after["sources"][bound["requestSourceId"]])
             self.assertEqual(before["attempts"]["manual-owner"], after["attempts"]["manual-owner"])
             self.assertEqual(before["tasks"]["next"]["progress"], after["tasks"]["next"]["progress"])
             self.assertFalse(after["attempts"]["app-next"]["integrated"])
@@ -233,6 +251,17 @@ class NativeHostTests(unittest.TestCase):
             self.assertEqual(settled, native("app-terminal", attemptId="app-next", ownerMetadata=owner))
             retained = json.loads(store.read()["attempts"]["app-next"]["observation"]["reference"])
             self.assertEqual({"original": "late ACK"}, retained["queueReceipt"])
+            self.assertEqual(issued, store.read()["sources"][bound["requestSourceId"]])
+            reused = native("app-claim", taskIds=["after"], attemptId="reuse-confirmed",
+                            ownerSessionId=owner["id"], capacity=2, commandId="reuse-confirmed")
+            self.assertTrue(reused["claimRecorded"])
+            self.assertEqual(["reuse-confirmed"], native("app-ready", taskIds=["metadata"])["liveAttemptIds"])
+            before = store.read()
+            with self.assertRaises(RuntimeFailure) as duplicate:
+                native("app-claim", taskIds=["metadata"], attemptId="reuse-twice",
+                       ownerSessionId=owner["id"], capacity=2, commandId="reuse-twice")
+            self.assertEqual("APP_OWNER_RESERVED", duplicate.exception.code)
+            self.assertEqual(before, store.read())
 
     def test_incremental_reserves_ready_subset_without_inspecting_whole_backlog(self):
         run, task_id = self.task()

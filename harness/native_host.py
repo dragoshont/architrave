@@ -753,7 +753,7 @@ def recorded_app_terminal(state: dict, attempt: dict, binding: dict) -> bool:
             or not isinstance(proof, dict)
             or retained.get("resultIdentity") != attempt["result"].get("identity")
             or any(observed.get(key) != value for key, value in binding.items()
-                   if key != "runtimeSessionId" or value is not None)
+                   if key not in {"runtimeSessionId", "journal"} or value is not None)
             or proof.get("runtimeSessionId") != observed.get("runtimeSessionId")
             or any(not isinstance(proof.get(key), str) or not proof[key] for key in
                    ("messageEventId", "messageId", "turnStartEventId", "interactionId", "terminalEventId", "terminalAt"))):
