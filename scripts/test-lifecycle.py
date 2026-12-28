@@ -360,6 +360,41 @@ class Lifecycle(unittest.TestCase):
         with self.assertRaisesRegex(StateError, "RESULT"):
             self.command("integrate_candidate", dict(attempt_id="attempt", operation_id="integration", checks=["late-pass"]))
 
+    def test_integration_check_reference_errors_name_flat_ids_and_recovery(self):
+        self.request()
+        self.candidate("local", "subject", "tree:subject", integrate=False)
+        self.operation("op-subject", "integrate", aid="subject")
+        self.observe_operation("succeeded", oid="op-subject")
+        before = self.store.read()
+        for label, checks in (("criterion-map", {"criterion-local": ["proof-subject"]}),
+                              ("check-display-name", ["criterion-check"])):
+            with self.subTest(case=label):
+                command = dict(project_id="project", command_id="invalid-checks-" + label,
+                               expected_revision=before["revision"], operation="integrate_candidate",
+                               payload=dict(attempt_id="subject", operation_id="op-subject", checks=checks))
+                result = subprocess.run(
+                    [sys.executable, str(ROOT / "harness/architrave_cli.py"), "state",
+                     "--repo", str(self.root), "apply", "--command", "-"],
+                    input=json.dumps(command), capture_output=True, text=True,
+                )
+                self.assertEqual(2, result.returncode, result.stdout)
+                self.assertEqual("", result.stdout)
+                error = json.loads(result.stderr)["error"]
+                self.assertTrue(error.startswith("REFERENCE:"), error)
+                self.assertIn("flat list of unique existing evidence IDs", error)
+                self.assertIn('["evidence-id"]', error)
+                self.assertIn("state context --tasks <task-id>", error)
+                self.assertIn("state snapshot", error)
+                self.assertNotIn("criterion-local", error)
+                self.assertNotIn("criterion-check", error)
+                self.assertEqual(before, self.store.read())
+        output = subprocess.check_output(
+            [sys.executable, str(ROOT / "harness/architrave_cli.py"), "state",
+             "--repo", str(self.root), "context", "--tasks", "local"], text=True,
+        )
+        proofs = json.loads(output)["tasks"][0]["acceptance"][0]["evidence"]
+        self.assertIn("proof-subject", {proof["id"] for proof in proofs})
+
     def test_late_qualification_selection_rejects_wrong_subject_and_stale_proof(self):
         self.request()
         self.candidate("local", "first", "tree:same")

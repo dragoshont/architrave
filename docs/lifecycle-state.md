@@ -282,7 +282,17 @@ evidence stays readable: its recorded pass/fail and subject applicability surviv
 but an unreported comparable-check identity cannot become qualified by inference.
 A legacy pass/fail contradiction for the same subject is still shown explicitly.
 
-`integrate_candidate.checks` identifies the reported qualification environments,
+`integrate_candidate.checks` is a **flat list of unique existing evidence IDs**,
+for example `"checks": ["proof-focused-123", "proof-integrated-123"]`, not a
+criterion-to-check map or check display names. Recover actual IDs from
+`state context --tasks <task-id>` (each acceptance entry's `evidence[].id`) or
+`state snapshot`; do not substitute `check.name` or a criterion ID. Each reference
+must bind the exact current attempt/candidate and applicable inputs. Invalid
+list shape, duplicate or unknown IDs retain the `REFERENCE` error; valid IDs
+with stale/wrong-subject bindings still fail their existing binding checks.
+The same list form applies to optional `select_output.checks`.
+
+These IDs identify the reported qualification environments,
 not a passing subset of check names or criteria. All current, unsuperseded checks
 for those environments participate, including omitted failures and unknown legacy
 environments. The command returns `qualification` and retains `integration_checks`.

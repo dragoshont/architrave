@@ -591,7 +591,10 @@ def check_key(evidence: dict) -> str:
 
 
 def require_current_checks(state: dict, attempt: dict, checks: list) -> None:
-    refs(state, checks, "evidence")
+    require(unique(checks) and all(eid in state["evidence"] for eid in checks),
+            "REFERENCE", 'checks must be a flat list of unique existing evidence IDs, e.g. ["evidence-id"], '
+            "not a criterion map or check display names; recover actual evidence IDs from "
+            "state context --tasks <task-id> or state snapshot, then retry with those IDs")
     require(all(state["criteria"][state["evidence"][eid]["criterion_id"]]["task_id"] == attempt["task_id"]
                 and evidence_applicability(state, state["evidence"][eid]) == "current"
                 and state["evidence"][eid].get("attempt_id") == attempt["id"]
