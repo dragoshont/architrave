@@ -807,6 +807,68 @@ def selected_app_reservations(state: dict, root_client_id: str) -> list:
     return result
 
 
+def app_owner_matches(owner: dict, root: dict, binding: dict, *, historical: bool = False) -> bool:
+    return (owner.get("id") == binding.get("workerClientId")
+            and owner.get("coordinating_creator_session_id") == root["clientId"]
+            and owner.get("path") == binding.get("workspace")
+            and owner.get("project_repo") == binding.get("repository")
+            and (binding.get("ownerProjectId") is None
+                 or historical and owner.get("project_id") is None
+                 or owner.get("project_id") == binding["ownerProjectId"])
+            and not owner.get("archived_at"))
+
+
+def app_runtime_locator(state: dict, root: dict, owner: dict, binding: dict) -> tuple[str, dict | None]:
+    """Use observed runtime identities as locators, never client-ID aliases or terminal authority."""
+    source_id = f"app-runtime-{binding['attemptId']}"
+    reference = f"native-app-runtime:{root['clientId']}:{binding['attemptId']}"
+    request_identity = {"requestSourceId": f"app-request-{binding['attemptId']}",
+                        "requestSha256": sha256_value(binding)}
+    source = state["sources"].get(source_id)
+    retained = None
+    if source is not None:
+        try:
+            observation = json.loads(source["excerpt"])
+        except (ValueError, KeyError) as error:
+            raise RuntimeFailure("APP_RUNTIME_BINDING_CHANGED", "retained public runtime observation is invalid") from error
+        observed_owner = observation.get("ownerMetadata") if isinstance(observation, dict) else None
+        if (source.get("kind") != "observation" or not source.get("available")
+                or source.get("reference") != reference or not isinstance(observed_owner, dict)
+                or any(observation.get(key) != value for key, value in request_identity.items())
+                or not isinstance(observation.get("observationReference"), str) or not observation["observationReference"]
+                or not app_owner_matches(observed_owner, root, binding, historical=True)
+                or not isinstance(observed_owner.get("active_session_id"), str) or not observed_owner["active_session_id"]):
+            raise RuntimeFailure("APP_RUNTIME_BINDING_CHANGED", "retained public runtime observation differs from this request")
+        retained = observed_owner["active_session_id"]
+    candidates = [value for value in (binding.get("runtimeSessionId"), retained, owner.get("active_session_id"))
+                  if value is not None]
+    if not candidates:
+        for previous in state["attempts"].values():
+            if (previous["worker"] != binding["workerClientId"] or previous["id"] == binding["attemptId"]
+                    or previous["host"] != f"copilot-app-root:{root['clientId']}"):
+                continue
+            issued = issued_app_binding(state, previous, root["clientId"])
+            if issued is not None and recorded_app_terminal(state, previous, issued):
+                observed = json.loads(previous["observation"]["reference"])["binding"]
+                if app_owner_matches(owner, root, observed):
+                    candidates.append(observed["runtimeSessionId"])
+        if not candidates:
+            raise RuntimeFailure("APP_RUNTIME_BINDING_UNAVAILABLE",
+                                 "neither the issued request nor a scoped public observation supplies the runtime locator")
+        # A previous exact terminal supplies only a locator, never this request's completion.
+        if any(not isinstance(value, str) or not value or value != candidates[0] for value in candidates):
+            raise RuntimeFailure("APP_RUNTIME_BINDING_CHANGED", "retained exact terminals contain different runtime locators")
+        return candidates[0], None
+    if any(not isinstance(value, str) or not value or value != candidates[0] for value in candidates):
+        raise RuntimeFailure("APP_RUNTIME_BINDING_CHANGED", "issued, observed and current public runtime locators differ")
+    pending = None
+    if binding.get("runtimeSessionId") is None and source is None:
+        pending = {"id": source_id, "kind": "observation", "reference": reference, "available": True,
+                   "excerpt": json.dumps({**request_identity, "ownerMetadata": owner,
+                       "observationReference": f"public:get_session:{binding['workerClientId']}"}, sort_keys=True)}
+    return candidates[0], pending
+
+
 def settle_app_terminal(store: StateStore, state: dict, root: dict, owner: dict, binding: dict,
                         queue_receipt: object = None) -> dict:
     if not isinstance(owner, dict) or not isinstance(binding, dict):
@@ -819,32 +881,36 @@ def settle_app_terminal(store: StateStore, state: dict, root: dict, owner: dict,
             or binding.get("taskId") != attempt["task_id"] or binding.get("inputs") != attempt["inputs"]
             or binding.get("stateRepository") != str(store.root)
             or attempt["stop"] != "none" or attempt_applicability(state, attempt) != "current"
-            or attempt["activity"] in LIFECYCLE_TERMINAL and attempt["activity"] != "completed"
-            or not result or (result.get("identity") or {}).get("candidate") != result["artifact"]):
-        raise RuntimeFailure("APP_TERMINAL_UNCONFIRMED", "current scoped claim and result are required")
-    if (owner.get("id") != attempt["worker"]
-            or owner.get("coordinating_creator_session_id") != root["clientId"]
-            or not isinstance(owner.get("active_session_id"), str)
-            or binding.get("runtimeSessionId") is not None
-            and binding["runtimeSessionId"] != owner["active_session_id"]
-            or owner.get("path") != binding.get("workspace")
-            or owner.get("project_repo") != binding.get("repository")
-            or binding.get("ownerProjectId") is not None and owner.get("project_id") != binding["ownerProjectId"]
-            or owner.get("archived_at")):
-        raise RuntimeFailure("APP_TERMINAL_UNCONFIRMED", "explicit current public owner/runtime binding is required")
+            or attempt["activity"] in LIFECYCLE_TERMINAL and attempt["activity"] != "completed"):
+        raise RuntimeFailure("APP_TERMINAL_UNCONFIRMED", "current scoped claim is required")
+    if not app_owner_matches(owner, root, binding):
+        raise RuntimeFailure("APP_TERMINAL_UNCONFIRMED", "current public owner/coordinator/workspace binding is required")
+    runtime, observation = app_runtime_locator(state, root, owner, binding)
+    if observation is not None:
+        store.apply({"project_id": state["project_id"], "expected_revision": state["revision"],
+                     "command_id": f"observe-runtime-{attempt['id']}",
+                     "operation": "record_source", "payload": observation})
+        # A busy-time public locator is retained before idle metadata drops it.
+        return settle_app_terminal(store, store.read(), root, owner, binding, queue_receipt)
+    if not result or (result.get("identity") or {}).get("candidate") != result["artifact"]:
+        raise RuntimeFailure("APP_TERMINAL_UNCONFIRMED", "current scoped result is required")
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gates"))
     from delivery_check import app_host_terminal, app_session_anchor
     try:
         binding = dict(binding)
-        binding["runtimeSessionId"] = owner["active_session_id"]
+        binding["runtimeSessionId"] = runtime
         if binding.get("journal") is None:
-            binding["journal"] = app_session_anchor(owner["active_session_id"], binding["workspace"], binding["repository"])
+            binding["journal"] = app_session_anchor(runtime, binding["workspace"], binding["repository"])
             binding["journal"]["afterEventId"] = None
-        proof = app_host_terminal(owner["active_session_id"], binding)
+        proof = app_host_terminal(runtime, binding)
     except PermissionError as error:
         raise RuntimeFailure("APP_HOST_PROOF_DENIED", "host journal inspection was denied; no alternate reader") from error
     except (ValueError, OSError, KeyError) as error:
-        raise RuntimeFailure("APP_TERMINAL_UNCONFIRMED", "exact uninterrupted host terminal proof is unavailable") from error
+        reason = (str(error) if isinstance(error, ValueError) else
+                  "host journal is unavailable at the observed runtime locator" if isinstance(error, FileNotFoundError) else
+                  "host journal could not be verified")
+        raise RuntimeFailure("APP_TERMINAL_UNCONFIRMED", "exact uninterrupted host terminal proof is unavailable",
+                             details={"reason": reason}) from error
     previous = attempt.get("observation") or {}
     try:
         retained = json.loads(previous.get("reference", ""))

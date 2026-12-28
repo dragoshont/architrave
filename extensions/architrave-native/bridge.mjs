@@ -1528,7 +1528,9 @@ async function appReconcile(args, invocation, scope, progress, claim) {
       if (observed.error?.code === "APP_HOST_PROOF_DENIED")
         throw new Error(`${observed.error.code}: ${observed.error.message}`);
       held.push({ taskId: reservation.taskId, attemptId: reservation.attemptId,
-        code: observed.error?.code || "APP_TERMINAL_UNCONFIRMED" });
+        code: observed.error?.code || "APP_TERMINAL_UNCONFIRMED",
+        reason: observed.error?.details?.reason || observed.error?.message ||
+          "Exact current-request terminal proof is unavailable" });
     }
   }
   return { settled, held };

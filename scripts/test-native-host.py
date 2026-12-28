@@ -28,7 +28,8 @@ from worker_adapters import command_for, execute_work_packet
 from workspaces import WorkspaceManager
 from architrave_runtime import find_task, worker_result_registered
 from native_host import (_owner_hold, actionable_routes, blocker_routes, ownership_report, routing_observation, requirements_kickoff,
-                         refuse_unreconciled_native_workers, incremental_readiness, selected_lifecycle_action)
+                         refuse_unreconciled_native_workers, incremental_readiness, selected_lifecycle_action,
+                         app_runtime_locator, sha256_value)
 from lifecycle import StateStore
 
 
@@ -125,7 +126,19 @@ class NativeHostTests(unittest.TestCase):
     def test_selected_app_late_journal_terminal_releases_owner_and_reservation(self):
         self.assert_selected_app_terminal_settlement(initial_journal=False)
 
-    def assert_selected_app_terminal_settlement(self, *, initial_journal):
+    def test_selected_app_idle_terminal_uses_issued_runtime(self):
+        self.assert_selected_app_terminal_settlement(initial_journal=True, runtime_metadata="issued")
+
+    def test_selected_app_idle_terminal_uses_scoped_public_runtime_observation(self):
+        self.assert_selected_app_terminal_settlement(initial_journal=True, runtime_metadata="observed")
+
+    def test_selected_app_busy_observation_survives_idle_runtime_omission(self):
+        self.assert_selected_app_terminal_settlement(initial_journal=True, runtime_metadata="callback")
+
+    def test_selected_app_missing_runtime_mapping_retains_reservation(self):
+        self.assert_selected_app_terminal_settlement(initial_journal=True, runtime_metadata="missing")
+
+    def assert_selected_app_terminal_settlement(self, *, initial_journal, runtime_metadata="current"):
         store, api, native = self.selected_app_fixture()
         native("app-claim", taskIds=["next"], attemptId="app-next", ownerSessionId="owner-next",
                capacity=2, commandId="app-claim-next")
@@ -133,8 +146,9 @@ class NativeHostTests(unittest.TestCase):
                           "host": "manual", "read_only": True})
         identity = {"candidate": "fixture:result", "source": "fixture:source",
                     "base": "fixture:base", "check_inputs": "fixture:checks"}
-        api("record_result", {"attempt_id": "app-next", "artifact": identity["candidate"],
-                              "summary": "Scoped result, not acceptance", "identity": identity})
+        if runtime_metadata != "callback":
+            api("record_result", {"attempt_id": "app-next", "artifact": identity["candidate"],
+                                  "summary": "Scoped result, not acceptance", "identity": identity})
         attempt = store.read()["attempts"]["app-next"]
         runtime = "11111111-1111-4111-8111-111111111111"
         home = (self.repo.parent / "host-profile").resolve()
@@ -162,7 +176,11 @@ class NativeHostTests(unittest.TestCase):
             native_id = "app-tool-11111111-2222-4333-8444-555555555555"
             owner = {"id": "owner-next", "active_session_id": runtime,
                      "coordinating_creator_session_id": "app-root", "path": str(self.repo),
-                     "project_repo": "fixture/repository"}
+                     "project_repo": "fixture/repository", "project_id": "fixture-project"}
+            public_runtime = dict(owner)
+            initial_runtime = runtime_metadata in {"current", "issued"}
+            if not initial_runtime:
+                del owner["active_session_id"]
             unavailable = journal.with_name("initially-unavailable.jsonl")
             if not initial_journal:
                 journal.rename(unavailable)
@@ -173,10 +191,24 @@ class NativeHostTests(unittest.TestCase):
             finally:
                 if not initial_journal:
                     unavailable.rename(journal)
-            self.assertEqual("anchored" if initial_journal else "journal_unavailable", bound["proofReadiness"])
+            self.assertEqual(("anchored" if initial_journal else "journal_unavailable")
+                             if initial_runtime else "runtime_unavailable", bound["proofReadiness"])
             issued = store.read()["sources"][bound["requestSourceId"]]
             binding = json.loads(store.read()["sources"][bound["requestSourceId"]]["excerpt"])
-            self.assertEqual(anchor if initial_journal else None, binding["journal"])
+            self.assertEqual(anchor if initial_journal and initial_runtime else None, binding["journal"])
+            if runtime_metadata == "issued":
+                del owner["active_session_id"]
+            runtime_source = {
+                "id": "app-runtime-app-next", "kind": "observation",
+                "reference": "native-app-runtime:app-root:app-next", "available": True,
+                "excerpt": json.dumps({"requestSourceId": bound["requestSourceId"],
+                    "requestSha256": sha256_value(binding),
+                    "ownerMetadata": {key: value for key, value in public_runtime.items()
+                                      if runtime_metadata != "observed" or key != "project_id"},
+                    "observationReference": "public:get_session:owner-next"}, sort_keys=True),
+            }
+            if runtime_metadata == "observed":
+                api("record_source", runtime_source)
             self.assertEqual(attempt["inputs"], store.read()["attempts"]["app-next"]["inputs"])
             rows.extend([
                 {"id": "received", "type": "user.message", "timestamp": "2026-01-01T10:00:02Z",
@@ -188,6 +220,14 @@ class NativeHostTests(unittest.TestCase):
                  "parentId": "received", "data": {"turnId": "0", "interactionId": "interaction"}},
             ])
             write_log()
+            if runtime_metadata == "callback":
+                with self.assertRaises(RuntimeFailure) as pending:
+                    native("app-terminal", ownerMetadata=public_runtime, binding=binding)
+                self.assertIn("current scoped result", str(pending.exception))
+                self.assertEqual(runtime_source["excerpt"],
+                                 store.read()["sources"][runtime_source["id"]]["excerpt"])
+                api("record_result", {"attempt_id": "app-next", "artifact": identity["candidate"],
+                                      "summary": "Scoped result, not acceptance", "identity": identity})
             api("observe_attempt", {"attempt_id": "app-next", "activity": "completed",
                 "stop_acknowledged": False, "reference": "Canonical completion alone",
                 "observed_at": "2026-01-01T10:00:03Z"})
@@ -207,9 +247,75 @@ class NativeHostTests(unittest.TestCase):
             rows.append({"id": "terminal", "type": "session.task_complete",
                          "timestamp": "2026-01-01T10:00:04Z", "parentId": "turn", "data": {"success": True}})
             write_log()
+            if runtime_metadata == "missing":
+                with mock.patch.object(check, "app_session_anchor") as inspect:
+                    with self.assertRaises(RuntimeFailure) as missing:
+                        native("app-terminal", ownerMetadata=owner, binding=binding)
+                    self.assertEqual("APP_RUNTIME_BINDING_UNAVAILABLE", missing.exception.code)
+                    inspect.assert_not_called()
+                self.assertEqual(before, store.read())
+                self.assertEqual(["app-next"], native("app-ready", taskIds=["after"])["liveAttemptIds"])
+                return
+            if runtime_metadata == "observed":
+                observed = json.loads(runtime_source["excerpt"])
+                for changed in [
+                    {**observed, "requestSha256": "stale"},
+                    {**observed, "requestSourceId": "app-request-foreign"},
+                    {**observed, "ownerMetadata": {**public_runtime, "id": "foreign"}},
+                    {**observed, "ownerMetadata": {**public_runtime, "coordinating_creator_session_id": "foreign"}},
+                    {**observed, "ownerMetadata": {**public_runtime, "path": "foreign"}},
+                    {**observed, "ownerMetadata": {**public_runtime, "project_repo": "foreign"}},
+                    {**observed, "ownerMetadata": {**public_runtime, "project_id": "foreign"}},
+                    {**observed, "ownerMetadata": {**public_runtime, "active_session_id": None}},
+                ]:
+                    changed_state = store.read()
+                    changed_state["sources"][runtime_source["id"]]["excerpt"] = json.dumps(changed, sort_keys=True)
+                    with (mock.patch("native_host.StateStore.read", return_value=changed_state),
+                          mock.patch.object(check, "app_session_anchor") as inspect):
+                        with self.assertRaises(RuntimeFailure) as invalid:
+                            native("app-terminal", ownerMetadata=owner, binding=binding)
+                        self.assertEqual("APP_RUNTIME_BINDING_CHANGED", invalid.exception.code)
+                        inspect.assert_not_called()
+                    self.assertEqual(before, store.read())
+                for changed in [{**runtime_source, "available": False},
+                                {**runtime_source, "reference": "native-app-runtime:foreign:app-next"},
+                                {**runtime_source, "excerpt": "not-json"}]:
+                    changed_state = store.read()
+                    changed_state["sources"][runtime_source["id"]] = changed
+                    with mock.patch("native_host.StateStore.read", return_value=changed_state):
+                        with self.assertRaises(RuntimeFailure) as invalid:
+                            native("app-terminal", ownerMetadata=owner, binding=binding)
+                        self.assertEqual("APP_RUNTIME_BINDING_CHANGED", invalid.exception.code)
+                    self.assertEqual(before, store.read())
+                changed_state = store.read()
+                changed_state["sources"][runtime_source["id"]]["excerpt"] = json.dumps({
+                    **observed, "ownerMetadata": {**public_runtime,
+                        "active_session_id": "22222222-2222-4222-8222-222222222222"}})
+                with mock.patch("native_host.StateStore.read", return_value=changed_state):
+                    with self.assertRaises(RuntimeFailure) as stale:
+                        native("app-terminal", ownerMetadata=owner, binding=binding)
+                    self.assertEqual("APP_TERMINAL_UNCONFIRMED", stale.exception.code)
+                    self.assertEqual("evidence file missing: events.jsonl", stale.exception.details["reason"])
+                self.assertEqual(before, store.read())
+                before = store.read()
+            with mock.patch.object(check, "app_host_terminal", side_effect=PermissionError("fixture denial")):
+                with self.assertRaises(RuntimeFailure) as denied:
+                    native("app-terminal", ownerMetadata=owner, binding=binding)
+                self.assertEqual("APP_HOST_PROOF_DENIED", denied.exception.code)
+            self.assertEqual(before, store.read())
+            if initial_runtime and initial_journal:
+                rows[0]["id"] = "changed-header"
+                write_log()
+                with self.assertRaises(RuntimeFailure):
+                    native("app-terminal", ownerMetadata=owner, binding=binding)
+                self.assertEqual(before, store.read())
+                rows[0]["id"] = "header"
+                write_log()
             for changed in [{**owner, "id": "foreign"}, {**owner, "active_session_id": "another-runtime"},
                             {**owner, "coordinating_creator_session_id": "foreign"},
-                            {**owner, "path": "foreign"}, {**owner, "project_repo": "foreign"}]:
+                            {**owner, "path": "foreign"}, {**owner, "project_repo": "foreign"},
+                            {**owner, "project_id": "foreign"},
+                            {key: value for key, value in owner.items() if key != "project_id"}]:
                 with self.assertRaises(RuntimeFailure):
                     native("app-terminal", attemptId="app-next", ownerMetadata=changed)
                 self.assertEqual(before, store.read())
@@ -256,6 +362,30 @@ class NativeHostTests(unittest.TestCase):
                             ownerSessionId=owner["id"], capacity=2, commandId="reuse-confirmed")
             self.assertTrue(reused["claimRecorded"])
             self.assertEqual(["reuse-confirmed"], native("app-ready", taskIds=["metadata"])["liveAttemptIds"])
+            if runtime_metadata == "observed":
+                native("app-bind-request", attemptId="reuse-confirmed", ownerMetadata=owner,
+                       nativeToolCallId="app-tool-22222222-2222-4222-8222-222222222222",
+                       requestedAt="2026-01-01T10:00:07Z", promptSha256="a" * 64)
+                state = store.read()
+                next_binding = json.loads(state["sources"]["app-request-reuse-confirmed"]["excerpt"])
+                self.assertIsNone(next_binding["runtimeSessionId"])
+                self.assertEqual((runtime, None), app_runtime_locator(state, {"clientId": "app-root"}, owner, next_binding))
+                for changed in [
+                    {**state["attempts"]["app-next"], "host": "copilot-app-root:foreign"},
+                    {**state["attempts"]["app-next"], "observation": {"reference": "Canonical completion alone"}},
+                    {**state["attempts"]["app-next"], "result": None},
+                ]:
+                    changed_state = store.read()
+                    changed_state["attempts"]["app-next"] = changed
+                    with self.assertRaises(RuntimeFailure) as invalid:
+                        app_runtime_locator(changed_state, {"clientId": "app-root"}, owner, next_binding)
+                    self.assertEqual("APP_RUNTIME_BINDING_UNAVAILABLE", invalid.exception.code)
+                with mock.patch.object(check, "app_host_terminal") as inspect:
+                    with self.assertRaises(RuntimeFailure) as no_result:
+                        native("app-terminal", attemptId="reuse-confirmed", ownerMetadata=owner)
+                    self.assertIn("current scoped result", str(no_result.exception))
+                    inspect.assert_not_called()
+                self.assertEqual(state, store.read())
             before = store.read()
             with self.assertRaises(RuntimeFailure) as duplicate:
                 native("app-claim", taskIds=["metadata"], attemptId="reuse-twice",

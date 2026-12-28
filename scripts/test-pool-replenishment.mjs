@@ -23,6 +23,7 @@ async function joinedRpcCase(appOnly = false, stopBeforeQueue = false, correctio
   const sourceFile = async path => baseline ?
     execFileSync("git", ["show", `${baseline}:${path}`], { cwd: ROOT }) : readFile(join(ROOT, path));
   const terminalCase = correction?.startsWith("terminal-");
+  const idleRuntime = ["terminal-idle-observed-runtime", "terminal-idle-missing-runtime"].includes(correction);
   const pendingAck = correction === "terminal-pending-ack";
   const lostAck = correction === "terminal-lost-ack";
   const releaseAck = defer(), secondQueued = defer(), nativeRequestIds = new WeakMap(), journals = new Map();
@@ -304,7 +305,7 @@ st.apply({'project_id':state['project_id'],'expected_revision':state['revision']
           }
           const reread = metadataReads.filter(id => id === owner.id).length > 1;
           return result({ id: owner.id,
-            ...(owner.runtime ? { active_session_id: owner.runtime } : {}),
+            ...(owner.runtime && !idleRuntime ? { active_session_id: owner.runtime } : {}),
             coordinating_creator_session_id: correction === "coordinator-unknown" ? null :
               correction === "coordinator" || correction === "coordinator-changed" && reread ? "other-root" : "app-root",
             creator_session_id: "app-root",
@@ -516,7 +517,10 @@ import sys,json
 sys.path.insert(0,sys.argv[1]+'/harness')
 from lifecycle import StateStore
 s=StateStore(sys.argv[2]).read()
-print(json.dumps({'attempts':list(s['attempts'].values())}))
+print(json.dumps({'attempts':list(s['attempts'].values()),
+ 'runtimeSources':[sid for sid in s['sources'] if sid.startswith('app-runtime-')],
+ 'issuedRuntimeIds':[json.loads(row['excerpt'])['runtimeSessionId'] for sid,row in s['sources'].items()
+                     if sid.startswith('app-request-')]}))
 `, ROOT, stateRepo], { encoding: "utf8" }));
         if (terminalCase) {
           const scopedResult = request => {
@@ -537,6 +541,28 @@ st.apply({'project_id':state['project_id'],'expected_revision':state['revision']
           const notify = () => emit({ type: "user.message", data: { source: "agent-coordinator-results" } });
           const finish = async (request, record = true) => {
             if (record) scopedResult(request);
+            if (correction === "terminal-idle-observed-runtime" && messages.indexOf(request) < 2) {
+              const payload = JSON.parse(request.message.slice(request.message.indexOf('{"stateRepository":')));
+              const owner = appOwners.get(request.session_id);
+              execFileSync(python, ["-c", `
+import sys,json
+sys.path.insert(0,sys.argv[1]+'/harness')
+from lifecycle import StateStore
+from native_host import sha256_value
+st=StateStore(sys.argv[2]);state=st.read();p=json.loads(sys.argv[3])
+aid=p['claimedAttemptId'];sid='app-request-'+aid
+binding=json.loads(state['sources'][sid]['excerpt'])
+assert binding['runtimeSessionId'] is None and binding['journal'] is None
+st.apply({'project_id':state['project_id'],'expected_revision':state['revision'],
+ 'command_id':'retained-public-runtime-'+aid,'operation':'record_source','payload':{
+ 'id':'app-runtime-'+aid,'kind':'observation','reference':'native-app-runtime:app-root:'+aid,
+ 'available':True,'excerpt':json.dumps({'requestSourceId':sid,'requestSha256':sha256_value(binding),
+ 'ownerMetadata':json.loads(sys.argv[4]),'observationReference':'fixture:retained-public-get_session'},sort_keys=True)}})
+`, ROOT, stateRepo, JSON.stringify(payload), JSON.stringify({
+                id: owner.id, active_session_id: owner.runtime, coordinating_creator_session_id: "app-root",
+                path: ownerWorkspace, project_repo: "fixture/repository", project_id: "fixture-project",
+              })]);
+            }
             const journal = journals.get(request.session_id), terminal = randomUUID();
             await appendFile(journal.path, JSON.stringify({ id: terminal, parentId: journal.last,
               type: "session.task_complete", timestamp: new Date().toISOString(), data: { success: true } }) + "\n");
@@ -622,6 +648,19 @@ st.apply({'project_id':s['project_id'],'expected_revision':s['revision'],'comman
           await observe(async () => (await call("status")).terminalHolds?.length === 2);
           assert.equal(messages.length, 2, "notification text and busy/idle are not terminal proof");
           const first = messages[0], second = messages[1];
+          if (correction === "terminal-idle-missing-runtime") {
+            await finish(first); await finish(second);
+            await observe(async () => (await call("status")).terminalHolds?.every(row =>
+              row.code === "APP_RUNTIME_BINDING_UNAVAILABLE" && row.reason?.includes("scoped public observation")));
+            const held = await call("status");
+            assert.equal(messages.length, 2);
+            assert.equal(held.unconfirmedTaskIds.length, 2); assert.equal(held.remainingTaskIds.length, 2);
+            assert.ok(canonical().attempts.every(row => row.activity === "unknown"));
+            assert.equal(canonical().runtimeSources.length, 0);
+            await call("disarm");
+            return { correction, requests: 2, actualFixtureHostTerminals: 2, retainedReservations: 2,
+              readyUnrun: 2, preciseRuntimeHold: true, clientIdNotUsedAsRuntime: true };
+          }
           const firstPayload = scopedResult(first);
           if (!pendingAck) {
             execFileSync(python, ["-c", `
@@ -657,10 +696,17 @@ st.apply({'project_id':s['project_id'],'expected_revision':s['revision'],'comman
           const retained = JSON.parse(final.find(row => row.id === firstPayload.claimedAttemptId).observation.reference);
           assert.ok(retained.queueReceipt || retained.lateQueueReceipt, "preserve the actual original queue receipt");
           assert.equal(new Set(messages.map(request => nativeRequestIds.get(request))).size, 4);
+          if (idleRuntime) {
+            const facts = canonical();
+            assert.deepEqual(facts.issuedRuntimeIds, [null, null, null, null]);
+            assert.equal(facts.runtimeSources.length, 2, "second-wave locators come from verified prior terminals");
+          }
           await call("disarm");
           return { correction, evidence: "Controlled actual bridge/Python/journal contract; not live App workers",
             requests: 4, completed: 4, accepted: 0, reusedOwners: 2, duplicates: 0,
-            canonicalOnlyAndNotificationDoNotRelease: true, finalActive: 0, rootBusy: true };
+            canonicalOnlyAndNotificationDoNotRelease: true, finalActive: 0, rootBusy: true,
+            ...(idleRuntime ? { immutableIssuedRuntimeNull: 4, historicalMappingSeeds: 2,
+              reusedThroughPriorExactTerminal: 2 } : {}) };
         }
         if (ownedOutput) {
           if (readBoundary) {
@@ -1739,6 +1785,7 @@ async function reservedOwnerControl() {
 if (process.argv.includes("--consumer-corrections")) {
   const selected = process.argv.includes("--case") ? process.argv[process.argv.indexOf("--case") + 1] : "all";
   const cases = ["disarm-binding", "disarm-issued", "terminal-replacement",
+    "terminal-idle-observed-runtime", "terminal-idle-missing-runtime",
     "core-independent", "core-early-refill", "terminal-peer-pending", "reserved-owner-local"];
   assert.ok(["all", "early-stop", "terminal-refill", ...cases].includes(selected));
   const results = [];
