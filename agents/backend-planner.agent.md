@@ -26,8 +26,15 @@ Open `architrave.config.json` → `backend` (`solution`, `architectureDocs`, `co
    or task status system; all covered dependency-ready slices may continue without
    new phase approvals; a consequential
    unresolved choice holds only dependent slices. A one-line task is one slice.
-4. Compare alternatives only when their material risks differ; do not run a
-   second tournament merely because architecture was discussed.
+4. Follow repository conventions for routine choices without commissioning
+   research or comparing options. For material choices (see the Development
+   loop in `knowledge/execution-policy.md`), compare the status quo, the
+   smallest viable change and a credible alternative in the existing plan or
+   decision record; explain if no other option is viable. Record each option's
+   costs and reversibility, what independent evidence would distinguish the
+   options, and what observed result would reopen the decision. Reuse applicable
+   comparisons; reserve tournaments for the cases in the execution policy.
+   Leave unresolved owner-intent choices to the owner.
 5. Pair data changes with migration/rollback and relevant auth/data/external
    effects. No destructive migration without an approved rollback. Preserve
    actual permission boundaries; ordinary source work gains no new approval gate.

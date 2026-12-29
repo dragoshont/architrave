@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import hashlib
+import os
 import datetime as dt
 from pathlib import Path
 import shutil
@@ -25,10 +26,459 @@ RunStore.add_task = lambda self, run_id, task, actor="coordinator": _fixture_add
     self, run_id, {"pushback": "KEEP:test fixture", **task}, actor)
 from worker_adapters import command_for, execute_work_packet
 from workspaces import WorkspaceManager
-from native_host import routing_observation, requirements_kickoff, refuse_unreconciled_native_workers
+from architrave_runtime import find_task, worker_result_registered
+from native_host import (_owner_hold, actionable_routes, blocker_routes, ownership_report, routing_observation, requirements_kickoff,
+                         refuse_unreconciled_native_workers, incremental_readiness, selected_lifecycle_action,
+                         app_runtime_locator, sha256_value)
+from lifecycle import StateStore
 
 
 class NativeHostTests(unittest.TestCase):
+    def selected_app_fixture(self):
+        with (self.repo / ".gitignore").open("a", encoding="utf-8") as handle:
+            handle.write(".architrave/\n")
+        subprocess.run(["git", "add", ".gitignore"], cwd=self.repo, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-qm", "ignore selected fixture state"],
+                       cwd=self.repo, check=True, capture_output=True)
+        store = StateStore(self.repo)
+        store.initialize("app-capacity")
+        def api(operation, payload):
+            state = store.read()
+            return store.apply({"project_id": state["project_id"], "expected_revision": state["revision"],
+                                "command_id": f"app-fixture-{state['revision']}",
+                                "operation": operation, "payload": payload})
+        api("record_source", {"id": "owner", "kind": "owner", "reference": "fixture:app-capacity",
+                             "excerpt": "Independent scoped App capacity fixture.", "available": True})
+        ids = ["manual", "metadata", "other-root", "same-root", "next", "after"]
+        api("record_request", {
+            "goal": {"id": "goal", "outcome": "Exact Root App capacity", "source_refs": ["owner"],
+                     "disposition": "active"},
+            "tasks": [{"id": tid, "goal_id": "goal", "title": tid, "source_refs": ["owner"],
+                       "depends_on": [], "criteria": [f"criterion-{tid}"], "progress": "",
+                       "disposition": "active", "activation": "automatic", "paths": [f"scope/{tid}"]}
+                      for tid in ids],
+            "criteria": [{"id": f"criterion-{tid}", "task_id": tid, "expected": tid,
+                          "source_refs": ["owner"], "kind": "implementation"} for tid in ids],
+            "constraints": [],
+        })
+        root = {"clientId": "app-root", "runtimeOwner": "joined-root", "repository": str(self.repo)}
+        common = {"repo": str(self.repo), "owner": "joined-root", "appRoot": root}
+        scope = selected_lifecycle_action({**common, "action": "app-scope", "taskIds": ["next", "after"]})
+        bound = selected_lifecycle_action({**common, "action": "app-bind-owner",
+            "targetBinding": scope["targetBinding"], "ownerWorkspace": str(self.repo)})
+        def native(action, **extra):
+            return selected_lifecycle_action({**common, "projectId": scope["projectId"], "action": action,
+                "targetBinding": scope["targetBinding"], "ownerWorkspace": str(self.repo),
+                "workspaceBinding": bound["workspace"], **extra})
+        return store, api, native
+
+    def test_selected_app_capacity_counts_same_root_unknowns_across_scopes_only(self):
+        store, api, native = self.selected_app_fixture()
+        for tid, host, read_only in [
+            ("manual", "copilot-app:local:coordinator:app-root", False),
+            ("metadata", "manual-metadata", True),
+            ("other-root", "copilot-app-root:another-root", False),
+            ("same-root", "copilot-app-root:app-root", False),
+        ]:
+            api("claim_task", {"id": f"attempt-{tid}", "task_id": tid, "worker": f"owner-{tid}",
+                              "host": host, "read_only": read_only})
+        original = store.read()["attempts"]
+        reading = native("app-ready", taskIds=["next", "after"])
+        self.assertEqual(["attempt-same-root"], reading["liveAttemptIds"])
+        self.assertEqual(["owner-same-root"], reading["liveWorkerIds"])
+        self.assertEqual(["same-root"], reading["liveTaskIds"])
+        claimed = native("app-claim", taskIds=["next"], attemptId="app-next", ownerSessionId="owner-next",
+                         capacity=2, commandId="app-claim-next")
+        self.assertTrue(claimed["claimRecorded"])
+        with self.assertRaises(RuntimeFailure) as error:
+            native("app-claim", taskIds=["after"], attemptId="app-after", ownerSessionId="owner-after",
+                   capacity=2, commandId="app-claim-after")
+        self.assertEqual("CHILD_LIMIT", error.exception.code)
+        current = store.read()["attempts"]
+        for aid, attempt in original.items():
+            self.assertEqual(attempt, current[aid], "capacity inspection must not release or reclassify owners")
+        api("observe_attempt", {"attempt_id": "attempt-same-root", "activity": "completed",
+            "stop_acknowledged": False, "reference": "Legacy metadata without an issued App request",
+            "observed_at": "2026-01-01T10:00:00Z"})
+        self.assertEqual(["app-next"], native("app-ready", taskIds=["after"])["liveAttemptIds"],
+                         "terminal metadata without issued/receipt records is not an App queue reservation")
+
+    def test_selected_app_request_and_verification_reject_other_root_and_manual_claims(self):
+        store, api, native = self.selected_app_fixture()
+        for tid, host in [("manual", "manual-metadata"), ("other-root", "copilot-app-root:another-root")]:
+            api("claim_task", {"id": f"attempt-{tid}", "task_id": tid, "worker": f"owner-{tid}",
+                              "host": host, "read_only": False})
+        before = store.read()
+        for tid in ["manual", "other-root"]:
+            for action, code in [("app-verify-claim", "APP_CLAIM_CHANGED"),
+                                 ("app-observe-request", "APP_REQUEST_OWNER_CHANGED")]:
+                with self.subTest(task=tid, action=action):
+                    with self.assertRaises(RuntimeFailure) as error:
+                        native(action, attemptId=f"attempt-{tid}", ownerSessionId=f"owner-{tid}",
+                               commandId=f"wrong-root-{tid}", receipt={"status": "queued"},
+                               observedAt="2026-12-28T13:00:00Z")
+                    self.assertEqual(code, error.exception.code)
+                    self.assertEqual(before, store.read())
+
+    def test_selected_app_settlement_requires_host_terminal_and_is_exactly_idempotent(self):
+        self.assert_selected_app_terminal_settlement(initial_journal=True)
+
+    def test_selected_app_late_journal_terminal_releases_owner_and_reservation(self):
+        self.assert_selected_app_terminal_settlement(initial_journal=False)
+
+    def test_selected_app_idle_terminal_uses_issued_runtime(self):
+        self.assert_selected_app_terminal_settlement(initial_journal=True, runtime_metadata="issued")
+
+    def test_selected_app_idle_terminal_uses_scoped_public_runtime_observation(self):
+        self.assert_selected_app_terminal_settlement(initial_journal=True, runtime_metadata="observed")
+
+    def test_selected_app_busy_observation_survives_idle_runtime_omission(self):
+        self.assert_selected_app_terminal_settlement(initial_journal=True, runtime_metadata="callback")
+
+    def test_selected_app_missing_runtime_mapping_retains_reservation(self):
+        self.assert_selected_app_terminal_settlement(initial_journal=True, runtime_metadata="missing")
+
+    def assert_selected_app_terminal_settlement(self, *, initial_journal, runtime_metadata="current"):
+        store, api, native = self.selected_app_fixture()
+        native("app-claim", taskIds=["next"], attemptId="app-next", ownerSessionId="owner-next",
+               capacity=2, commandId="app-claim-next")
+        api("claim_task", {"id": "manual-owner", "task_id": "manual", "worker": "unrelated",
+                          "host": "manual", "read_only": True})
+        identity = {"candidate": "fixture:result", "source": "fixture:source",
+                    "base": "fixture:base", "check_inputs": "fixture:checks"}
+        if runtime_metadata != "callback":
+            api("record_result", {"attempt_id": "app-next", "artifact": identity["candidate"],
+                                  "summary": "Scoped result, not acceptance", "identity": identity})
+        attempt = store.read()["attempts"]["app-next"]
+        runtime = "11111111-1111-4111-8111-111111111111"
+        home = (self.repo.parent / "host-profile").resolve()
+        with mock.patch.dict(os.environ, {"COPILOT_HOME": str(home)}):
+            sys.path.insert(0, str(ROOT / "gates"))
+            import delivery_check as check
+            journal = check.session_report_path(runtime).parents[1] / "events.jsonl"
+            journal.parent.mkdir(parents=True)
+            rows = [
+                {"id": "header", "type": "session.start", "timestamp": "2026-01-01T10:00:00Z",
+                 "parentId": None, "data": {"sessionId": runtime,
+                 "context": {"cwd": str(self.repo), "repository": "fixture/repository"}}},
+                {"id": "prior", "type": "assistant.turn_end", "timestamp": "2026-01-01T10:00:01Z",
+                 "parentId": "header", "data": {"turnId": "previous"}},
+            ]
+            def write_log():
+                journal.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+            write_log()
+            anchor = check.app_session_anchor(runtime, str(self.repo), "fixture/repository")
+            payload = {"stateRepository": str(store.root), "verifiedAppWorkspace": str(self.repo),
+                       "reportedRepository": "fixture/repository", "canonicalWorkerId": "owner-next",
+                       "claimedAttemptId": "app-next", "claimedInputs": attempt["inputs"]}
+            prompt = ("Execute only selected lifecycle task next, attempt app-next.\n" +
+                      json.dumps(payload, separators=(",", ":")))
+            native_id = "app-tool-11111111-2222-4333-8444-555555555555"
+            owner = {"id": "owner-next", "active_session_id": runtime,
+                     "coordinating_creator_session_id": "app-root", "path": str(self.repo),
+                     "project_repo": "fixture/repository", "project_id": "fixture-project"}
+            public_runtime = dict(owner)
+            initial_runtime = runtime_metadata in {"current", "issued"}
+            if not initial_runtime:
+                del owner["active_session_id"]
+            unavailable = journal.with_name("initially-unavailable.jsonl")
+            if not initial_journal:
+                journal.rename(unavailable)
+            try:
+                bound = native("app-bind-request", attemptId="app-next", ownerMetadata=owner,
+                               nativeToolCallId=native_id, requestedAt="2026-01-01T10:00:01Z",
+                               promptSha256=hashlib.sha256(prompt.encode()).hexdigest())
+            finally:
+                if not initial_journal:
+                    unavailable.rename(journal)
+            self.assertEqual(("anchored" if initial_journal else "journal_unavailable")
+                             if initial_runtime else "runtime_unavailable", bound["proofReadiness"])
+            issued = store.read()["sources"][bound["requestSourceId"]]
+            binding = json.loads(store.read()["sources"][bound["requestSourceId"]]["excerpt"])
+            self.assertEqual(anchor if initial_journal and initial_runtime else None, binding["journal"])
+            if runtime_metadata == "issued":
+                del owner["active_session_id"]
+            runtime_source = {
+                "id": "app-runtime-app-next", "kind": "observation",
+                "reference": "native-app-runtime:app-root:app-next", "available": True,
+                "excerpt": json.dumps({"requestSourceId": bound["requestSourceId"],
+                    "requestSha256": sha256_value(binding),
+                    "ownerMetadata": {key: value for key, value in public_runtime.items()
+                                      if runtime_metadata != "observed" or key != "project_id"},
+                    "observationReference": "public:get_session:owner-next"}, sort_keys=True),
+            }
+            if runtime_metadata == "observed":
+                api("record_source", runtime_source)
+            self.assertEqual(attempt["inputs"], store.read()["attempts"]["app-next"]["inputs"])
+            rows.extend([
+                {"id": "received", "type": "user.message", "timestamp": "2026-01-01T10:00:02Z",
+                 "parentId": "prior", "data": {"content": prompt, "messageId": "native-message",
+                 "source": "agent-app-root", "turnId": "0", "interactionId": "interaction",
+                 "transformedContent": "<cross_session_message>\nfrom_session_id: app-root\n"
+                 f"source_tool_call_id: {native_id}\n</cross_session_message>\n" + prompt}},
+                {"id": "turn", "type": "assistant.turn_start", "timestamp": "2026-01-01T10:00:03Z",
+                 "parentId": "received", "data": {"turnId": "0", "interactionId": "interaction"}},
+            ])
+            write_log()
+            if runtime_metadata == "callback":
+                with self.assertRaises(RuntimeFailure) as pending:
+                    native("app-terminal", ownerMetadata=public_runtime, binding=binding)
+                self.assertIn("current scoped result", str(pending.exception))
+                self.assertEqual(runtime_source["excerpt"],
+                                 store.read()["sources"][runtime_source["id"]]["excerpt"])
+                api("record_result", {"attempt_id": "app-next", "artifact": identity["candidate"],
+                                      "summary": "Scoped result, not acceptance", "identity": identity})
+            api("observe_attempt", {"attempt_id": "app-next", "activity": "completed",
+                "stop_acknowledged": False, "reference": "Canonical completion alone",
+                "observed_at": "2026-01-01T10:00:03Z"})
+            before = store.read()
+            self.assertEqual(["app-next"], native("app-ready", taskIds=["after"])["liveAttemptIds"],
+                             "an issued App request survives canonical-only completion")
+            self.assertEqual(["app-next"], [
+                row["attemptId"] for row in native("app-scope", taskIds=["after"])["reservations"]])
+            with self.assertRaises(RuntimeFailure) as unconfirmed:
+                native("app-claim", taskIds=["after"], attemptId="reuse-unconfirmed",
+                       ownerSessionId=owner["id"], capacity=2, commandId="reuse-unconfirmed")
+            self.assertEqual("APP_OWNER_RESERVED", unconfirmed.exception.code)
+            self.assertEqual(before, store.read())
+            with self.assertRaises(RuntimeFailure):
+                native("app-terminal", ownerMetadata=owner, binding=binding)
+            self.assertEqual(before, store.read())
+            rows.append({"id": "terminal", "type": "session.task_complete",
+                         "timestamp": "2026-01-01T10:00:04Z", "parentId": "turn", "data": {"success": True}})
+            write_log()
+            if runtime_metadata == "missing":
+                with mock.patch.object(check, "app_session_anchor") as inspect:
+                    with self.assertRaises(RuntimeFailure) as missing:
+                        native("app-terminal", ownerMetadata=owner, binding=binding)
+                    self.assertEqual("APP_RUNTIME_BINDING_UNAVAILABLE", missing.exception.code)
+                    inspect.assert_not_called()
+                self.assertEqual(before, store.read())
+                self.assertEqual(["app-next"], native("app-ready", taskIds=["after"])["liveAttemptIds"])
+                return
+            if runtime_metadata == "observed":
+                observed = json.loads(runtime_source["excerpt"])
+                for changed in [
+                    {**observed, "requestSha256": "stale"},
+                    {**observed, "requestSourceId": "app-request-foreign"},
+                    {**observed, "ownerMetadata": {**public_runtime, "id": "foreign"}},
+                    {**observed, "ownerMetadata": {**public_runtime, "coordinating_creator_session_id": "foreign"}},
+                    {**observed, "ownerMetadata": {**public_runtime, "path": "foreign"}},
+                    {**observed, "ownerMetadata": {**public_runtime, "project_repo": "foreign"}},
+                    {**observed, "ownerMetadata": {**public_runtime, "project_id": "foreign"}},
+                    {**observed, "ownerMetadata": {**public_runtime, "active_session_id": None}},
+                ]:
+                    changed_state = store.read()
+                    changed_state["sources"][runtime_source["id"]]["excerpt"] = json.dumps(changed, sort_keys=True)
+                    with (mock.patch("native_host.StateStore.read", return_value=changed_state),
+                          mock.patch.object(check, "app_session_anchor") as inspect):
+                        with self.assertRaises(RuntimeFailure) as invalid:
+                            native("app-terminal", ownerMetadata=owner, binding=binding)
+                        self.assertEqual("APP_RUNTIME_BINDING_CHANGED", invalid.exception.code)
+                        inspect.assert_not_called()
+                    self.assertEqual(before, store.read())
+                for changed in [{**runtime_source, "available": False},
+                                {**runtime_source, "reference": "native-app-runtime:foreign:app-next"},
+                                {**runtime_source, "excerpt": "not-json"}]:
+                    changed_state = store.read()
+                    changed_state["sources"][runtime_source["id"]] = changed
+                    with mock.patch("native_host.StateStore.read", return_value=changed_state):
+                        with self.assertRaises(RuntimeFailure) as invalid:
+                            native("app-terminal", ownerMetadata=owner, binding=binding)
+                        self.assertEqual("APP_RUNTIME_BINDING_CHANGED", invalid.exception.code)
+                    self.assertEqual(before, store.read())
+                changed_state = store.read()
+                changed_state["sources"][runtime_source["id"]]["excerpt"] = json.dumps({
+                    **observed, "ownerMetadata": {**public_runtime,
+                        "active_session_id": "22222222-2222-4222-8222-222222222222"}})
+                with mock.patch("native_host.StateStore.read", return_value=changed_state):
+                    with self.assertRaises(RuntimeFailure) as stale:
+                        native("app-terminal", ownerMetadata=owner, binding=binding)
+                    self.assertEqual("APP_TERMINAL_UNCONFIRMED", stale.exception.code)
+                    self.assertEqual("evidence file missing: events.jsonl", stale.exception.details["reason"])
+                self.assertEqual(before, store.read())
+                before = store.read()
+            with mock.patch.object(check, "app_host_terminal", side_effect=PermissionError("fixture denial")):
+                with self.assertRaises(RuntimeFailure) as denied:
+                    native("app-terminal", ownerMetadata=owner, binding=binding)
+                self.assertEqual("APP_HOST_PROOF_DENIED", denied.exception.code)
+            self.assertEqual(before, store.read())
+            if initial_runtime and initial_journal:
+                rows[0]["id"] = "changed-header"
+                write_log()
+                with self.assertRaises(RuntimeFailure):
+                    native("app-terminal", ownerMetadata=owner, binding=binding)
+                self.assertEqual(before, store.read())
+                rows[0]["id"] = "header"
+                write_log()
+            for changed in [{**owner, "id": "foreign"}, {**owner, "active_session_id": "another-runtime"},
+                            {**owner, "coordinating_creator_session_id": "foreign"},
+                            {**owner, "path": "foreign"}, {**owner, "project_repo": "foreign"},
+                            {**owner, "project_id": "foreign"},
+                            {key: value for key, value in owner.items() if key != "project_id"}]:
+                with self.assertRaises(RuntimeFailure):
+                    native("app-terminal", attemptId="app-next", ownerMetadata=changed)
+                self.assertEqual(before, store.read())
+            for changed in [{**binding, "inputs": "stale"}, {**binding, "rootClientId": "other-root"}]:
+                with self.assertRaises(RuntimeFailure):
+                    native("app-terminal", ownerMetadata=owner, binding=changed)
+                self.assertEqual(before, store.read())
+            settled = native("app-terminal", ownerMetadata=owner, binding=binding)
+            self.assertTrue(settled["verified"])
+            self.assertEqual("terminal", settled["terminalEventId"])
+            self.assertNotIn("app-next", native("app-ready", taskIds=["after"])["liveAttemptIds"])
+            self.assertEqual([], native("app-scope", taskIds=["after"])["reservations"])
+            after = store.read()
+            self.assertEqual(issued, after["sources"][bound["requestSourceId"]])
+            self.assertEqual(before["attempts"]["manual-owner"], after["attempts"]["manual-owner"])
+            self.assertEqual(before["tasks"]["next"]["progress"], after["tasks"]["next"]["progress"])
+            self.assertFalse(after["attempts"]["app-next"]["integrated"])
+            self.assertEqual(settled, native("app-terminal", ownerMetadata=owner, binding=binding))
+            self.assertEqual(after, store.read())
+            native("app-observe-request", attemptId="app-next", ownerSessionId=owner["id"],
+                   nativeToolCallId=native_id, receipt={"original": "late ACK"},
+                   observedAt="2026-01-01T10:00:05Z", commandId="late-request-receipt")
+            observed = store.read()["attempts"]["app-next"]
+            self.assertEqual("completed", observed["activity"])
+            self.assertEqual({"original": "late ACK"},
+                             json.loads(observed["observation"]["reference"])["lateQueueReceipt"]["receipt"])
+            self.assertEqual(settled, native("app-terminal", attemptId="app-next", ownerMetadata=owner))
+            receipt = store.read()["sources"]["app-receipt-app-next"]
+            self.assertEqual({"original": "late ACK"}, json.loads(receipt["excerpt"]))
+            before = store.read()
+            with self.assertRaises(RuntimeFailure):
+                native("app-observe-request", attemptId="app-next", ownerSessionId=owner["id"],
+                       nativeToolCallId=native_id, receipt={"different": "not the original"},
+                       observedAt="2026-01-01T10:00:06Z", commandId="replace-original-receipt")
+            self.assertEqual(before, store.read())
+            api("observe_attempt", {"attempt_id": "app-next", "activity": "completed",
+                "stop_acknowledged": False, "reference": "Later canonical-only observation",
+                "observed_at": "2026-01-01T10:00:06Z"})
+            self.assertEqual(settled, native("app-terminal", attemptId="app-next", ownerMetadata=owner))
+            retained = json.loads(store.read()["attempts"]["app-next"]["observation"]["reference"])
+            self.assertEqual({"original": "late ACK"}, retained["queueReceipt"])
+            self.assertEqual(issued, store.read()["sources"][bound["requestSourceId"]])
+            reused = native("app-claim", taskIds=["after"], attemptId="reuse-confirmed",
+                            ownerSessionId=owner["id"], capacity=2, commandId="reuse-confirmed")
+            self.assertTrue(reused["claimRecorded"])
+            self.assertEqual(["reuse-confirmed"], native("app-ready", taskIds=["metadata"])["liveAttemptIds"])
+            if runtime_metadata == "observed":
+                native("app-bind-request", attemptId="reuse-confirmed", ownerMetadata=owner,
+                       nativeToolCallId="app-tool-22222222-2222-4222-8222-222222222222",
+                       requestedAt="2026-01-01T10:00:07Z", promptSha256="a" * 64)
+                state = store.read()
+                next_binding = json.loads(state["sources"]["app-request-reuse-confirmed"]["excerpt"])
+                self.assertIsNone(next_binding["runtimeSessionId"])
+                self.assertEqual((runtime, None), app_runtime_locator(state, {"clientId": "app-root"}, owner, next_binding))
+                for changed in [
+                    {**state["attempts"]["app-next"], "host": "copilot-app-root:foreign"},
+                    {**state["attempts"]["app-next"], "observation": {"reference": "Canonical completion alone"}},
+                    {**state["attempts"]["app-next"], "result": None},
+                ]:
+                    changed_state = store.read()
+                    changed_state["attempts"]["app-next"] = changed
+                    with self.assertRaises(RuntimeFailure) as invalid:
+                        app_runtime_locator(changed_state, {"clientId": "app-root"}, owner, next_binding)
+                    self.assertEqual("APP_RUNTIME_BINDING_UNAVAILABLE", invalid.exception.code)
+                with mock.patch.object(check, "app_host_terminal") as inspect:
+                    with self.assertRaises(RuntimeFailure) as no_result:
+                        native("app-terminal", attemptId="reuse-confirmed", ownerMetadata=owner)
+                    self.assertIn("current scoped result", str(no_result.exception))
+                    inspect.assert_not_called()
+                self.assertEqual(state, store.read())
+            before = store.read()
+            with self.assertRaises(RuntimeFailure) as duplicate:
+                native("app-claim", taskIds=["metadata"], attemptId="reuse-twice",
+                       ownerSessionId=owner["id"], capacity=2, commandId="reuse-twice")
+            self.assertEqual("APP_OWNER_RESERVED", duplicate.exception.code)
+            self.assertEqual(before, store.read())
+
+    def test_incremental_reserves_ready_subset_without_inspecting_whole_backlog(self):
+        run, task_id = self.task()
+        self.store.add_task(run, {"id": "slow-plan", "objective": "Not yet reconciled",
+            "workerProfile": "native", "risk": "R0", "acceptanceCriteria": ["FIX"]})
+        original = self.store.native_dispatch_readiness
+        def inspect(state, task, events):
+            self.assertNotEqual("slow-plan", task["id"], "whole-backlog admission barrier returned")
+            return original(state, task, events)
+        with mock.patch.object(self.store, "native_dispatch_readiness", side_effect=inspect):
+            reading = incremental_readiness(self.store, run, [task_id, "slow-plan"], "host", [], 1)
+        self.assertEqual([task_id], [item["taskId"] for item in reading["ready"]])
+        self.assertEqual(["slow-plan"], reading["uninspectedTaskIds"])
+
+    def test_incremental_subset_preserves_dependency_and_permission_holds(self):
+        run, task_id = self.task(max_attempts=2)
+        self.store.add_task(run, {"id": "dependent", "objective": "Wait for accepted producer",
+            "dependencies": [task_id], "workerProfile": "native", "risk": "R0", "acceptanceCriteria": ["FIX"]})
+        self.store.add_task(run, {"id": "denied", "objective": "Edit only with permission",
+            "mutablePaths": ["src/denied.py"], "workerProfile": "native", "risk": "R0", "acceptanceCriteria": ["FIX"]})
+        reading = incremental_readiness(self.store, run, [task_id, "dependent", "denied"], "host", [])
+        self.assertEqual([task_id], [item["taskId"] for item in reading["ready"]])
+        self.assertEqual({"dependent": "TASK_NOT_READY", "denied": "MUTATION_DENIED"},
+                         {item["taskId"]: item["code"] for item in reading["held"]})
+        self.assertEqual(0, find_task(self.store.load(run), task_id)["attempts"])
+
+    def test_incremental_pending_ack_retains_owner_and_independent_capacity(self):
+        run, task_id = self.task(max_attempts=2)
+        self.store.add_task(run, {"id": "independent", "objective": "Independent read",
+            "workerProfile": "native", "risk": "R0", "acceptanceCriteria": ["FIX"]})
+        ticket = self.store.begin_native_worker(run, task_id, host_owner="host")
+        reading = incremental_readiness(self.store, run, [task_id, "independent"], "host", [])
+        self.assertEqual(["independent"], [item["taskId"] for item in reading["ready"]])
+        self.assertEqual(1, len(reading["held"]))
+        self.assertEqual("RUNNING", find_task(self.store.load(run), task_id)["status"])
+        self.assertIsNone(ticket.binding["hostTaskId"])
+        self.store.bind_native_owner(ticket, "late-ack")
+        self.store.accept_native_candidate(ticket, host_task_id="late-ack", host_status="completed", text="Candidate")
+        reading = incremental_readiness(self.store, run, [task_id], "host",
+            [{"id": "late-ack", "type": "agent", "status": "running", "description": ""}])
+        self.assertEqual([], reading["ready"])
+        self.assertEqual("NATIVE_RECOVERY_PENDING", reading["held"][0]["code"])
+
+    def test_incremental_reuses_idle_owner_only_after_existing_authority_releases_task(self):
+        run, task_id = self.task(max_attempts=2)
+        ticket = self.store.begin_native_worker(run, task_id, host_owner="host")
+        self.store.bind_native_owner(ticket, "idle-owner")
+        self.store.accept_native_candidate(ticket, host_task_id="idle-owner", host_status="completed", text="Candidate")
+        host_tasks = [{"id": "idle-owner", "type": "agent", "status": "idle", "description": ""}]
+        self.assertEqual([], incremental_readiness(self.store, run, [task_id], "host", host_tasks)["ready"])
+        _, challenge = self.store.wait_external(run, checkpoint_id="owner-correction", task_id=task_id,
+            checkpoint_type="HUMAN_JUDGMENT_REQUIRED", principal="fixture-owner", provider="fixture",
+            reason="Synthetic owner correction releases a new bounded attempt")
+        proof = self.store.run_dir(run) / "correction-proof.json"
+        proof.write_text(json.dumps({"checkpointId": "owner-correction", "principal": "fixture-owner",
+                                     "provider": "fixture"}), encoding="utf-8")
+        self.store._record_external_proof(run, artifact_id="correction-proof",
+            path=proof.relative_to(self.store.repository).as_posix(), evidence_refs=[f"task:{task_id}"])
+        self.store.resolve_external(run, checkpoint_id="owner-correction", challenge=challenge,
+            resolution_ref="artifact:correction-proof", actor="human:fixture-owner")
+        [packet] = incremental_readiness(self.store, run, [task_id], "host", host_tasks)["ready"]
+        self.assertEqual("idle-owner", packet["ownerHandle"])
+        [foreign] = incremental_readiness(self.store, run, [task_id], "different-host", host_tasks)["ready"]
+        self.assertIsNone(foreign["ownerHandle"])
+
+    def test_incremental_sequences_scopes_and_checks_dependency_even_if_ready(self):
+        run, producer = self.task()
+        self.store.add_task(run, {"id": "dependent", "objective": "Do not trust stale READY label",
+            "dependencies": [producer], "workerProfile": "native", "risk": "R0", "acceptanceCriteria": ["FIX"]})
+        state = self.store.load(run)
+        dependent = find_task(state, "dependent")
+        dependent["status"] = "READY"
+        with self.assertRaises(RuntimeFailure) as error:
+            self.store.native_dispatch_readiness(state, dependent, self.store.events(run))
+        self.assertEqual("DEPENDENCY_NOT_READY", error.exception.code)
+        for name in ["scope-one", "scope-two"]:
+            if name == "scope-one":
+                self.store.create(run_id="scopes", goal="Exclusive scopes", outcome="No conflicts",
+                    policy_allow=[{"scope": "repository", "operations": ["edit"]}],
+                    criteria=[{"id": "FIX", "description": "No conflicting starts", "scope": "fixture",
+                               "risk": "R0", "verificationType": "deterministic", "blocking": True}])
+            self.store.add_task("scopes", {"id": name, "objective": "One exclusive scope",
+                "mutablePaths": ["src/shared.py"], "workerProfile": "native", "risk": "R0", "acceptanceCriteria": ["FIX"]})
+        reading = incremental_readiness(self.store, "scopes", ["scope-one", "scope-two"], "host", [])
+        self.assertEqual(["scope-one"], [item["taskId"] for item in reading["ready"]])
+        self.assertEqual("SCOPE_SEQUENCED", reading["held"][0]["code"])
+
     def test_host_visibility_is_unknown_not_idle_and_stale_source_is_not_current_stall(self):
         run_id, task_id = self.task("shell")
         summary = state_summary(self.store.load(run_id))
@@ -1003,6 +1453,526 @@ class NativeHostTests(unittest.TestCase):
         self.assertEqual("native", self.store.load(run_id)["tasks"][0]["workerProfile"])
         self.assertEqual(config, json.loads(path.read_text(encoding="utf-8")))
 
+    def ownership_run(self, run_id="ownership"):
+        state = self.store.create(
+            run_id=run_id, goal="Two-component startup", outcome="Integrated startup",
+            autonomy_scope="approved-program", policy_allow=[{"scope": "repository", "operations": ["edit"]}],
+            criteria=[{"id": "FIX", "description": "Startup passes", "scope": "fixture",
+                       "risk": "R0", "verificationType": "deterministic",
+                       "status": "UNTESTED", "evidenceRefs": [], "blocking": True}],
+        )
+        for task_id, path in (("integrate-b", "b"), ("component-a", "a"), ("observer-c", "c"), ("spare-d", "d")):
+            self.store.add_task(state["runId"], {
+                "id": task_id, "objective": f"Own {path}/ only.", "workerProfile": "native",
+                "acceptanceCriteria": ["FIX"], "risk": "R0", "mutablePaths": [f"{path}/**"], "maxAttempts": 2,
+                "workPacket": {"execution": None},
+            })
+        return state["runId"]
+
+    def native_mutable_candidate(self, run_id="native-registration"):
+        run_id = self.ownership_run(run_id)
+        ticket = self.store.begin_native_worker(run_id, "component-a", host_owner="fixture-host")
+        self.store.bind_native_owner(ticket, "fixture-a-owner")
+        path = Path(ticket.snapshot["workspace"]) / "a" / "fixed.py"
+        path.parent.mkdir()
+        path.write_text("value = 1\n", encoding="utf-8")
+        result = self.store.accept_native_candidate(ticket, host_task_id="fixture-a-owner",
+            host_status="completed", text="Scoped candidate, not acceptance")
+        return run_id, ticket, path, result
+
+    def test_native_atomic_artifact_proof_collects_without_fabricated_record_event(self):
+        run, ticket, _, result = self.native_mutable_candidate()
+        artifact = next(a for a in self.store.load(run)["artifacts"]
+                        if f"artifact:{a['id']}" == result["artifactRef"])
+        original = (self.store.repository / artifact["path"]).read_bytes()
+        events = self.store.events(run)
+        self.assertFalse(any(e["type"] == "artifact.recorded" and e["payload"].get("artifactId") == artifact["id"]
+                             for e in events))
+        candidate = WorkspaceManager(self.repo).collect(run, "component-a")
+        self.assertEqual(result["artifactRef"], candidate["source"]["workerResultRef"])
+        self.assertEqual("candidate", candidate["status"])
+        native = next(e for e in events if e["type"] == "worker.finished")
+        self.assertEqual((artifact["id"], artifact["sha256"], ticket.binding["workerId"]),
+                         (native["payload"]["artifactId"], native["payload"]["artifactSha256"],
+                          native["payload"]["workerId"]))
+        summary = state_summary(self.store.load(run))
+        self.assertTrue(any(c["taskId"] == "component-a" and c["disposition"] == "integrate-candidate"
+                            for c in summary["execution"]["finishedCandidates"]))
+        integrated = WorkspaceManager(self.repo).integrate(run, "component-a")
+        self.assertEqual("integrated", integrated["status"])
+        self.assertEqual("value = 1\n", (self.repo / "a" / "fixed.py").read_text(encoding="utf-8"))
+        self.assertEqual("already-integrated", WorkspaceManager(self.repo).integrate(run, "component-a")["status"])
+        self.assertEqual(original, (self.store.repository / artifact["path"]).read_bytes())
+        self.assertEqual("UNTESTED", self.store.load(run)["acceptanceCriteria"][0]["status"])
+
+    def test_native_atomic_artifact_proof_preserves_workspace_and_hash_refusals(self):
+        run, _, path, result = self.native_mutable_candidate()
+        path.write_text("value = 2\n", encoding="utf-8")
+        with self.assertRaises(RuntimeFailure) as changed:
+            WorkspaceManager(self.repo).collect(run, "component-a")
+        self.assertEqual("CANDIDATE_SOURCE_STALE", changed.exception.code)
+        path.write_text("value = 1\n", encoding="utf-8")
+        artifact = next(a for a in self.store.load(run)["artifacts"]
+                        if f"artifact:{a['id']}" == result["artifactRef"])
+        (self.store.repository / artifact["path"]).write_text("{}\n", encoding="utf-8")
+        with self.assertRaises(RuntimeFailure) as tampered:
+            WorkspaceManager(self.repo).collect(run, "component-a")
+        self.assertEqual("ARTIFACT_TAMPERED", tampered.exception.code)
+
+    def test_native_atomic_artifact_proof_requires_exact_transaction_binding(self):
+        import copy
+        run, _, _, result = self.native_mutable_candidate()
+        artifact = next(a for a in self.store.load(run)["artifacts"]
+                        if f"artifact:{a['id']}" == result["artifactRef"])
+        events = self.store.events(run)
+        started = next(e for e in events if e["type"] == "task.started")
+        finished = next(e for e in events if e["type"] == "worker.finished")
+        self.assertTrue(worker_result_registered(events, artifact, started))
+        for field in ("artifactId", "artifactSha256", "workerId", "candidateStatus"):
+            with self.subTest(field=field):
+                wrong = copy.deepcopy(finished)
+                wrong["payload"][field] = "wrong-binding"
+                self.assertFalse(worker_result_registered([wrong], artifact, started))
+        legacy = copy.deepcopy(finished)
+        legacy["payload"].pop("artifactId")
+        legacy["payload"].pop("artifactSha256")
+        self.assertFalse(worker_result_registered([legacy], artifact, started))
+
+    def historical_owner_run(self, *, completed=True):
+        (self.repo / "architrave.config.json").write_text(
+            json.dumps({"kind": "knowledge", "test": "git diff --check"}), encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=self.repo, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-qm", "fixture gate"], cwd=self.repo, check=True, capture_output=True)
+        run = "historical-owner"
+        self.store.create(run_id=run, goal="Historical producer and current correction",
+            outcome="Scope-bound routing without false acceptance", autonomy_scope="approved-program",
+            policy_allow=[{"scope": "repository", "operations": ["edit"]}],
+            criteria=[{"id": cid, "description": cid, "scope": "fixture", "risk": "R0",
+                       "verificationType": "deterministic", "blocking": True} for cid in ("STARTUP", "FIX")])
+        for task_id, scope, criterion in (("component-a", "a/**", "STARTUP"), ("integrate-b", "b/**", "FIX")):
+            self.store.add_task(run, {"id": task_id, "objective": task_id, "workerProfile": "native",
+                "acceptanceCriteria": [criterion], "mutablePaths": [scope], "risk": "R0", "maxAttempts": 2})
+        ticket = self.store.begin_native_worker(run, "component-a", host_owner="host")
+        self.store.bind_native_owner(ticket, "historical-a")
+        self.store.accept_native_candidate(ticket, host_task_id="historical-a", host_status="completed",
+                                            text="Startup producer, not recovery acceptance")
+        if completed:
+            gate = self.store.execute_gate(run, "component-a")
+            self.store.set_criterion(run, "STARTUP", "PASS", [gate["gateRef"]])
+            self.store.complete_task(run, "component-a", evidence_refs=[gate["gateRef"]])
+        self.store.add_task(run, {"id": "component-a-correction", "objective": "Explicit scoped correction",
+            "workerProfile": "native", "acceptanceCriteria": ["FIX"], "mutablePaths": ["a/**"], "risk": "R0"})
+        return run
+
+    def historical_blocker(self, run):
+        text = 'ARCHITRAVE-BLOCKER {"path":"a/recovery.py","requirement":"Recovery scope remains independent",'
+        text += '"evidence":"Untrusted fixture report","remedy":"Verify and correct recovery only"}'
+        code, frames = self.native_dispatch(run, "integrate-b", text)
+        self.assertEqual(0, code, frames)
+        [route] = frames[-1]["result"]["ownership"]["blockers"]
+        return route
+
+    def test_historical_producer_does_not_ambiguate_explicit_current_owner(self):
+        run = self.historical_owner_run()
+        route = self.historical_blocker(run)
+        self.assertEqual(("dispatch-owner", "component-a-correction"),
+                         (route["route"], route["responsibleTaskId"]))
+        self.assertEqual(["component-a"], route["historicalTaskIds"])
+        [listed] = self.native_routes(run)
+        self.assertEqual(route["fingerprint"], listed["fingerprint"])
+        code, frames = self.native_dispatch(run, "component-a-correction",
+            f"ARCHITRAVE-ROUTED {route['fingerprint']} declined: scoped report not accepted by this fixture",
+            routedBlocker=route["fingerprint"])
+        self.assertEqual(0, code, frames)
+        self.assertEqual("declined", frames[-1]["result"]["ownership"]["routed"]["status"])
+        self.assertEqual("COMPLETED", find_task(self.store.load(run), "component-a")["status"])
+        self.assertEqual("UNTESTED", next(c["status"] for c in self.store.load(run)["acceptanceCriteria"]
+                                         if c["id"] == "FIX"))
+
+    def test_historical_selection_preserves_unknown_live_and_ambiguous_owners(self):
+        run = self.historical_owner_run()
+        self.store.begin_native_worker(run, "component-a-correction", host_owner="host")
+        route = self.historical_blocker(run)
+        self.assertEqual("owner-busy", route["route"])
+        self.assertIsNotNone(route["liveAttemptId"])
+        self.assertEqual(1, find_task(self.store.load(run), "component-a-correction")["attempts"])
+        self.store.add_task(run, {"id": "other-current-a", "objective": "Competing explicit scope",
+            "workerProfile": "native", "acceptanceCriteria": ["FIX"], "mutablePaths": ["a/**"], "risk": "R0"})
+        [route] = self.native_routes(run)
+        self.assertEqual("coordinator-ambiguous", route["route"])
+        self.assertEqual({"component-a-correction", "other-current-a"}, set(route["candidates"]))
+
+    def test_historical_selection_does_not_hide_unaccepted_producer(self):
+        run = self.historical_owner_run(completed=False)
+        route = self.historical_blocker(run)
+        self.assertEqual("coordinator-ambiguous", route["route"])
+        self.assertEqual({"component-a", "component-a-correction"}, set(route["candidates"]))
+
+    def native_dispatch(self, run_id, task_id, text, *, host_status="completed", **extra):
+        host = f"host-{task_id}-{time.monotonic_ns()}"
+        messages = [
+            {"repo": str(self.repo), "action": "dispatch", "runId": run_id, "taskId": task_id,
+             "owner": "host", **extra},
+            {"status": "admitted", "hostTaskId": host},
+            {"hostTaskId": host, "hostStatus": host_status, "text": text,
+             "cancellationConfirmed": True, "removalConfirmed": True},
+        ]
+        result = subprocess.run([sys.executable, str(ROOT / "harness/native_host.py")],
+            input="".join(json.dumps(message) + "\n" for message in messages),
+            capture_output=True, text=True, timeout=60)
+        return result.returncode, [json.loads(line) for line in result.stdout.splitlines()]
+
+    def test_failed_native_candidate_frame_retains_failure_under_nonterminal_retry(self):
+        run_id, task_id = self.task(max_attempts=2)
+        self.store.add_task(run_id, {"id": "independent", "objective": "Independent read",
+            "workerProfile": "native", "risk": "R0", "acceptanceCriteria": ["FIX"]})
+        code, frames = self.native_dispatch(run_id, task_id, "Observed host failure", host_status="failed")
+        self.assertEqual(1, code, frames)
+        frame = frames[-1]
+        self.assertEqual("failed", frame["status"])
+        self.assertEqual("failed", frame["result"]["status"])
+        self.assertEqual("failed", frame["result"]["observedHostStatus"])
+        self.assertEqual(["host worker failed"], frame["result"]["errors"])
+        self.assertEqual("NATIVE_HOST_FAILED", frame["error"]["code"])
+        self.assertEqual(frame["result"]["errors"], frame["error"]["details"])
+        state = self.store.load(run_id)
+        self.assertEqual("RUNNING", state["status"])
+        self.assertEqual(1, find_task(state, task_id)["attempts"])
+        self.assertEqual("READY", find_task(state, "independent")["status"])
+
+    def native_routes(self, run_id):
+        result = subprocess.run([sys.executable, str(ROOT / "harness/native_host.py")],
+            input=json.dumps({"repo": str(self.repo), "action": "routes", "runId": run_id}) + "\n",
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        return json.loads(result.stdout)["result"]["routes"]
+
+    def test_classification_unknown_report_is_preflight_not_external_block(self):
+        run_id = self.ownership_run("classification")
+        unknown = dict(kind="external", decision="Fixture dependency health", status="unknown",
+                       evidence="Availability not checked", preflight="Read configured health only")
+        code, frames = self.native_dispatch(run_id, "integrate-b", "ARCHITRAVE-BLOCKER " + json.dumps(unknown))
+        self.assertEqual(0, code, frames)
+        report = frames[-1]["result"]["ownership"]
+        self.assertEqual(("inspect-prerequisite", "unknown_prerequisite"),
+                         (report["blockers"][0]["route"], report["blockers"][0]["classification"]))
+        self.assertEqual([], report["heldRoutes"])
+        self.assertEqual(1, len(report["preflightRoutes"]))
+        invalid = dict(unknown, status="unavailable")
+        code, frames = self.native_dispatch(run_id, "observer-c", "ARCHITRAVE-BLOCKER " + json.dumps(invalid))
+        self.assertEqual(0, code, frames)
+        self.assertEqual(1, frames[-1]["result"]["ownership"]["invalidBlockerLines"])
+        denied = dict(unknown, status="denied", requirement="FIX: original startup acceptance",
+                      evidence="Host refused this exact protected action", owner="owner:permission",
+                      release_condition="Owner and host grant exactly this action")
+        code, frames = self.native_dispatch(run_id, "spare-d", "ARCHITRAVE-BLOCKER " + json.dumps(denied))
+        self.assertEqual(0, code, frames)
+        route = self.native_routes(run_id)[0]
+        self.assertEqual(("owner-decision", "blocked", 2),
+                         (route["route"], route["classification"], len(route["reports"])))
+
+    def test_classification_native_status_preserves_runnable_qualification_and_independent_start(self):
+        run_id = self.ownership_run("classification-status")
+        code, frames = self.native_dispatch(run_id, "integrate-b", "Written fixture candidate, not accepted")
+        self.assertEqual(0, code, frames)
+        request = dict(repo=str(self.repo), action="status", runId=run_id)
+        observed = subprocess.run([sys.executable, str(ROOT / "harness/native_host.py")],
+            input=json.dumps(request) + "\n", capture_output=True, text=True, check=True)
+        status = json.loads(observed.stdout)["result"]
+        candidate = status["execution"]["finishedCandidates"][0]
+        self.assertEqual(("produce-artifacts", "implementation_needed"),
+                         (candidate["disposition"], candidate["classification"]))
+        self.assertTrue(any(a["kind"] == "dispatch-ready" for a in status["execution"]["runnableActions"]))
+        code, frames = self.native_dispatch(run_id, "spare-d", "Independent useful fixture result")
+        self.assertEqual(0, code, frames)
+
+    def test_misowned_blocker_routes_once_to_owner_and_hands_back(self):
+        run_id = self.ownership_run()
+        blocker = {"path": "a/start.py", "requirement": "startup imports config before plugins",
+                   "evidence": "ImportError: plugins loaded before config", "remedy": "import config first"}
+        code, frames = self.native_dispatch(run_id, "integrate-b", "B blocked\nARCHITRAVE-BLOCKER " + json.dumps(blocker))
+        self.assertEqual(0, code, frames)
+        self.assertIn("ARCHITRAVE-BLOCKER", frames[0]["prompt"])
+        ownership = frames[-1]["result"]["ownership"]
+        self.assertEqual(1, len(ownership["blockers"]))
+        route = ownership["blockers"][0]
+        self.assertEqual(("dispatch-owner", "component-a", "pending", False),
+                         (route["route"], route["responsibleTaskId"], route["status"], route["duplicate"]))
+        self.assertIn("unobserved", ownership["limit"])
+        fingerprint = route["fingerprint"]
+
+        # A second reporter with different wording is deduplicated onto the same owner route.
+        code, frames = self.native_dispatch(run_id, "observer-c", "ARCHITRAVE-BLOCKER " + json.dumps(
+            {**blocker, "evidence": "same startup ImportError seen from C"}))
+        self.assertEqual(0, code, frames)
+        duplicate = frames[-1]["result"]["ownership"]["blockers"][0]
+        self.assertEqual((fingerprint, True, "integrate-b"),
+                         (duplicate["fingerprint"], duplicate["duplicate"], duplicate["origin"]["taskId"]))
+        self.assertEqual(2, len(duplicate["reports"]))
+
+        # The owner receives the structured correction once and its candidate is the handback.
+        code, frames = self.native_dispatch(run_id, "component-a", f"fixed\nARCHITRAVE-ROUTED {fingerprint} resolved",
+                                            routedBlocker=fingerprint)
+        self.assertEqual(0, code, frames)
+        self.assertIn(f"Routed correction {fingerprint} from task integrate-b", frames[0]["prompt"])
+        prefix = "Untrusted worker report (JSON): "
+        [report] = [line.removeprefix(prefix) for line in frames[0]["prompt"].splitlines()
+                    if line.startswith(prefix)]
+        self.assertEqual(blocker, json.loads(report))
+        routed = frames[-1]["result"]["ownership"]["routed"]
+        self.assertEqual(("handed-back", True), (routed["status"], routed["acknowledged"]))
+        self.assertIn("redispatch origin task integrate-b", routed["next"])
+        self.assertIn("not acceptance", routed["next"])
+        self.assertEqual("UNTESTED", self.store.load(run_id)["acceptanceCriteria"][0]["status"])
+        [listed] = self.native_routes(run_id)
+        self.assertEqual("handed-back", listed["status"])
+        self.assertEqual("host-observed attempt; outcome worker-reported", listed["acknowledgement"]["provenance"])
+        self.assertEqual([routed["attemptId"]], [item["attemptId"] for item in listed["assignedAttempts"]])
+        [worker] = [item for item in self.store.load(run_id)["workers"] if item["id"] == routed["attemptId"]]
+        self.assertEqual((fingerprint, "resolved"), (worker["routedBlocker"], worker["routeAcknowledgement"]["outcome"]))
+        events = [event for event in self.store.events(run_id) if event.get("taskId") == "component-a"]
+        self.assertTrue(any(event["type"] == "task.started" and event["payload"].get("routedBlocker") == fingerprint
+                            for event in events))
+        schema = json.loads((ROOT / "harness/schemas/run-v2.schema.json").read_text())
+        self.assertFalse(set(worker) - set(schema["definitions"]["worker"]["properties"]))
+        self.assertFalse(set(worker["routeAcknowledgement"])
+                         - set(schema["definitions"]["worker"]["properties"]["routeAcknowledgement"]["properties"]))
+
+        # A settled route can never dispatch a duplicate correction.
+        workers = len(self.store.load(run_id)["workers"])
+        code, frames = self.native_dispatch(run_id, "component-a", "again", routedBlocker=fingerprint)
+        self.assertEqual((1, "ROUTE_SETTLED"), (code, frames[-1]["error"]["code"]))
+        self.assertEqual(workers, len(self.store.load(run_id)["workers"]))
+        # A concurrent host bypassing the route lookup is refused by the admission transaction itself.
+        with self.assertRaises(RuntimeFailure) as error:
+            self.store.begin_native_worker(run_id, "spare-d", host_owner="host", routed_blocker=fingerprint)
+        self.assertEqual("ROUTE_SETTLED", error.exception.code)
+
+        # Integrated acceptance is distinct from handback: it needs an independent PASS gate and completion.
+        (self.repo / "architrave.config.json").write_text(json.dumps({
+            "kind": "knowledge", "build": "echo fixture", "test": "echo fixture"}), encoding="utf-8")
+        gate = self.store.execute_gate(run_id, "component-a")
+        self.assertEqual("PASS", gate["status"])
+        self.store.resume(run_id)
+        self.store.set_criterion(run_id, "FIX", "PASS", [gate["gateRef"]])
+        self.store.complete_task(run_id, "component-a", evidence_refs=[gate["gateRef"]])
+        [integrated] = self.native_routes(run_id)
+        self.assertEqual(("integrated", [gate["gateRef"]]), (integrated["status"], integrated["acceptance"]["gateRefs"]))
+        timeline = integrated["timeline"]
+        self.assertEqual(["acknowledgedAt", "admittedAt", "detectedAt", "integratedAt"], sorted(timeline))
+        # Existing worker/artifact timestamps are second-precision; lease timestamps keep fractions.
+        ordered = [parse_iso(timeline[key]).replace(microsecond=0)
+                   for key in ("detectedAt", "admittedAt", "acknowledgedAt", "integratedAt")]
+        self.assertEqual(sorted(ordered), ordered)
+        self.assertIn("redispatch origin task integrate-b", integrated["next"])
+
+    def test_routed_acknowledgement_requires_host_assigned_attempt_and_never_redispatches(self):
+        blocker = {"path": "a/start.py", "requirement": "r", "evidence": "e", "remedy": "m"}
+        # An owner attempt not admitted for the route cannot settle it by printing the acknowledgement line.
+        spoof = self.ownership_run("ownership-spoof")
+        self.native_dispatch(spoof, "integrate-b", "ARCHITRAVE-BLOCKER " + json.dumps(blocker))
+        [route] = self.native_routes(spoof)
+        code, frames = self.native_dispatch(spoof, "component-a", f"ARCHITRAVE-ROUTED {route['fingerprint']} resolved")
+        self.assertEqual(0, code, frames)
+        self.assertEqual([route["fingerprint"]], frames[-1]["result"]["ownership"]["unassignedAcknowledgements"])
+        [after] = self.native_routes(spoof)
+        self.assertEqual(("pending", None), (after["status"], after.get("acknowledgement")))
+        self.assertNotEqual("dispatch-owner", after["route"])
+
+        # A routed attempt that finishes without acknowledging is held for the coordinator, not redispatched.
+        run_id = self.ownership_run()
+        self.native_dispatch(run_id, "integrate-b", "ARCHITRAVE-BLOCKER " + json.dumps(blocker))
+        [route] = self.native_routes(run_id)
+        code, frames = self.native_dispatch(run_id, "component-a", "worked on it", routedBlocker=route["fingerprint"])
+        self.assertEqual(0, code, frames)
+        routed = frames[-1]["result"]["ownership"]["routed"]
+        self.assertEqual(("unacknowledged", False), (routed["status"], routed["acknowledged"]))
+        [held] = self.native_routes(run_id)
+        self.assertEqual(("coordinator-unacknowledged", routed["attemptId"], "missing"),
+                         (held["route"], held["acknowledgement"]["attemptId"], held["acknowledgement"]["outcome"]))
+        workers = len(self.store.load(run_id)["workers"])
+        code, frames = self.native_dispatch(run_id, "component-a", "again", routedBlocker=route["fingerprint"])
+        self.assertEqual(("ROUTE_HELD", "coordinator-unacknowledged"),
+                         (frames[-1]["error"]["code"], frames[-1]["error"]["details"]["route"]))
+        self.assertEqual(workers, len(self.store.load(run_id)["workers"]))
+
+    def test_native_semantic_review_binds_an_optional_distinct_charge(self):
+        run_id, task_id = self.task()
+        with self.assertRaises(RuntimeFailure) as error:
+            self.store.prepare_native_semantic_review(run_id, task_id, host_owner="owner", invocation_id="call-x",
+                                                      reviewer="code-review", charge="style")
+        self.assertEqual("SEMANTIC_CHARGE_INVALID", error.exception.code)
+        receipts = {}
+        for number, charge in enumerate(("intent", "control")):
+            ticket, prompt = self.store.prepare_native_semantic_review(
+                run_id, task_id, host_owner="owner", invocation_id=f"call-{number}", reviewer="code-review", charge=charge)
+            self.assertTrue(prompt.startswith(f"Review charge: {charge.upper()}."))
+            self.assertEqual(charge, ticket.binding["charge"])
+            self.store.bind_native_semantic_owner(ticket, f"agent-{number}")
+            report = {"verdict": "PASS", "criteria": ["FIX"], "sourceCommit": ticket.binding["source"]["commit"],
+                      "sourceSha256": ticket.binding["source"]["sha256"], "challenge": ticket.challenge,
+                      "summary": "Synthetic fixture only.", "findings": []}
+            result = self.store.accept_native_semantic_review(
+                ticket, host_task_id=f"agent-{number}", host_status="idle", text=json.dumps(report),
+                completion={"id": f"event-{number}", "type": "subagent.completed", "agentId": f"agent-{number}",
+                            "toolCallId": f"agent-{number}", "agentName": "code-review",
+                            "firstDispatchedModel": "gpt-fixture", "modelSelectionSource": "fixture",
+                            "timestamp": dt.datetime.now(dt.timezone.utc).isoformat(),
+                            "ephemeral": False, "cancelled": False})
+            artifact = next(item for item in self.store.load(run_id)["artifacts"]
+                            if f"artifact:{item['id']}" == result["artifactRef"])
+            receipts[charge] = json.loads((self.repo / artifact["path"]).read_text())["charge"]
+        self.assertEqual({"intent": "intent", "control": "control"}, receipts)
+        # The same role and charge on the same frozen source is still a duplicate observation.
+        with self.assertRaises(RuntimeFailure) as error:
+            self.store.prepare_native_semantic_review(run_id, task_id, host_owner="owner", invocation_id="call-9",
+                                                      reviewer="code-review", charge="intent")
+        self.assertEqual("SEMANTIC_ALREADY_OBSERVED", error.exception.code)
+
+    def test_dispatch_prompt_binds_the_admitted_baseline_revision(self):
+        import inspect
+        import native_host
+        from problem_management import DEFAULT_GUIDANCE
+        from worker_adapters import render_prompt
+        with mock.patch.object(native_host, "render_prompt", lambda packet, *, baseline_revision=None: ""):
+            self.assertEqual({"baseline_revision": "abc"}, native_host.baseline_argument("abc"))
+        with mock.patch.object(native_host, "render_prompt", lambda packet: ""):
+            self.assertEqual({}, native_host.baseline_argument("abc"))
+        if "baseline_revision" not in inspect.signature(render_prompt).parameters:
+            self.skipTest("render_prompt(baseline_revision=...) lands with worker_adapters at integration")
+        run_id = self.ownership_run()
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.repo, capture_output=True, text=True,
+                              check=True).stdout.strip()
+        code, frames = self.native_dispatch(run_id, "component-a", "done")
+        self.assertEqual(0, code, frames)
+        baseline_lines = [line for line in frames[0]["prompt"].splitlines()
+                          if line.startswith("Baseline revision: ")]
+        self.assertEqual([f"Baseline revision: {head}"], baseline_lines)
+        self.assertIn(DEFAULT_GUIDANCE, frames[0]["prompt"])
+
+    def test_routed_attempt_lifecycle_holds_cancelled_conflicting_and_frees_owner(self):
+        run_id = self.ownership_run()
+        blocker = {"path": "a/start.py", "requirement": "r", "evidence": "e", "remedy": "m"}
+        self.native_dispatch(run_id, "integrate-b", "ARCHITRAVE-BLOCKER " + json.dumps(blocker))
+        [route] = self.native_routes(run_id)
+        fingerprint = route["fingerprint"]
+        # Restart/replay: the admitted routed attempt is durable before the host runs, so it is held, not resent.
+        ticket = self.store.begin_native_worker(run_id, "component-a", host_owner="host", routed_blocker=fingerprint)
+        restarted = RunStore(self.repo)
+        [held] = [item for item in blocker_routes(restarted, restarted.load(run_id))]
+        self.assertEqual(("assigned", "owner-busy", ticket.binding["workerId"]),
+                         (held["status"], held["route"], held["liveAttemptId"]))
+        code, frames = self.native_dispatch(run_id, "component-a", "x", routedBlocker=fingerprint)
+        self.assertEqual(("ROUTE_HELD", "owner-busy"),
+                         (frames[-1]["error"]["code"], frames[-1]["error"]["details"]["route"]))
+        # A cancelled attempt's late acknowledgement is not an answer; the route reopens for ordinary retry.
+        self.store.bind_native_owner(ticket, "host-cancel")
+        self.store.accept_native_candidate(ticket, host_task_id="host-cancel", host_status="cancelled",
+                                           text=f"ARCHITRAVE-ROUTED {fingerprint} resolved")
+        [reopened] = self.native_routes(run_id)
+        self.assertEqual(("pending", "dispatch-owner", None),
+                         (reopened["status"], reopened["route"], reopened.get("acknowledgement")))
+        # Its own failed routed attempt leaves the retry to the coordinator: never auto-admitted by a transition.
+        state = self.store.load(run_id)
+        self.assertEqual({"actionableRoutes": [], "heldRoutes": [
+            {"fingerprint": fingerprint, "route": "dispatch-owner", "holdReason": "routed-attempt-failed"}]},
+            actionable_routes(state, blocker_routes(self.store, state)))
+        # Conflicting acknowledgements from the admitted attempt are held for the coordinator.
+        code, frames = self.native_dispatch(run_id, "component-a", "\n".join([
+            f"ARCHITRAVE-ROUTED {fingerprint} resolved", f"ARCHITRAVE-ROUTED {fingerprint} declined: no"]),
+            routedBlocker=fingerprint)
+        self.assertEqual(0, code, frames)
+        [conflict] = self.native_routes(run_id)
+        self.assertEqual(("unacknowledged", "conflicting", 2),
+                         (conflict["status"], conflict["acknowledgement"]["outcome"], len(conflict["assignedAttempts"])))
+
+    def test_ready_owner_holds_are_precise_and_never_actionable(self):
+        # Missing repository edit grant: the route is held with the policy reason; the origin still finishes.
+        state = self.store.create(
+            run_id="no-grant", goal="g", outcome="o",
+            criteria=[{"id": "FIX", "description": "d", "scope": "fixture", "risk": "R0",
+                       "verificationType": "deterministic", "status": "UNTESTED", "evidenceRefs": [], "blocking": True}])
+        for task_id, paths in (("reader", []), ("owner", ["a/**"])):
+            self.store.add_task(state["runId"], {
+                "id": task_id, "objective": "o", "workerProfile": "native", "acceptanceCriteria": ["FIX"],
+                "risk": "R0", "mutablePaths": paths, "maxAttempts": 2, "workPacket": {"execution": None}})
+        code, frames = self.native_dispatch("no-grant", "reader", "ARCHITRAVE-BLOCKER " + json.dumps(
+            {"path": "a/x.py", "requirement": "r", "evidence": "e", "remedy": "m"}))
+        self.assertEqual(0, code, frames)
+        ownership = frames[-1]["result"]["ownership"]
+        self.assertEqual([], ownership["actionableRoutes"])
+        [held] = ownership["heldRoutes"]
+        self.assertEqual("owner-held", held["route"])
+        self.assertTrue(held["holdReason"].startswith("grant-missing"), held)
+        code, frames = self.native_dispatch("no-grant", "owner", "x", routedBlocker=ownership["blockers"][0]["fingerprint"])
+        self.assertEqual(("ROUTE_HELD", held["holdReason"]),
+                         (frames[-1]["error"]["code"], frames[-1]["error"]["details"]["holdReason"]))
+        self.assertEqual([], [w for w in self.store.load("no-grant")["workers"] if w["taskId"] == "owner"])
+        # Stopped, superseded and deferred owners are held by the same pure precondition check.
+        state = self.store.load(self.ownership_run())
+        owner = find_task(state, "component-a")
+        self.assertIsNone(_owner_hold(state, owner))
+        for change, reason in ((lambda t: t.update(loop={"stopped": True}), "repeated-failure-stop"),
+                               (lambda t: t.update(objectiveVersion=99), "objective-superseded"),
+                               (lambda t: t.update(lane="later"), "lane-deferred"),
+                               (lambda t: t.update(attempts=t["retryPolicy"]["maxAttempts"]), "attempts-exhausted")):
+            changed = json.loads(json.dumps(owner))
+            change(changed)
+            self.assertEqual(reason, _owner_hold(state, changed))
+
+    def test_owner_terminal_transition_surfaces_held_route_without_dispatching(self):
+        run_id = self.ownership_run()
+        busy = self.store.begin_native_worker(run_id, "component-a", host_owner="host")
+        self.store.bind_native_owner(busy, "host-busy")
+        self.native_dispatch(run_id, "integrate-b", "ARCHITRAVE-BLOCKER " + json.dumps(
+            {"path": "a/start.py", "requirement": "r", "evidence": "e", "remedy": "m"}))
+        [route] = self.native_routes(run_id)
+        self.assertEqual("owner-busy", route["route"])
+        workers = len(self.store.load(run_id)["workers"])
+        # The owner's unrelated attempt fails retryably; that observed transition frees it for the held route.
+        self.store.accept_native_candidate(busy, host_task_id="host-busy", host_status="failed", text="unrelated")
+        self.assertEqual(workers, len(self.store.load(run_id)["workers"]))
+        state = self.store.load(run_id)
+        report = ownership_report(self.store, run_id, "component-a", busy.binding["workerId"], "unrelated", None)
+        self.assertEqual([(route["fingerprint"], "component-a", [])],
+                         [(item["fingerprint"], item["responsibleTaskId"], item["reqs"])
+                          for item in report["actionableRoutes"]])
+        self.assertEqual("READY", find_task(state, "observer-c")["status"])
+
+    def test_blocker_routes_hold_busy_owner_and_classify_without_guessing(self):
+        run_id = self.ownership_run()
+        text = "\n".join([
+            "ARCHITRAVE-BLOCKER " + json.dumps({"path": "a/start.py", "requirement": "r", "evidence": "e", "remedy": "m"}),
+            "ARCHITRAVE-BLOCKER " + json.dumps({"path": "b/own.py", "requirement": "r", "evidence": "e", "remedy": "m"}),
+            "ARCHITRAVE-BLOCKER " + json.dumps({"path": "z/unowned.py", "requirement": "r", "evidence": "e", "remedy": "m"}),
+            "ARCHITRAVE-BLOCKER " + json.dumps({"kind": "external", "decision": "signing identity", "evidence": "no cert"}),
+            "ARCHITRAVE-BLOCKER " + json.dumps({"path": "../escape", "requirement": "r", "evidence": "e", "remedy": "m"}),
+            "ARCHITRAVE-BLOCKER not-json",
+            "ARCHITRAVE-ROUTED " + "f" * 64 + " resolved",
+        ])
+        code, frames = self.native_dispatch(run_id, "integrate-b", text)
+        self.assertEqual(0, code, frames)
+        ownership = frames[-1]["result"]["ownership"]
+        self.assertEqual(2, ownership["invalidBlockerLines"])
+        self.assertEqual(["f" * 64], ownership["unassignedAcknowledgements"])
+        routes = {item["blocker"].get("path", "external"): item for item in ownership["blockers"]}
+        self.assertEqual("not-misowned", routes["b/own.py"]["status"])
+        self.assertEqual("coordinator-allocate", routes["z/unowned.py"]["route"])
+        self.assertEqual(("owner-decision", "signing identity"),
+                         (routes["external"]["route"], routes["external"]["decision"]))
+        fingerprint = routes["a/start.py"]["fingerprint"]
+        code, frames = self.native_dispatch(run_id, "observer-c", "x", routedBlocker=fingerprint)
+        self.assertEqual("ROUTE_INVALID", frames[-1]["error"]["code"])
+        # While the owner has a live attempt, the route is held rather than duplicated.
+        ticket = self.store.begin_native_worker(run_id, "component-a", host_owner="host")
+        [busy] = [item for item in self.native_routes(run_id) if item["fingerprint"] == fingerprint]
+        self.assertEqual(("owner-busy", ticket.binding["workerId"]), (busy["route"], busy["liveAttemptId"]))
+        code, frames = self.native_dispatch(run_id, "component-a", "x", routedBlocker=fingerprint)
+        self.assertEqual(("ROUTE_HELD", "owner-busy"),
+                         (frames[-1]["error"]["code"], frames[-1]["error"]["details"]["route"]))
+        self.assertEqual("RUNNING", next(task for task in self.store.load(run_id)["tasks"]
+                                         if task["id"] == "component-a")["status"])
+
     def test_candidate_needs_real_gate_and_cannot_replay(self):
         run_id, task_id = self.task()
         (self.repo / "architrave.config.json").write_text(json.dumps({
@@ -1367,6 +2337,8 @@ const dispatch=options.tools.find(tool=>tool.name==="architrave_native_dispatch"
 const batch=options.tools.find(tool=>tool.name==="architrave_native_batch");
 assert.equal(dispatch.parameters.properties.reqs.type,"array");
 assert.equal(batch.parameters.properties.reqs.type,"object");
+assert.equal(dispatch.parameters.properties.routed_blocker.pattern,"^[0-9a-f]{64}$");
+assert.deepEqual(options.tools.find(tool=>tool.name==="architrave_native_routes").parameters.required,["repo","run_id"]);
 const realDispatch=dispatch.handler, packets=[];
 dispatch.handler=async args=>{packets.push(args);return {textResultForLlm:"{}",resultType:"success"};};
 await batch.handler({repo:"repo",run_id:"r",task_ids:["a","b"],reqs:{a:["REQ-1"],b:["REQ-2"]}},{sessionId:"root"});
@@ -1422,6 +2394,70 @@ console.log("SDK event/hookless/admission fixture: PASS (not native evidence)");
         self.assertEqual(1, state["tasks"][0]["attempts"])
         self.assertEqual("UNTESTED", state["acceptanceCriteria"][0]["status"])
         self.assertEqual("FAILED", state["workers"][0]["status"])
+
+    def test_unknown_external_effect_is_held_through_the_real_pipe(self):
+        # #95 area 10: an external effect whose outcome is unknown is never retried or released by recovery,
+        # dispatch or silence through the host pipe; unrelated READY native work keeps moving.
+        state = self.store.create(
+            run_id="effect", goal="Deploy once", outcome="Deployed", autonomy_scope="approved-program",
+            policy_allow=[{"scope": "homelab:fixture", "operations": ["deploy"]}],
+            criteria=[{"id": "FIX", "description": "Deployed", "scope": "fixture", "risk": "R3",
+                       "verificationType": "deterministic", "status": "UNTESTED", "evidenceRefs": [],
+                       "blocking": True}],
+        )
+        run_id = state["runId"]
+        for task_id, profile in (("deploy", "shell"), ("deploy-native", "native")):
+            self.store.add_task(run_id, {"id": task_id, "objective": "Deploy the fixture", "risk": "R3",
+                                         "workerProfile": profile, "workPacket": {"execution": None},
+                                         "acceptanceCriteria": ["FIX"], "maxAttempts": 3,
+                                         "sideEffect": {"operation": "deploy", "target": "homelab:fixture"}})
+        self.store.add_task(run_id, {"id": "spare", "objective": "Read README", "workerProfile": "native",
+                                     "acceptanceCriteria": ["FIX"], "risk": "R0", "maxAttempts": 2,
+                                     "workPacket": {"execution": None}})
+        self.store.start_task(run_id, "deploy", worker_id="deploy-attempt")
+        self.store.resume(run_id)  # The attempt's outcome was never observed.
+
+        def held():
+            current = self.store.load(run_id)
+            task = next(item for item in current["tasks"] if item["id"] == "deploy")
+            workers = [item["id"] for item in current["workers"] if item["taskId"] == "deploy"]
+            return task["status"], task["sideEffect"]["state"], task["attempts"], workers
+
+        expected = ("WAITING_RESOURCE", "UNCERTAIN", 1, ["deploy-attempt"])
+        self.assertEqual(expected, held())
+
+        def pipe(*messages):
+            result = subprocess.run([sys.executable, str(ROOT / "harness/native_host.py")],
+                input="".join(json.dumps(message) + "\n" for message in messages),
+                capture_output=True, text=True, timeout=60)
+            return result.returncode, [json.loads(line) for line in result.stdout.splitlines()]
+
+        request = {"repo": str(self.repo), "runId": run_id, "owner": "host", "hostTasks": []}
+        code, frames = pipe({**request, "action": "recover", "taskId": "deploy"})
+        self.assertNotEqual(0, code)
+        self.assertEqual("RECOVERY_UNSAFE", frames[-1]["error"]["code"], frames)
+        code, frames = pipe({**request, "action": "recover"})
+        self.assertEqual(0, code, frames)
+        self.assertEqual(expected, held())
+        code, frames = pipe({**request, "action": "dispatch", "taskId": "deploy",
+                             "retryHypothesis": "the deploy probably failed"})
+        self.assertNotEqual(0, code)
+        self.assertEqual(["failed"], [frame.get("status") for frame in frames], frames)
+        self.assertEqual("NATIVE_PROFILE_REQUIRED", frames[-1]["error"]["code"], frames)
+        self.assertEqual(expected, held())
+        # A native host never admits registered external effects at all, so it cannot create another one.
+        code, frames = pipe({**request, "action": "dispatch", "taskId": "deploy-native"})
+        self.assertEqual(["failed"], [frame.get("status") for frame in frames], frames)
+        self.assertEqual("NATIVE_SIDE_EFFECT_DENIED", frames[-1]["error"]["code"], frames)
+        self.assertEqual([], [item for item in self.store.load(run_id)["workers"] if item["taskId"] == "deploy-native"])
+        # No silence path: a later status read and another recovery still hold it, and nothing else waits on it.
+        code, frames = pipe({**request, "action": "status"})
+        self.assertEqual(0, code, frames)
+        self.assertEqual(expected, held())
+        code, frames = self.native_dispatch(run_id, "spare", "Fixture result: README read.")
+        self.assertEqual(0, code, frames)
+        self.assertEqual("candidate", frames[-1]["result"]["status"], frames)
+        self.assertEqual(expected, held())
 
     def test_shell_recipes_cannot_bypass_agent_policy(self):
         for argv in (["copilot", "-p", "x"], ["sh", "-c", "claude -p x"],

@@ -486,8 +486,8 @@ an executor. Nothing dispatches from them, and `task-start` stays authoritative.
   - `notDispatchable` lists READY tasks with the refusal code `task-start`
     would return against the current state. Only tasks that are actually
     RUNNING count, never tasks merely selected in the same reading. The mirror
-    covers `PUSHBACK_MISSING`, `PUSHBACK_NOT_KEPT`, `LANE_DEFERRED`, retry
-    reason, exhaustion and backoff, parallelism, workspace isolation, in-run
+    covers `PUSHBACK_MISSING`, retry reason, exhaustion and backoff,
+    parallelism, workspace isolation, in-run
     and cross-run `RESOURCE_CONFLICT`, `WORKSPACE_COLLISION`, and baseline
     drift (`STALE_REPOSITORY`). In a feasibility-reset lane it also covers
     `FEASIBILITY_STOP`, `FEASIBILITY_LANE_BUSY`, and
@@ -496,21 +496,25 @@ an executor. Nothing dispatches from them, and `task-start` stays authoritative.
     failing `status`. The checks follow the order in `task-start`, so drift
     outranks the run-state and mutation checks, and a task with two faults
     shows the code `task-start` returns first. A parity test drives each
-    reachable code through the real CLI and checks that `task-start` returns
-    the same one. Not CLI-driven: `PUSHBACK_NOT_KEPT`, `LANE_DEFERRED`,
-    `RETRY_EXHAUSTED` and `RETRY_BACKOFF` (no public path leaves such a task
-    READY), and a remaining-budget `FEASIBILITY_STOP` raised inside an active
-    reset lane. A retry task shows `RETRY_REASON_REQUIRED`, which masks backoff
-    and under-reports when a new hypothesis or evidence would admit the retry.
+    reachable code through the real CLI, including `RETRY_EXHAUSTED`,
+    `RETRY_BACKOFF` and remaining-budget `FEASIBILITY_STOP`. The CLI cannot
+    reach `PUSHBACK_NOT_KEPT` or `LANE_DEFERRED` for a READY task: DEFER/CUT
+    verdicts and inactive lanes leave the task DEFERRED or SKIPPED.
+    `task-add --backoff-seconds` sets the minimum delay after a retryable
+    failure. `RETRY_REASON_REQUIRED` and `RETRY_BACKOFF` entries include
+    `attempts`, `maxAttempts` and `retryNotBefore` (null when no backoff
+    applies). `RETRY_REASON_REQUIRED` also includes `thenRefusal`: the code
+    that would follow a new retry hypothesis, or null if it would be admitted.
   - `sequenced` lists `{taskId, after, reason}` for admissible READY tasks that
     are not named for dispatch in this reading. Either `workers.maxParallel`
     is reached once earlier selections start, or the task's paths or workspace
     overlap a selected task. These tasks are not refused: `task-start` accepts
     one now, and it may refuse it once `after` has started.
 
-    The mirror is a lock-free, best-effort subset of `task-start`. It is not
-    an equivalent check. A concurrent change, or a check the mirror does not
-    model, can still make `task-start` refuse, and its answer wins.
+    The status snapshot and `task-start` use the same ordered admission
+    predicate. The snapshot cannot supply caller inputs or run the trusted
+    target executor, and the state can change after it is read. `task-start`
+    runs the predicate again under the Run lock and remains authoritative.
   - `finishedCandidates` lists finished worker candidates and their disposition.
 
   Id lists are capped at 20 entries, and `truncated` marks any capped list,
@@ -529,10 +533,13 @@ an executor. Nothing dispatches from them, and `task-start` stays authoritative.
   2. `reconcile`: the repository, commit, or branch has drifted, using the same
      predicate as admission. Dirty files are never drift. Use
      `resume --accept-commit`. Drift beside a live lease yields
-     `wait-for-worker` with a null command instead, because
-     `resume --accept-commit` abandons every RUNNING task. Drift refuses
-     `worker-finish` (STALE_REPOSITORY), so the live peer ends by lease expiry,
-     after which `reconcile` is named.
+     `wait-for-worker` with a null command instead. Direct `resume` refuses
+     unexpired RUNNING leases with `LIVE_WORKER_PENDING` before pausing the Run,
+     rewriting the baseline, or closing worker records, even with
+     `--accept-commit`. RUNNING native owners require positive host
+     cancellation/removal reconciliation (`NATIVE_RECOVERY_PENDING`) even after
+     lease expiry. Drift still refuses `worker-finish` (`STALE_REPOSITORY`);
+     expiry is not proof that the physical host stopped or its effects cleared.
   3. `recover-workers`: a lease has expired or a worker is stale.
   4. `reconcile-side-effect`: a side effect is UNCERTAIN. This includes tasks
      kept from a superseded objective, which `reconcile-side-effect` accepts.
@@ -552,10 +559,13 @@ an executor. Nothing dispatches from them, and `task-start` stays authoritative.
   8. `verify`.
   9. `wait-for-worker`. While any peer holds a live lease, `integrate-candidate`
      and `resume-run` yield to this action. Integration changes the frozen
-     base, and `resume` abandons every RUNNING task. The reason names the
-     deferred kinds. Non-destructive candidate kinds and `dispatch-ready` can
-     still be chosen while peers run. Only the recommendation changes. The
-     `resume` and `integrate` commands keep their own checks.
+     base; `resume` cannot release live leases or unreconciled native owners.
+     The reason names the deferred kinds. Non-destructive candidate kinds and
+     `dispatch-ready` can still be chosen while peers run. The direct `resume`
+     refusals above apply even without drift; `integrate` keeps its own checks.
+     Expired shell records retain their existing recovery behavior and
+     baseline/uncertain-effect guards. Record recovery is not physical host
+     termination or side-effect reconciliation.
   10. `owner-hold`: `ownerRequired` is true. This is chosen only when nothing
       else is actionable.
   11. `plan-tasks`.
@@ -622,6 +632,170 @@ session ID. Its context is retained; results must belong to the delivered
 WorkPacket. Other hosts fail visibly before admission; there is no shell fallback
 or fake human-judgment checkpoint.
 
+`architrave_native_watch` has two explicit, separate scopes. Native Run watch
+uses `repo`, `run_id`, `action` and finite `task_ids`; selected lifecycle still
+refuses that competing Run dispatcher. Selected App admission uses `repo`,
+`action`, `task_ids`, `root_session_id`, `model_canvas_instance` and `app_owners`
+instead, never `run_id`. `action` is `arm`, `status` or `disarm`; arm binds one
+to fifty existing distinct task IDs. `app_owners` maps every task to an existing
+native App owner ID, not a native tasks-RPC ID or an inferred management-peer ID.
+Optional `target_session_id` names one existing native worktree currently
+coordinated by this Root; it is required when an agent Root has no path.
+Optional `model` only matches an explicit user-requested existing owner model;
+it never selects or changes a model. Full parameter scope is in
+[incremental native dispatch](../docs/runtime-v2.md#incremental-native-dispatch-96).
+
+App arm verifies the actual native Root against this joined caller using
+`get_session`, and requires that Root's **own already-open AgentRadar** instance
+for fresh model/activity context. Worktree Roots keep their existing own-path
+route. Agent Roots require an explicit `target_session_id`, fresh native target
+metadata and a matching Root-selected repository registration. Current
+coordination and `in_this_project` association do not grant permission; no target
+is guessed from a cwd, historical creator or project label. The target's
+session/project/repository identity is bound separately from the joined Root and
+revalidated before requests. Its absolute path binds its Git common directory,
+HEAD and non-ignored source fingerprint. The selected
+store's recorded location must remain valid: a store under that Root's own
+session `files` directory is supported; otherwise its Git common directory,
+HEAD and source must match the target. An arbitrary copied store/project label
+does not satisfy that check.
+
+The App adapter calls the supported `session.rpc.tools.execute` with `name`,
+`arguments` and an optional native `toolCallId`; it does not use peer management.
+It first reads `tools.getCurrentMetadata` and requires one current non-MCP exact
+name or explicitly advertised `namespacedName` relationship. A `client_` prefix
+alone is only a displayed candidate, never an executable alias. Missing, null,
+ambiguous or MCP-only metadata fails explicitly; no initialization, permission
+configuration or guessed fallback follows. An unregistered App watch's existing
+status response projects only relevant offered names, non-MCP/MCP classification,
+deferred flags and recognized input-key names, not descriptions or definitions.
+Metadata inspection is caller-local, not proof of another Root's tool set.
+
+Metadata normalization checks the canonical outer success/error before consuming
+data. Present `structuredContent` is authoritative and must match the tool's
+expected shape; malformed structured data never falls back to text. Without that
+field, complete ordinary text remains supported, including the existing
+repository-list header and JSON array, or a status object with a `sessions` array.
+There is no 20-KiB rejection threshold. Unavailable or malformed original data
+reports only field presence/types, text byte length, content-block count and any
+recognized model-offload category; this is not proof of the live failure's cause.
+The four existing read operations (`get_session`, `list_repositories`,
+`get_sessions_status` and the owned AgentRadar snapshot) have the same current
+native-output decoding support. A canvas read must identify this joined Root's
+opened `agent-radar` canvas from `plugin:agent-radar:agent-radar`, action `snapshot`,
+and exactly `input: {activeOnly: false}`. Foreign canvases, other actions/providers
+and additional input are refused before invocation.
+
+A successful current non-MCP native invocation may supply its own generated
+output resource instead of inline text. Internal decoding binds that exact
+returned result, requested/resolved tool, joined caller, copied submitted arguments
+and actual invocation interval; argument changes or a lost owned-canvas binding
+refuse decoding. No public path input, stored receipt or file search is accepted.
+One strict host-output reference must identify a direct child of the
+canonical OS temporary root, using the current host-generated name class.
+Filename, UID and age alone are not authority.
+
+The decoder requires a regular private same-owner single-link file, no symlink,
+current invocation timestamps and stable directory/opened-file/named-file
+identities. It opens read-only with no-follow and nonblocking flags, reads through
+that descriptor once, rechecks identities and closes it. Missing ownership
+inspection, stale/foreign/ambiguous/changed resources or denial remain explicit
+holds without another reader or retry. Present structured data and outer failure
+never enter this path. It neither mutates/deletes the resource nor stitches content
+blocks, changes output-processing settings or guesses additional envelopes.
+
+App watch failures retain the method, requested/resolved name when known, joined
+caller, SDK code and redacted cause. A native invocation ID is not a receiver
+message ID or terminal proof. Pre-registration failure reports no App claim or
+queue request; failure with an existing registration retains unknown admission.
+An invocation exception itself has unknown tool-execution disposition, not
+proof that its effect never happened. Raw arguments, metadata bodies and
+unrecognized exception text are not echoed. Post-claim queue transport failure
+retains its scoped route diagnostic and unknown reservation. The next actual
+Root readback must use the changed loaded source; a local fixture or generic
+`Tool execution failed` is not a successful Root/client request.
+
+Public owner metadata must identify the Root as its explicit **current
+coordinator**; a historical creator or project label is not assignment authority.
+Project consistency, eligible idle context without pending input/plan/trust/error
+holds, the expected model and no running tools are also checked. Every owner
+needs an absolute workspace with observed matching Git common directory, HEAD
+and source, including read-only work. Unknown model/context/source/workspace or
+a foreign caller/canvas remains held, not guessed. Eligible tasks are inspected
+incrementally, not after a full owner inventory.
+
+The existing selected store supplies scope/readiness and locked, revision-bound
+`claim_task` before any native App queue request. Configured capacity includes
+the exact Root's App claims across all task scopes, unconfirmed pool reservations
+and observed non-idle or unknown outside owners. An App claim is the existing
+canonical attempt with exact `copilot-app-root:<Root client ID>` host binding;
+unrelated manual/read-only metadata attempts and another Root's claims do not
+consume this Root's App claim allowance. Their records, real host occupancy and
+dependency/path holds remain intact. Request observation and prequeue verification
+must match that same Root binding, not merely a worker name. Immediately before
+sending, the provider revalidates Root/owner/model, target/workspace source,
+canonical inputs, stops and decisions, and current native/canonical capacity.
+The host still enforces grants; metadata never authenticates authority or
+permits protected effects. `send_session_message` carries no mode/model override.
+The raw queue/transport receipt is retained; a `requested` or `failed` reply
+still has unknown disposition, not acknowledgement, start, terminal execution
+or acceptance. Post-claim observation failure/disarm retains an unknown
+reservation even when no message was requested. Generic queue/transport failure
+sets a shared same-operation admission fence before awaiting receipt observation.
+An authoritative outer denial, rejection, timeout, transport failure or conflicting
+error wins over a local-looking payload; genuine failure without an outer error
+preserves classified local refusal, and valid success stays success. This is
+retained source/SDK-Python proof, not actual Root acknowledgement/start/terminal,
+canonical release or a real two-wave guarantee. Raw receipts and unknown
+reservations remain intact. The original receipt also has an immutable selected
+source observation, so a later worker progress report cannot erase it.
+
+Before sending, an immutable observation in the existing selected store binds
+that Root-issued request to its task, attempt, worker, frozen inputs, exact native
+tool-call ID, prompt digest and request time. It does not change task inputs or
+create a second ledger. Capture the explicit public runtime mapping and existing
+host-journal identity when available; an unstarted owner's absent mapping is
+unknown, not an inferred App/runtime identity or a new approval gate.
+
+After arm returns, supported invalidations including `pending_messages.modified`
+and Root `user.message` events whose source is `agent-coordinator-results`
+wake a coalesced readiness pass in the **joined Root runtime**. The native Root's
+`active_session_id`, or its exact ID when that field is absent, must match the
+joined SDK owner before arm; a client/runtime alias is not guessed or replaced.
+A foreign caller can inspect its own `not_registered` lookup, but that is not
+Root-wide watch discovery or permission to host a Root watch in a deputy.
+Idle badges and untrusted handback text do not
+release claims; disarm stops new requests without cancelling work or freeing
+unknown capacity. Notifications are untrusted invalidations, not forwarded
+TaskComplete authority. Background-task `subagent.completed`/tasks-RPC IDs remain
+a different namespace and are never substituted for App owner IDs.
+
+The existing allowlisted host-event reader verifies the exact received request,
+Root/tool-call wrapper, consuming interaction and unique uninterrupted successful
+root-of-receiver TaskComplete ancestry. It rechecks current public runtime,
+workspace/repository identity, journal identity, canonical ownership/inputs/stops
+and scoped result. Interleaving, resume, replay, ambiguous or stale evidence stays
+unknown; absent generation fields are not invented. A missing initial runtime
+can be resolved only through a later explicit public mapping and exact unique
+request ancestry. Permission denial never selects another reader.
+
+Only this positive proof records canonical terminal observation and releases
+the matching pool reservation, including the last reservation when no backlog
+remains. Canonical completion alone cannot release it. Refill rereads existing
+readiness/capacity and can reuse a genuinely idle eligible owner before unrelated
+work finishes. Completion does not accept a candidate or waive dependencies.
+Pending and lost queue acknowledgements remain correlated to the original
+request: no resend, and a late original receipt cannot downgrade verified
+completion. Exact reconciliation can clear its scoped uncertain-ack fence;
+real denial, timeout, quota/throttle and unrelated failure fences remain.
+
+Controlled producer/reader/settlement/refill regressions are not loaded-product
+evidence. The observed one-item App terminal and host return notifications do
+not establish original #96 real-Root loaded two-wave/refill acceptance. Original
+#95/#94/#65 acceptance,
+native unknown-owner/frozen-review holds and independent reviews remain intact.
+No new timer, daemon, deputy/LLM, observer, tracker or permission flag follows.
+
 **Trust boundary:** the user installs the extension and pinned Python bridge
 outside target repositories. The extension, not repository JSON or a claimed
 actor, observes results over its existing host-owned RPC connection. A private
@@ -633,6 +807,11 @@ malicious same-OS-user code. The host owns permissions and execution context;
 the tasks RPC has no per-task cwd/sandbox parameter, so absolute isolated paths
 and post-execution scope checks are defense layers, not an invented host sandbox.
 Native workers cannot execute registered side effects.
+Retain exact source/build and loaded-extension hashes: an unchanged version such
+as `1.2.2` does not identify the candidate. A model/activity projection is not a
+reported execution/model-cost receipt, and source/protocol evidence is not
+installed or real-host qualification. Native Run receipts and App unknown queue
+receipts keep their separate provenance; neither waives protected decisions.
 
 `architrave_native_gate` / `gate-execute` executes the installed quick gate or
 configured build/test through the trusted Python executor, or observes an exact

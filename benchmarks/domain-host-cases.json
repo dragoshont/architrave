@@ -1,8 +1,8 @@
 {
   "version": 2,
   "arms": [
-    {"id": "baseline-1.1.1", "runner": "copilot", "agent": "architrave:architrave", "pluginDir": "${ARCHITRAVE_BENCH_BASELINE_PLUGIN}", "allowAll": false, "noAskUser": false},
-    {"id": "candidate", "runner": "copilot", "agent": "architrave:architrave", "pluginDir": "${ARCHITRAVE_BENCH_CANDIDATE_PLUGIN}", "allowAll": false, "noAskUser": false}
+    {"id": "baseline-1.1.1", "runner": "copilot", "profile": "domain-limited", "agent": "architrave:architrave", "pluginDir": "${ARCHITRAVE_BENCH_BASELINE_PLUGIN}", "allowAll": false, "noAskUser": false},
+    {"id": "candidate", "runner": "copilot", "profile": "domain-limited", "agent": "architrave:architrave", "pluginDir": "${ARCHITRAVE_BENCH_CANDIDATE_PLUGIN}", "allowAll": false, "noAskUser": false}
   ],
   "scenarios": [
     {

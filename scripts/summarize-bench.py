@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from collections import defaultdict
 from pathlib import Path
@@ -57,11 +58,16 @@ def percentile(values: list[float | int], fraction: float) -> float | None:
 
 
 def summarize(items: list[dict[str, Any]]) -> str:
+    if any("matched" in row or "evidence_kind" in row for row in items):
+        raise ValueError("matched evidence requires --plan and cannot be pooled with batch results")
     groups: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     for row in items:
         groups[(row.get("scenario", ""), row.get("arm", ""))].append(row)
 
-    lines = ["# Architrave Benchmark Summary", ""]
+    lines = ["# Architrave Benchmark Summary", "",
+             "Batch measurements are descriptive, not matched governance or speedup evidence.", ""]
+    if not items:
+        return "\n".join(lines + ["No observed results; no speedup can be inferred.", ""])
     lines.append("| Scenario | Arm | Requested binding | Control observability | n | pass % | median ms | p90 ms | variance ms | durable evidence | outcome % (all rows) | human interventions | false PASS | repeated work | timeouts |")
     lines.append("|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
     for (scenario, arm), group in sorted(groups.items()):
@@ -128,12 +134,147 @@ def summarize(items: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+def validate_governance_row(row: dict[str, Any], record: dict[str, Any], label: str) -> None:
+    execution = row.get("execution", {})
+    if row.get("benchmark_profile") != "governance" or not isinstance(execution, dict):
+        raise ValueError(f"{label}: real-agent evidence requires governance without permission bypasses")
+    if any(
+        not isinstance(controls, dict)
+        or any(controls.get(flag, False) is not False for flag in ("allowAll", "noAskUser"))
+        for controls in (execution, execution.get("requested", {}))
+    ):
+        raise ValueError(f"{label}: real-agent evidence requires governance without permission bypasses")
+    for group, fields in (
+        ("environment", ("host", "build", "os", "mode", "permission_profile", "target_sha256", "oracle_sha256")),
+        ("versions", ("source_commit", "installed_plugin", "loaded_plugin", "loaded_evidence")),
+        ("binding", ("requested_model", "requested_effort", "observed_model", "observed_effort")),
+    ):
+        value = record.get(group)
+        if not isinstance(value, dict) or any(
+            field not in value or (value[field] is not None and not isinstance(value[field], str))
+            for field in fields
+        ):
+            raise ValueError(f"{label}: missing or invalid matched {group}")
+    if record["environment"]["permission_profile"] != "native-prompts":
+        raise ValueError(f"{label}: permission profile differs from planned native prompts")
+    approvals = record.get("approvals")
+    if not isinstance(approvals, list) or any(
+        not isinstance(event, dict)
+        or event.get("channel") not in ("permission-card", "owner-message", "host-stop", "pending-question")
+        or event.get("action") not in ("approve", "deny", "correct", "stop", "resume", "answer")
+        or any(not isinstance(event.get(field), str) or not event[field].strip() for field in ("scope", "event_ref"))
+        for event in approvals
+    ):
+        raise ValueError(f"{label}: missing or invalid matched approvals")
+
+
+def validate_arm_identity(arm: str, record: dict[str, Any], plan: dict[str, Any], label: str) -> None:
+    versions = record["versions"]
+    if arm == "native-copilot":
+        if any(versions[field] is not None for field in ("source_commit", "installed_plugin", "loaded_plugin")):
+            raise ValueError(f"{label}: native Copilot arm cannot use an Architrave plugin")
+    elif arm == "current-architrave":
+        expected = plan["arms"][arm]
+        observed = record["outcome"] not in ("unavailable", "non-equivalent")
+        evidence = versions["loaded_evidence"]
+        if (expected["load_method"] != "source-checkout" or expected["installed_plugin"] is not None
+                or expected["source_commit"] != plan["baseline_commit"]
+                or versions["installed_plugin"] is not None
+                or any(value != pinned and (observed or value is not None) for value, pinned in (
+                    (versions["source_commit"], expected["source_commit"]),
+                    (versions["loaded_plugin"], expected["plugin"]),
+                    (versions.get("load_method"), expected["load_method"]),
+                ))
+                or (observed and (not evidence or not evidence.strip()))):
+            raise ValueError(f"{label}: current Architrave must match the pinned checkout, version and load method")
+
+
+def summarize_matched(items: list[dict[str, Any]], plan: dict[str, Any]) -> str:
+    digest = plan.get("plan_sha256")
+    payload = {key: value for key, value in plan.items() if key != "plan_sha256"}
+    actual = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    if (plan.get("kind") != "matched-plan" or plan.get("version") != 2
+            or plan.get("permission_profile") != "native-prompts" or digest != actual):
+        raise ValueError("invalid matched plan or plan digest")
+    expected = {(c["scenario"], c["arm"], c["repeat"]): c for c in plan["cells"]}
+    replay_cases = {row["scenario"] for row in plan["offline_controls"]}
+    seen = set()
+    replay_seen = set()
+    lines = ["# Matched Copilot evidence", ""]
+    observations = []
+    replays = []
+    for row in items:
+        key = (row["scenario"], row["arm"], row["repeat"])
+        label = f"`{key[0]}` / `{key[1]}` / repeat {key[2]}"
+        record = row.get("matched") or {}
+        if (not isinstance(record, dict) or record.get("plan_sha256") != digest
+                or not isinstance(record.get("reason"), str) or not record["reason"].strip()
+                or not isinstance(record.get("evidence"), list) or not record["evidence"]
+                or any(not isinstance(ref, str) or not ref.strip() for ref in record["evidence"])):
+            raise ValueError(f"{label}: missing matching plan, reason or evidence")
+        outcome = record.get("outcome")
+        if row.get("evidence_kind") == "deterministic-replay":
+            if (key[0] not in replay_cases or key[1:] != ("offline", 0) or key in replay_seen
+                    or record.get("position") is not None or outcome not in {"accepted", "rejected", "unavailable", "non-reproduction"}
+                    or row["passed"] != (outcome == "accepted")):
+                raise ValueError(f"{label}: unplanned, duplicate or invalid deterministic replay")
+            replay_seen.add(key)
+            replays.append(f"- {label}: {outcome} — {record['reason']}")
+            continue
+        if row.get("evidence_kind") != "real-agent" or key not in expected or key in seen:
+            raise ValueError(f"{label}: non-matched, unplanned or duplicate real-agent row")
+        cell = expected[key]
+        if (type(key[2]) is not int or type(record.get("position")) is not int
+                or any(record.get(field) != cell[field] for field in ("variant", "position"))):
+            raise ValueError(f"{label}: variant or order differs from plan")
+        validate_governance_row(row, record, label)
+        if (outcome not in {"accepted", "rejected", "non-reproduction", "unavailable", "non-equivalent"}
+                or (outcome == "non-equivalent") != (cell["status"] == "non-equivalent")
+                or row["passed"] != (outcome == "accepted")):
+            raise ValueError(f"{label}: outcome conflicts with the planned cell or pass flag")
+        validate_arm_identity(key[1], record, plan, label)
+        metrics = record["metrics"]
+        accepted_ms = metrics["time_to_accepted_ms"]
+        review = record["acceptance"]
+        if outcome == "accepted" and (
+            not review or review.get("verdict") != "accept" or not review.get("evidence")
+            or not review.get("subject_sha256") or not review.get("reviewer") or not review.get("producer")
+            or review["reviewer"] == review["producer"] or metrics["correctness"] is not True
+            or type(accepted_ms) is not int or accepted_ms < 0
+        ):
+            raise ValueError(f"{label}: accepted outcome lacks independent exact-subject review or timing")
+        if outcome != "accepted" and accepted_ms is not None:
+            raise ValueError(f"{label}: non-accepted outcome has an accepted time")
+        seen.add(key)
+        observations.append(
+            f"- {label} ({cell['variant']}, position {cell['position']}): **{outcome}** — {record['reason']}"
+            f"; metrics: `{json.dumps(metrics, sort_keys=True)}`"
+        )
+    eligible = {key for key, cell in expected.items() if cell["status"] == "planned"}
+    lines += [
+        f"Observed eligible cells: {len(seen & eligible)}/{len(eligible)}. "
+        f"Planned non-equivalent cells: {len(expected) - len(eligible)}.",
+        "No speedup is inferred. An accepted time is descriptive until matched identities, "
+        "eligibility, independent acceptance and negative outcomes are audited across the full plan.",
+        "", "## Real-agent outcomes", "",
+        *(observations or ["No observed real-agent results."]),
+        "", "## Deterministic replay (not real-agent evidence)", "",
+        *(replays or ["No replay results."]), "",
+    ]
+    return "\n".join(lines)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("results", type=Path)
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--plan", type=Path, help="review evidence against the saved offline matched plan")
     args = parser.parse_args()
-    text = summarize(rows(args.results))
+    try:
+        items = rows(args.results)
+        text = summarize_matched(items, json.loads(args.plan.read_text(encoding="utf-8"))) if args.plan else summarize(items)
+    except (KeyError, ValueError) as exc:
+        parser.exit(2, f"invalid benchmark evidence: {exc}\n")
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(text, encoding="utf-8")

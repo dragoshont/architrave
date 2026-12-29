@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 from pathlib import Path
 import subprocess
 import sys
@@ -22,7 +23,7 @@ from architrave_runtime import RunStore, RuntimeFailure
 _fixture_add_task = RunStore.add_task
 RunStore.add_task = lambda self, run_id, task, actor="coordinator": _fixture_add_task(
     self, run_id, {"pushback": "KEEP:test fixture", **task}, actor)
-from worker_adapters import command_for, execute_work_packet, git_status, run_bounded
+from worker_adapters import command_for, execute_work_packet, git_status, render_prompt, run_bounded
 import worker_adapters
 
 
@@ -172,6 +173,56 @@ class WorkerAdapterTests(unittest.TestCase):
         self.assertEqual(["README.md"], result["changedPaths"])
         self.assertEqual("WAITING_RESOURCE", task["status"])
         self.assertNotEqual("COMPLETED", task["status"])
+
+    def test_worker_prompt_binds_frozen_baseline_and_assignment_boundaries(self) -> None:
+        run_id, _ = self.create_task(command=[sys.executable, "-c", "pass"], mutable_paths=["README.md"])
+        packet = self.store.load(run_id)["tasks"][0]["workPacket"]
+        baseline = self.git("rev-parse", "HEAD")
+        self.git("commit", "--allow-empty", "-qm", "unrelated newer revision")
+        self.assertNotEqual(baseline, self.git("rev-parse", "HEAD"))
+        prompt = render_prompt(packet, baseline_revision=baseline)
+        self.assertIn(f"Baseline revision: {baseline}\n", prompt)
+        self.assertIn("Objective: Execute one bounded command.", prompt)
+        self.assertIn("Acceptance criteria: WORKER-001", prompt)
+        self.assertIn("Mutable paths: README.md", prompt)
+        self.assertIn("Requested tool scope: test-tool", prompt)
+        self.assertIn("This packet grants no permission.", prompt)
+        self.assertIn("Excluded: writes outside mutable paths, including shared lifecycle state", prompt)
+        self.assertIn("Only the coordinator updates shared authority", prompt)
+        self.assertIn("Diagnose obstacles immediately, before escalating", prompt)
+        self.assertIn("creation/attempt owner", prompt)
+        self.assertIn("pending tests are runnable", prompt)
+        self.assertIn("Never stop/delete unrelated or unknown resources", prompt)
+
+        read_only = render_prompt({**packet, "mutablePaths": [], "contextBundle": ["README.md"]})
+        self.assertIn("Baseline revision: (not supplied by the coordinator; report as unknown)", read_only)
+        self.assertIn("Source and contract paths: README.md", read_only)
+        self.assertIn("Mutable paths: (read-only)", read_only)
+
+    def test_failed_worker_retains_original_failure_and_read_only_resource_diagnosis(self) -> None:
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            port = listener.getsockname()[1]
+            command = [sys.executable, "-c",
+                       "import socket,sys; s=socket.socket()\ntry:\n"
+                       f" s.bind(('127.0.0.1', {port}))\nexcept OSError:\n"
+                       f" print('Failed endpoint 127.0.0.1:{port}', file=sys.stderr)\n raise"]
+            run_id, task_id = self.create_task(command=command, mutable_paths=["README.md"])
+            result = execute_work_packet(self.store, run_id, task_id, "worker-1")
+            self.assertEqual("failed", result["status"])
+            self.assertNotEqual(0, result["exitCode"])
+            self.assertIn("WORKER_EXIT", [row["code"] for row in result["errors"]])
+            diagnosis = next(row["diagnosis"] for row in result["errors"]
+                             if row["code"] == "RESOURCE_DIAGNOSIS")
+            self.assertEqual("port", diagnosis["resource_kind"])
+            self.assertEqual("unknown", diagnosis["ownership"])
+            self.assertEqual("uninspected", diagnosis["observation"]["state"])
+            self.assertNotIn("listener_pids", diagnosis["observation"])
+            artifact = json.loads((self.repo / result["artifacts"][0]).read_text())
+            self.assertEqual(result["errors"], artifact["errors"])
+            with socket.socket() as client:
+                self.assertEqual(0, client.connect_ex(("127.0.0.1", port)))
 
     def test_shell_retries_preserve_every_attested_result(self) -> None:
         run_id, task_id = self.create_task(

@@ -316,6 +316,101 @@ class JudgeSecurityTests(unittest.TestCase):
         self.assertFalse(JUDGE.judge_gate_eligible("observed-vendor", {**metadata, "tool_requests": 1}, judgment))
 
 
+class BenchmarkSchemaTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.config_path = ROOT / "benchmarks/scenarios.json"
+        self.config = json.loads(self.config_path.read_text(encoding="utf-8"))
+
+    def validate(self, path: Path) -> subprocess.CompletedProcess[str]:
+        npx = shutil.which("npx")
+        if npx is None:
+            raise RuntimeError("npx is required for offline benchmark schema checks")
+        return subprocess.run(
+            [npx, "--yes", "ajv-cli@5", "validate",
+             "-s", str(ROOT / "benchmarks/scenarios.schema.json"), "-d", str(path)],
+            cwd=ROOT, capture_output=True, text=True, timeout=30,
+            env={**os.environ, "npm_config_offline": "true", "npm_config_update_notifier": "false"},
+        )
+
+    def test_actual_scenarios_conform_to_schema(self) -> None:
+        result = self.validate(self.config_path)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+    def test_current_identity_requires_all_fields_and_valid_values(self) -> None:
+        invalid_values = (
+            ("source_commit", "a" * 39),
+            ("source_commit", "g" * 40),
+            ("source_commit", 1),
+            ("plugin", ""),
+            ("plugin", 1),
+            ("load_method", ""),
+            ("load_method", None),
+            ("installed_plugin", False),
+        )
+        mutations = [(field, None, "required") for field in self.config["matched"]["current_architrave"]]
+        mutations.extend((field, value, "pattern" if field == "source_commit" and isinstance(value, str)
+                          else "minLength" if value == "" else "type")
+                         for field, value in invalid_values)
+        with tempfile.TemporaryDirectory(prefix="benchmark-schema-") as directory:
+            path = Path(directory) / "scenarios.json"
+            for field, value, keyword in mutations:
+                with self.subTest(field=field, value=value, keyword=keyword):
+                    config = json.loads(json.dumps(self.config))
+                    identity = config["matched"]["current_architrave"]
+                    if keyword == "required":
+                        del identity[field]
+                    else:
+                        identity[field] = value
+                    path.write_text(json.dumps(config), encoding="utf-8")
+                    result = self.validate(path)
+                    output = result.stdout + result.stderr
+                    self.assertEqual(1, result.returncode, output)
+                    self.assertIn("instancePath: '/matched/current_architrave", output)
+                    self.assertIn(f"keyword: '{keyword}'", output)
+
+    def test_unknown_matched_and_identity_fields_are_rejected(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="benchmark-schema-") as directory:
+            path = Path(directory) / "scenarios.json"
+            for scope in ("matched", "current_architrave"):
+                with self.subTest(scope=scope):
+                    config = json.loads(json.dumps(self.config))
+                    target = config["matched"] if scope == "matched" else config["matched"][scope]
+                    target["unexpected"] = True
+                    path.write_text(json.dumps(config), encoding="utf-8")
+                    result = self.validate(path)
+                    output = result.stdout + result.stderr
+                    self.assertEqual(1, result.returncode, output)
+                    self.assertIn("keyword: 'additionalProperties'", output)
+                    self.assertIn("additionalProperty: 'unexpected'", output)
+
+    def test_identity_is_optional_and_installed_plugin_can_be_a_string(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="benchmark-schema-") as directory:
+            path = Path(directory) / "scenarios.json"
+            for installed_plugin in (None, "1.2.2"):
+                with self.subTest(installed_plugin=installed_plugin):
+                    config = json.loads(json.dumps(self.config))
+                    if installed_plugin is None:
+                        del config["matched"]["current_architrave"]
+                    else:
+                        config["matched"]["current_architrave"]["installed_plugin"] = installed_plugin
+                    path.write_text(json.dumps(config), encoding="utf-8")
+                    result = self.validate(path)
+                    self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+    def test_legacy_and_non_matched_configs_still_conform(self) -> None:
+        for filename in ("routing-scenarios.json", "domain-host-cases.json"):
+            with self.subTest(filename=filename):
+                result = self.validate(ROOT / "benchmarks" / filename)
+                self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        config = dict(self.config, version=1)
+        del config["matched"]
+        with tempfile.TemporaryDirectory(prefix="benchmark-schema-") as directory:
+            path = Path(directory) / "scenarios.json"
+            path.write_text(json.dumps(config), encoding="utf-8")
+            result = self.validate(path)
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+
 class BenchmarkExecutionTests(unittest.TestCase):
     def test_routine_scenarios_do_not_require_optional_process_artifacts(self) -> None:
         config = json.loads((ROOT / "benchmarks/scenarios.json").read_text(encoding="utf-8"))
@@ -395,14 +490,102 @@ class BenchmarkExecutionTests(unittest.TestCase):
         self.assertEqual(metrics["question_metric_basis"], "lexical-mentions-not-necessity")
         self.assertIsNone(metrics["question_necessity"])
 
-    def test_unattended_question_behavior_is_unchanged(self) -> None:
-        command = BENCH.copilot_command(
-            {"runner": "copilot"}, Path("worktree"), "task", Path("session.md")
-        )
-        self.assertIn("--no-ask-user", command)
-        self.assertIn("Do not ask the user for confirmation", BENCH.prompt_for(
-            {"id": "test", "lane": "knowledge", "prompt": "task"}, {}, 0
-        ))
+    def test_bypass_is_explicit_and_cannot_be_used_for_governance(self) -> None:
+        args = Path("worktree"), "task", Path("session.md")
+        command = BENCH.copilot_command({"runner": "copilot"}, *args)
+        for flag in ("--allow-all", "--no-ask-user"):
+            self.assertNotIn(flag, command)
+        arm = {"runner": "copilot", "allowAll": True, "noAskUser": True}
+        with self.assertRaisesRegex(ValueError, "non-governance"):
+            BENCH.copilot_command(arm, *args)
+        arm["profile"] = "non-governance"
+        self.assertIn("--no-ask-user", BENCH.copilot_command(arm, *args))
+        self.assertIn("--allow-all", BENCH.copilot_command(arm, *args))
+        with self.assertRaisesRegex(ValueError, "domain profile"):
+            BENCH.copilot_command(arm, *args, {"oracle": "test"})
+
+    def test_matched_summary_keeps_negative_and_replay_results_separate(self) -> None:
+        suite = BENCH.load_config(ROOT / "benchmarks/scenarios.json")["matched"]
+        plan = BENCH.matched_plan(suite, 1)
+        cell = next(c for c in plan["cells"] if c["scenario"] == "finalized-check-reuse")
+        record = dict(plan_sha256=plan["plan_sha256"], variant=cell["variant"],
+                      position=cell["position"], outcome="non-reproduction", reason="No host event",
+                      evidence=["local observation"], acceptance=None,
+                      environment=dict(host="copilot-app", build="test", os="test", mode="interactive",
+                                       permission_profile="native-prompts", target_sha256="a" * 64,
+                                       oracle_sha256="b" * 64),
+                      versions=dict(source_commit=None, installed_plugin=None, loaded_plugin=None,
+                                    loaded_evidence=None),
+                      binding=dict(requested_model=None, requested_effort=None,
+                                   observed_model=None, observed_effort=None),
+                      approvals=[],
+                      metrics={"time_to_accepted_ms": None, "correctness": None})
+        row = dict(scenario=cell["scenario"], arm=cell["arm"], repeat=cell["repeat"],
+                   passed=False, evidence_kind="real-agent", benchmark_profile="governance", matched=record)
+        replay = dict(row, arm="offline", repeat=0, passed=True, evidence_kind="deterministic-replay",
+                      matched=dict(record, position=None, outcome="accepted", reason="Replay passed"))
+        summary = SUMMARY.summarize_matched([row, replay], plan)
+        self.assertIn("Observed eligible cells: 1/", summary)
+        self.assertIn("**non-reproduction**", summary)
+        self.assertIn("No speedup is inferred", summary)
+        self.assertIn("Replay passed", summary.split("## Deterministic replay")[1])
+        with self.assertRaisesRegex(ValueError, "independent"):
+            SUMMARY.summarize_matched([dict(row, passed=True, matched=dict(record, outcome="accepted"))], plan)
+        with self.assertRaisesRegex(ValueError, "cannot be pooled"):
+            SUMMARY.summarize([row])
+
+    def test_matched_summary_requires_governance_and_planned_identity(self) -> None:
+        plan = BENCH.matched_plan(BENCH.load_config(ROOT / "benchmarks/scenarios.json")["matched"], 1)
+        cell = next(c for c in plan["cells"] if c["arm"] == "native-copilot" and c["status"] == "planned")
+        fields = {
+            "environment": dict(host="copilot-app", build="test", os="test", mode="interactive",
+                                permission_profile="native-prompts", target_sha256="a" * 64, oracle_sha256="b" * 64),
+            "versions": dict(source_commit=None, installed_plugin=None, loaded_plugin=None, loaded_evidence="host:off"),
+            "binding": dict(requested_model=None, requested_effort=None, observed_model="test", observed_effort=None),
+            "approvals": [],
+        }
+        record = dict(plan_sha256=plan["plan_sha256"], variant=cell["variant"], position=cell["position"],
+                      outcome="accepted", reason="Observed and accepted", evidence=["host:run"],
+                      acceptance=dict(verdict="accept", evidence="host:review", subject_sha256="a" * 64,
+                                      producer="producer", reviewer="reviewer"),
+                      metrics=dict(time_to_accepted_ms=10, correctness=True), **fields)
+        row = dict(scenario=cell["scenario"], arm=cell["arm"], repeat=cell["repeat"], passed=True,
+                   benchmark_profile="governance", evidence_kind="real-agent", matched=record)
+        self.assertIn("Observed eligible cells: 1/", SUMMARY.summarize_matched([row], plan))
+        for name, changes in (
+            ("non-governance", dict(benchmark_profile="non-governance")),
+            ("allowAll", dict(execution={"allowAll": True})),
+            ("noAskUser", dict(execution={"noAskUser": True})),
+            ("requested bypass", dict(execution={"requested": {"noAskUser": True}})),
+            ("permission profile", dict(matched=dict(record, environment=dict(
+                fields["environment"], permission_profile="allow-all")))),
+            ("arm", dict(arm="offline")),
+            ("position", dict(matched=dict(record, position=4))),
+            ("variant", dict(matched=dict(record, variant="not-planned"))),
+            *((field, dict(matched={k: v for k, v in record.items() if k != field})) for field in fields),
+        ):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                SUMMARY.summarize_matched([dict(row, **changes)], plan)
+
+    def test_current_arm_requires_pinned_source_and_loaded_identity(self) -> None:
+        plan = BENCH.matched_plan(BENCH.load_config(ROOT / "benchmarks/scenarios.json")["matched"], 1)
+        cell = next(c for c in plan["cells"] if c["arm"] == "current-architrave" and c["status"] == "planned")
+        versions = dict(source_commit=BENCH.MATCHED_BASE, installed_plugin=None, loaded_plugin="1.2.2",
+                        load_method="source-checkout", loaded_evidence="host:resolved-source-load")
+        record = dict(plan_sha256=plan["plan_sha256"], variant=cell["variant"], position=cell["position"],
+                      outcome="non-reproduction", reason="No expected owner event", evidence=["host:run"],
+                      environment=dict(host="copilot-app", build="test", os="test", mode="interactive",
+                                       permission_profile="native-prompts", target_sha256="a" * 64, oracle_sha256="b" * 64),
+                      versions=versions, binding=dict(requested_model=None, requested_effort=None,
+                                                       observed_model=None, observed_effort=None), approvals=[],
+                      acceptance=None, metrics=dict(time_to_accepted_ms=None, correctness=None))
+        row = dict(scenario=cell["scenario"], arm=cell["arm"], repeat=cell["repeat"], passed=False,
+                   benchmark_profile="governance", evidence_kind="real-agent", matched=record)
+        self.assertIn("Observed eligible cells: 1/", SUMMARY.summarize_matched([row], plan))
+        for changes in (dict(installed_plugin="1.1.1"), dict(loaded_plugin="1.1.1"),
+                        dict(source_commit="0" * 40), dict(load_method="installed"), dict(loaded_evidence=None)):
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "current Architrave"):
+                SUMMARY.summarize_matched([dict(row, matched=dict(record, versions=dict(versions, **changes)))], plan)
 
     def test_scenario_validation_can_skip_only_unavailable_external_repositories(self) -> None:
         config = {

@@ -59,6 +59,9 @@ def global_instruction(root: Path, target: str) -> bool:
 
 PROTECTED_FILES = {"agents.md", "claude.md", "spec.md", "architrave.config.json"}
 PROTECTED_DIRS = (".github/", ".architrave/", ".claude/", ".codex/", "agents/", "skills/", "gates/", "harness/")
+# Hosts load these at any depth as agent instructions, so a nested copy is policy too.
+INSTRUCTION_NAMES = {"agents.md", "claude.md", "gemini.md", "skill.md"}
+INSTRUCTION_SUFFIXES = (".instructions.md", ".agent.md")
 
 
 def protected_target(root: Path, relative: str) -> bool:
@@ -71,7 +74,9 @@ def protected_target(root: Path, relative: str) -> bool:
             configured.add(value.replace("\\", "/").removeprefix("./").casefold())
     except (OSError, ValueError, AttributeError):
         return True
+    base = name.rsplit("/", 1)[-1]
     return (name in PROTECTED_FILES | configured or name.startswith(PROTECTED_DIRS)
+            or base in INSTRUCTION_NAMES or base.endswith(INSTRUCTION_SUFFIXES)
             or global_instruction(root, relative))
 
 
@@ -84,18 +89,29 @@ def nonempty(value: object) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
+def legacy_approval(row: dict) -> bool:
+    return row["status"] in {"approved", "merged"} and "owner_reference" not in row
+
+
+def reapproval_message(row: dict) -> str:
+    return f"{row['id']}: legacy approval needs re-approval (no bound original owner event)"
+
+
 def validate_proposal(row: object, root: Path) -> None:
     if not isinstance(row, dict):
         raise ValueError("proposal must be an object")
     required = {"id", "source_lessons", "failure_fingerprint", "kind", "target", "summary",
                 "before_command", "after_command", "evidence", "status", "approver", "owner_approved"}
-    if set(row) not in (required, required | {"learning_actions"}):
+    if not required <= set(row) <= required | {"learning_actions", "owner_reference"}:
         raise ValueError("proposal fields do not match the improvement contract")
-    row.setdefault("learning_actions", [])
     if not isinstance(row["id"], str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", row["id"]):
         raise ValueError("invalid proposal id")
     if row["kind"] not in KINDS or row["status"] not in STATUSES:
         raise ValueError("invalid proposal kind/status")
+    historical = legacy_approval(row)
+    if not historical:
+        row.setdefault("learning_actions", [])
+        row.setdefault("owner_reference", None)
     sources = row["source_lessons"]
     if not isinstance(sources, list) or any(not nonempty(item) for item in sources):
         raise ValueError("source_lessons must be a list of lesson ids")
@@ -125,7 +141,7 @@ def validate_proposal(row: object, root: Path) -> None:
             raise ValueError("invalid target digest")
     if "after" in evidence and "before" not in evidence:
         raise ValueError("after evidence requires before evidence")
-    actions = row["learning_actions"]
+    actions = row.get("learning_actions", [])
     if not isinstance(actions, list):
         raise ValueError("learning_actions must be a list")
     for action in actions:
@@ -148,10 +164,7 @@ def validate_proposal(row: object, root: Path) -> None:
             "event_id", "sha256", "attachments"
         }:
             raise ValueError("invalid original owner event reference")
-        owner_ref = action["owner_reference"]
-        if (not nonempty(owner_ref["event_id"]) or not isinstance(owner_ref["sha256"], str)
-                or not HASH_RE.fullmatch(owner_ref["sha256"]) or not isinstance(owner_ref["attachments"], list)):
-            raise ValueError("invalid original owner event identity")
+        valid_owner_reference(action["owner_reference"])
         if not isinstance(action["applied_block"], str) or not action["applied_block"]:
             raise ValueError("learning evidence must retain the exact inverse block")
         source_row = action["source_row"]
@@ -169,23 +182,75 @@ def validate_proposal(row: object, root: Path) -> None:
                     (not isinstance(action["rollback_of"], str) or not HASH_RE.fullmatch(action["rollback_of"])))):
             raise ValueError("invalid learning inverse evidence")
     if row["status"] in {"approved", "merged"}:
-        if not nonempty(row["approver"]):
-            raise ValueError("approved/merged proposal requires approver")
+        if historical:
+            if not nonempty(row["approver"]) or (global_instruction(root, row["target"]) and not row["owner_approved"]):
+                raise ValueError("invalid historical approver")
+        else:
+            reference = row["owner_reference"]
+            if (not isinstance(reference, dict) or set(reference) != {"event_id", "sha256", "attachments"}
+                    or row["approver"] != f"host:{reference.get('event_id')}" or row["owner_approved"] is not True):
+                raise ValueError("approved/merged proposal requires a bound original owner event reference")
+            valid_owner_reference(reference)
         approval_ready(row, root)
-    elif row["status"] == "proposed" and (row["approver"] or row["owner_approved"]):
+    elif row["status"] == "proposed" and (row["approver"] or row["owner_approved"] or row["owner_reference"]):
         raise ValueError("proposed improvement cannot claim approval")
     if SECRET_RE.search(json.dumps(row)):
         raise ValueError("possible secret material in proposal")
+
+
+def valid_owner_reference(reference: dict) -> None:
+    if (not nonempty(reference["event_id"]) or not isinstance(reference["sha256"], str)
+            or not HASH_RE.fullmatch(reference["sha256"]) or not isinstance(reference["attachments"], list)):
+        raise ValueError("invalid original owner event identity")
 
 
 def approval_ready(row: dict, root: Path, *, check_source: bool = False) -> None:
     evidence = row["evidence"]
     if "before" not in evidence or "after" not in evidence or evidence["after"]["exit_code"] != 0:
         raise ValueError("approval requires recorded before (failure or baseline) and passing after evidence")
-    if global_instruction(root, row["target"]) and not row["owner_approved"]:
-        raise ValueError("always-loaded global instruction requires --owner-approved")
     if check_source and evidence["after"]["target_digest"] != target_digest(root, row["target"]):
         raise ValueError("target changed since passing after check; rerun the check")
+
+
+def improvement_statement(row: dict) -> str:
+    """The exact text an original owner message must contain to approve this proposal."""
+    before, after = row["evidence"]["before"], row["evidence"]["after"]
+    binding = {
+        "after_command": row["after_command"],
+        "after_target_sha256": after["target_digest"],
+        "before_command": row["before_command"],
+        "before_exit_code": before["exit_code"],
+        "before_target_sha256": before["target_digest"],
+        "failure_fingerprint": row["failure_fingerprint"],
+        "id": row["id"],
+        "kind": row["kind"],
+        "source_lessons": row["source_lessons"],
+        "summary": row["summary"],
+        "target": row["target"],
+    }
+    return "ARCHITRAVE-IMPROVEMENT-APPROVAL v1 " + json.dumps(
+        binding, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def approve(root: Path, row: dict, args: argparse.Namespace) -> None:
+    if args.by or args.owner_approved:
+        raise ValueError("AUTHENTICATED_APPROVAL_REQUIRED: self-supplied --by/--owner-approved cannot "
+                         "authenticate original owner approval")
+    approval_ready(row, root, check_source=True)
+    statement = improvement_statement(row)
+    print(f"required original-owner event content:\n{statement}")
+    if not args.session_id or not args.owner_event:
+        raise ValueError("AUTHENTICATED_APPROVAL_REQUIRED: provide --session-id and --owner-event naming an "
+                         "original owner message with exactly the statement above")
+    reference = _approved_owner_event(args.session_id, args.owner_event, statement)
+    bound = row["evidence"]["after"]["target_digest"]
+    # Actual behavior: the tool reruns the bound after check instead of trusting a recorded result.
+    if run_check(root, row, "after", None, args.timeout) != 0:
+        raise ValueError("approved after check failed when rerun; approval not recorded")
+    if row["evidence"]["after"]["target_digest"] != bound or target_digest(root, row["target"]) != bound:
+        raise ValueError("target changed during the after check; approval not recorded")
+    row.update(status="approved", approver=f"host:{args.owner_event}", owner_approved=True,
+               owner_reference=reference)
 
 
 def ledger_digest(root: Path) -> str | None:
@@ -227,11 +292,25 @@ def save_proposals(root: Path, rows: list[dict], expected: str | None | object =
     pending = repo_path(root, LEDGER + ".next", reject_symlinks=True)
     try:
         # The exclusive .next file is the write mutex; compare-and-swap rejects stale load-modify-save.
-        with pending.open("x", encoding="utf-8") as stream:
+        with pending.open("x", encoding="utf-8", newline="") as stream:
             if expected is not _UNCHECKED and ledger_digest(root) != expected:
                 raise ValueError("improvement ledger changed concurrently; rerun the command")
+            historical = {}
+            if any(legacy_approval(row) for row in rows) and path.is_file():
+                with path.open(encoding="utf-8", newline="") as previous:
+                    for line in previous:
+                        if line.strip():
+                            original = json.loads(line)
+                            if legacy_approval(original):
+                                historical[original["id"]] = (original, line)
             for row in rows:
-                stream.write(json.dumps(row, ensure_ascii=False) + "\n")
+                if legacy_approval(row):
+                    original, line = historical.get(row["id"], (None, ""))
+                    if row != original:
+                        raise ValueError("legacy approval records cannot be created or changed")
+                    stream.write(line if line.endswith(("\r", "\n")) else line + os.linesep)
+                else:
+                    stream.write(json.dumps(row, ensure_ascii=False) + os.linesep)
         pending.replace(path)
     finally:
         # Only remove the file created by this writer, not another writer's lock.
@@ -352,8 +431,13 @@ def _approval_statement(operation: str, proposal: str, source_hash: str, target:
 def _approved_owner_event(session_id: str | None, event_id: str | None, statement: str) -> dict:
     if not nonempty(session_id) or not nonempty(event_id):
         raise ValueError("AUTHENTICATED_APPROVAL_REQUIRED: --session-id and --owner-event are required")
-    log = delivery_check.events(session_id)
-    reference = delivery_check.owner_reference(event_id, log)
+    try:
+        log = delivery_check.events(session_id)
+        # Strict default: only a direct original owner message, never a relay, agent/reviewer
+        # output, tool text or the agent's ask_user question/options.
+        reference = delivery_check.owner_reference(event_id, log)
+    except (ValueError, OSError) as exc:
+        raise ValueError(f"AUTHENTICATED_APPROVAL_REQUIRED: {exc}") from None
     event = next(event for event in log if event.get("id") == event_id)
     if event["data"].get("content") != statement:
         raise ValueError("AUTHENTICATED_APPROVAL_REQUIRED: original owner event does not exactly match "
@@ -447,6 +531,8 @@ def _learning_record(rows: list[dict], identifier: str, row: dict[str, str],
         raise ValueError("duplicate learning promotion record")
     if matches:
         record = matches[0]
+        if legacy_approval(record):
+            raise ValueError(reapproval_message(record))
         if (record["kind"], record["target"], record["summary"], record["source_lessons"],
                 record["failure_fingerprint"]) != (
                 "instruction", target, summary, [source_id], f"learning-promotion:{source_hash}"):
@@ -617,8 +703,12 @@ def parser() -> argparse.ArgumentParser:
     check.add_argument("--timeout", type=float, default=60)
     approve = commands.add_parser("approve")
     approve.add_argument("id")
-    approve.add_argument("--by", required=True, help="human approver identity; not authentication")
-    approve.add_argument("--owner-approved", action="store_true")
+    approve.add_argument("--session-id", help="host session containing the original owner event")
+    approve.add_argument("--owner-event", help="original owner message with the exact approval statement")
+    approve.add_argument("--timeout", type=float, default=60, help="after-check rerun timeout")
+    approve.add_argument("--by", help="deprecated; caller identity is not authentication")
+    approve.add_argument("--owner-approved", action="store_true",
+                         help="deprecated; a self-asserted flag cannot authorize approval")
     commands.add_parser("list")
     prune = commands.add_parser("prune-review")
     prune.add_argument("--model", required=True)
@@ -658,6 +748,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.action == "list":
             for row in rows:
                 print(json.dumps(row, ensure_ascii=False))
+                if legacy_approval(row):
+                    print(reapproval_message(row), file=sys.stderr)
             return 0
         if args.action == "propose":
             number = len(rows) + 1
@@ -696,6 +788,8 @@ def main(argv: list[str] | None = None) -> int:
             if not matches:
                 raise ValueError("proposal id not found")
             row = matches[0]
+            if legacy_approval(row):
+                raise ValueError(reapproval_message(row) + "; use a fresh proposal for a new approval")
             if row["status"] != "proposed":
                 raise ValueError("only proposed improvements can be changed")
             if args.action == "check":
@@ -703,12 +797,8 @@ def main(argv: list[str] | None = None) -> int:
                 save_proposals(root, rows, expected)
                 print(f"{row['id']} {args.phase}: exit {code}\n{row['evidence'][args.phase]['tail']}")
                 return 0 if code == 0 else 1
-            if not nonempty(args.by) or SECRET_RE.search(args.by):
-                raise ValueError("a non-secret human approver identity is required")
-            row["owner_approved"] = args.owner_approved
-            approval_ready(row, root, check_source=True)
-            row.update(status="approved", approver=args.by)
-            print(f"approved {row['id']} by {args.by}")
+            approve(root, row, args)
+            print(f"approved {row['id']} by original owner event {args.owner_event}")
         save_proposals(root, rows, expected)
         return 0
     except (ValueError, TypeError, OSError, UnicodeError) as exc:

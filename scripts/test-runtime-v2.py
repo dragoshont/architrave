@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import datetime as dt
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -30,6 +31,8 @@ from architrave_runtime import (
     utc_now,
 )
 from worker_adapters import workspace_fingerprint
+from worker_adapters import execute_work_packet
+from workspaces import WorkspaceManager
 
 _fixture_add_task = RunStore.add_task
 RunStore.add_task = lambda self, run_id, task, actor="coordinator": _fixture_add_task(
@@ -37,6 +40,123 @@ RunStore.add_task = lambda self, run_id, task, actor="coordinator": _fixture_add
 
 
 class RuntimeV2Tests(unittest.TestCase):
+    def checker_recurrence(self, gate_method=None, *, recover=True, functional_failure=False):
+        state = self.create(risk="R0", allow=[{"scope": "tracker:fixture", "operations": ["update"]}])
+        run_id = state["runId"]
+        self.add_task(run_id, "tracker", risk="R0",
+                      side_effect={"operation": "update", "target": "tracker:fixture"})
+        code = ('raise SystemExit(1)' if functional_failure else
+                'from pathlib import Path; import time; '
+                'assert Path(".architrave/tracker.log").read_text() == "effect-one\\n"; '
+                'time.sleep(2) if not Path(".architrave/checker-ready").exists() else None; '
+                'print("verified original tracker effect")')
+        self.store.add_task(run_id, {"id": "checker", "objective": "Verify the original effect",
+            "workerProfile": "shell", "risk": "R0", "acceptanceCriteria": ["OUTCOME-001"],
+            "workPacket": {"execution": {"command": [sys.executable, "-c", code]},
+                           "budget": {"timeoutSeconds": 1, "maxTurns": 4, "maxOutputBytes": 800}}})
+        self.add_task(run_id, "independent", risk="R0",
+                      execution=[sys.executable, "-c", 'print("independent useful check")'])
+        self.add_task(run_id, "dependent", risk="R0", dependencies=["checker"])
+        self.store.start_task(run_id, "tracker", worker_id="tracker-owner")
+        self.store.prepare_side_effect(run_id, "tracker", operation="update", target="tracker:fixture")
+        effect = self.store.repository / ".architrave" / "tracker.log"
+        effect.write_text("effect-one\n", encoding="utf-8")
+        digest = hashlib.sha256(effect.read_bytes()).hexdigest()
+        receipt = self.store.run_dir(run_id) / "original-tracker-receipt.json"
+        receipt.write_text(json.dumps({"taskId": "tracker", "operation": "update", "target": "tracker:fixture",
+            "expected": {"version": "one", "digest": digest},
+            "result": {"status": "pass", "mismatches": [], "apply": {"status": "pass"}},
+            "verification": {"health": {"status": "pass"}, "version": {"stdout": "one"},
+                             "digest": {"stdout": digest}}}), encoding="utf-8")
+        self.store._record_mutation_receipt(run_id, artifact_id="original-tracker-receipt",
+            path=receipt.relative_to(self.store.repository).as_posix(), evidence_refs=["task:tracker"])
+        self.store.finish_worker(run_id, "tracker", worker_id="tracker-owner", status="FINISHED")
+        self.store.reconcile_side_effect(run_id, "tracker", result="applied",
+                                         evidence_ref="artifact:original-tracker-receipt")
+        original = receipt.read_bytes()
+        self.store.start_task(run_id, "checker", worker_id="checker-owner")
+        self.store.finish_worker(run_id, "checker", worker_id="checker-owner", status="FINISHED")
+        started = time.monotonic()
+        gate = (gate_method or RunStore.execute_gate)(self.store, run_id, "checker", recipe="task")
+        checked = self.store.load(run_id)
+        gate_receipt = self.store.repository / next(a["path"] for a in checked["artifacts"]
+            if f"artifact:{a['id']}" == gate["artifactRef"])
+        initial_gate_bytes = gate_receipt.read_bytes()
+        independent, independent_result = "unrun", None
+        try:
+            WorkspaceManager(self.store.repository).create(run_id, "independent")
+            self.store.start_task(run_id, "independent", worker_id="independent-owner")
+            independent_result = execute_work_packet(self.store, run_id, "independent", "independent-owner")
+            independent = "ran"
+        except RuntimeFailure as error:
+            independent = error.code
+        self.assertEqual(original, receipt.read_bytes())
+        self.assertEqual("effect-one\n", effect.read_text(encoding="utf-8"))
+        self.assertEqual("CONFIRMED", next(t for t in checked["tasks"] if t["id"] == "tracker")["sideEffect"]["state"])
+        self.assertEqual("tracker", next(a for a in checked["artifacts"]
+            if a["id"] == "original-tracker-receipt")["consumedByTask"])
+        with self.assertRaises(RuntimeFailure):
+            self.store.prepare_side_effect(run_id, "tracker", operation="update", target="tracker:fixture")
+        recovery = None
+        if recover and gate["status"] == "BLOCKED":
+            (self.store.repository / ".architrave" / "checker-ready").write_text("ready", encoding="utf-8")
+            recovery = self.store.execute_gate(run_id, "checker", recipe="task")
+            self.assertEqual("PASS", recovery["status"])
+            self.assertEqual(initial_gate_bytes, gate_receipt.read_bytes())
+            self.assertEqual(original, receipt.read_bytes())
+            self.assertEqual("effect-one\n", effect.read_text(encoding="utf-8"))
+            task = next(t for t in self.store.load(run_id)["tasks"] if t["id"] == "checker")
+            self.assertEqual(1, task["workPacket"]["budget"]["timeoutSeconds"])
+        return {"runId": run_id, "gateStatus": gate["status"], "timedOut": json.loads(initial_gate_bytes)["timedOut"],
+            "runStatusAfterChecker": checked["status"], "independent": independent,
+            "independentResult": independent_result["status"] if independent_result else None,
+            "effectCount": len(effect.read_text(encoding="utf-8").splitlines()), "originalReceiptPreserved": True,
+            "originalReceiptSha256": hashlib.sha256(original).hexdigest(),
+            "recovery": recovery["status"] if recovery else None, "checkerBudgetSeconds": 1,
+            "elapsedSeconds": time.monotonic() - started}
+
+    def test_checker_timeout_retains_effect_and_runs_independent_case(self):
+        row = self.checker_recurrence()
+        self.assertEqual("BLOCKED", row["gateStatus"])
+        self.assertTrue(row["timedOut"])
+        self.assertEqual(("ran", "candidate", "PASS"),
+                         (row["independent"], row["independentResult"], row["recovery"]))
+
+    def test_checker_timeout_preserves_dependency_and_permission_holds(self):
+        row = self.checker_recurrence(recover=False)
+        self.assertEqual("BLOCKED", row["gateStatus"])
+        run_id = row["runId"]
+        with self.assertRaises(RuntimeFailure) as dependent:
+            self.store.start_task(run_id, "dependent", worker_id="dependent-owner")
+        self.assertEqual("TASK_NOT_READY", dependent.exception.code)
+        self.add_task(run_id, "denied", mutable=True, risk="R0")
+        with self.assertRaises(RuntimeFailure) as denied:
+            self.store.start_task(run_id, "denied", worker_id="denied-owner")
+        self.assertEqual("MUTATION_DENIED", denied.exception.code)
+        with self.assertRaises(RuntimeFailure):
+            self.store.complete_task(run_id, "checker", evidence_refs=[])
+        self.assertEqual("WAITING_RESOURCE", next(t for t in self.store.load(run_id)["tasks"]
+                                                if t["id"] == "checker")["status"])
+        observed = subprocess.run([sys.executable, str(ROOT / "harness/architrave_runtime.py"),
+            "--repo", str(self.repo), "gate-execute", run_id, "checker", "--recipe", "task"],
+            capture_output=True, text=True)
+        self.assertEqual(2, observed.returncode, observed.stderr)
+        self.assertEqual("blocked", json.loads(observed.stdout)["status"])
+        self.assertEqual("CHECKER_BUDGET_EXHAUSTED", json.loads(observed.stdout)["result"]["hold"]["code"])
+
+    def test_checker_functional_failure_remains_a_real_failure(self):
+        row = self.checker_recurrence(recover=False, functional_failure=True)
+        self.assertEqual(("FAIL", False, "FAILED", "RUN_TERMINAL"),
+            (row["gateStatus"], row["timedOut"], row["runStatusAfterChecker"], row["independent"]))
+
+    def test_checker_timeout_native_consumer_surfaces_blocked(self):
+        source = (ROOT / "extensions/architrave-native/bridge.mjs").read_text(encoding="utf-8")
+        function = source[source.index("function result(value) {"):source.index("const HARD_CHILD_CAP")]
+        observed = subprocess.run(["node", "--input-type=module", "-e", function +
+            '\nconsole.log(JSON.stringify(result({status:"ok",result:{status:"BLOCKED"}})));'],
+            check=True, capture_output=True, text=True)
+        self.assertEqual("failure", json.loads(observed.stdout)["resultType"])
+
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
         self.repo = Path(self.temp.name) / "repo"
@@ -1251,6 +1371,92 @@ class RuntimeV2Tests(unittest.TestCase):
         self.assertEqual("COMPLETED", task_after["status"])
         self.assertEqual(task_before["attempts"], task_after["attempts"])
 
+    def test_direct_resume_refuses_live_shell_peer_before_any_mutation(self) -> None:
+        for index, (accept_commit, drift) in enumerate(((False, False), (True, True), (False, True))):
+            with self.subTest(accept_commit=accept_commit, drift=drift):
+                run_id = str(self.create(risk="R0")["runId"])
+                self.add_task(run_id, "peer", risk="R0")
+                worker = "live-peer-" + str(index)
+                peer = subprocess.Popen(
+                    [sys.executable, "-u", "-c", "import sys; print('peer-ready',flush=True); sys.stdin.readline()"],
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                try:
+                    self.assertEqual("peer-ready", peer.stdout.readline().strip())
+                    self.store.start_task(run_id, "peer", worker_id=worker)
+                    if drift:
+                        (self.repo / "README.md").write_text("# New source\n" + str(index), encoding="utf-8")
+                        self.git("commit", "-qam", "new source during live peer")
+                        self.git("checkout", "-qb", "moved-source-" + str(index))
+                    before = self.store.load(run_id)
+                    task = next(t for t in before["tasks"] if t["id"] == "peer")
+                    self.assertGreater(parse_iso(task["lease"]["expiresAt"]), dt.datetime.now(dt.timezone.utc))
+                    run_dir = self.store.run_dir(run_id)
+                    original = {name: (run_dir / name).read_bytes()
+                                for name in ("run.json", "events.jsonl", "recovery.json")}
+                    flags = ["--accept-commit"] if accept_commit else []
+                    result = self.runtime_cli("resume", run_id, *flags, expected=1)
+                    self.assertEqual("LIVE_WORKER_PENDING", result["error"]["code"])
+                    self.assertEqual(("peer", worker), (result["error"]["details"]["taskId"],
+                                                       result["error"]["details"]["attemptId"]))
+                    self.assertEqual(original, {name: (run_dir / name).read_bytes() for name in original})
+                    after = self.store.load(run_id)
+                    self.assertEqual(before["baseline"], after["baseline"])
+                    self.assertEqual(before["tasks"], after["tasks"])
+                    self.assertEqual(before["workers"], after["workers"])
+                    self.assertIsNone(peer.poll())
+                finally:
+                    # The fixture creator owns this process; the Run has no physical-host confirmation.
+                    try:
+                        peer.communicate("\n", timeout=5)
+                    finally:
+                        if peer.poll() is None:
+                            peer.kill()
+                            peer.communicate(timeout=5)
+                self.assertEqual(0, peer.returncode)
+
+    def test_expired_shell_peer_keeps_existing_resume_and_recovery_behavior(self) -> None:
+        for command, status in (("resume", "READY"), ("worker-recover", "FAILED")):
+            with self.subTest(command=command):
+                run_id = str(self.create(risk="R0")["runId"])
+                self.add_task(run_id, "expired", risk="R0")
+                self.store.start_task(run_id, "expired", worker_id="expired-owner", lease_seconds=1)
+                time.sleep(1.1)
+                self.runtime_cli(command, run_id)
+                state = self.store.load(run_id)
+                task = next(t for t in state["tasks"] if t["id"] == "expired")
+                worker = next(w for w in state["workers"] if w["id"] == "expired-owner")
+                self.assertEqual((status, None, "FAILED"), (task["status"], task["lease"], worker["status"]))
+                self.assertEqual("UNTESTED", state["acceptanceCriteria"][0]["status"])
+
+    def test_resume_rechecks_peer_admitted_after_initial_read_in_locked_transaction(self) -> None:
+        run_id = str(self.create(risk="R0")["runId"])
+        self.add_task(run_id, "peer", risk="R0")
+        transaction = self.store._transaction
+        admitted = False
+        after_admission = {}
+
+        def interleaved(rid, mutate, **kwargs):
+            nonlocal admitted
+            if kwargs.get("event_type") == "run.resumed" and not admitted:
+                admitted = True
+                self.store.start_task(run_id, "peer", worker_id="interleaved-peer")
+                directory = self.store.run_dir(run_id)
+                after_admission.update({name: (directory / name).read_bytes()
+                                        for name in ("run.json", "events.jsonl", "recovery.json")})
+            return transaction(rid, mutate, **kwargs)
+
+        with mock.patch.object(self.store, "_transaction", side_effect=interleaved):
+            with self.assertRaises(RuntimeFailure) as live:
+                self.store.resume(run_id)
+        self.assertTrue(admitted)
+        self.assertEqual("LIVE_WORKER_PENDING", live.exception.code)
+        self.assertEqual("interleaved-peer", live.exception.details["attemptId"])
+        directory = self.store.run_dir(run_id)
+        self.assertEqual(after_admission, {name: (directory / name).read_bytes() for name in after_admission})
+        state = self.store.load(run_id)
+        self.assertEqual(("RUNNING", "interleaved-peer"), (state["tasks"][0]["status"],
+                                                         state["tasks"][0]["lease"]["owner"]))
+
     def test_resume_preserves_native_lease_without_host_reconciliation(self) -> None:
         state = self.create()
         run_id = str(state["runId"])
@@ -1328,11 +1534,23 @@ class RuntimeV2Tests(unittest.TestCase):
             side_effect={"operation": "deploy", "target": "homelab:fixture"},
             risk="R3",
         )
-        self.store.start_task(run_id, "deploy", worker_id="worker-deploy")
+        self.store.start_task(run_id, "deploy", worker_id="worker-deploy", lease_seconds=1)
+        before = self.store.load(run_id)
+        with self.assertRaises(RuntimeFailure) as live:
+            self.store.resume(run_id)
+        self.assertEqual("LIVE_WORKER_PENDING", live.exception.code)
+        self.assertEqual(before, self.store.load(run_id))
+        time.sleep(1.1)
         resumed = self.store.resume(run_id)
         task = next(task for task in resumed["tasks"] if task["id"] == "deploy")
         self.assertEqual("WAITING_RESOURCE", task["status"])
         self.assertEqual("UNCERTAIN", task["sideEffect"]["state"])
+        # An unknown external outcome is held: no retry, and repeated recovery cannot release it by silence.
+        with self.assertRaises(RuntimeFailure):
+            self.store.start_task(run_id, "deploy", worker_id="worker-deploy-retry", retry_hypothesis="try again")
+        for held in (self.store.recover_workers(run_id), self.store.resume(run_id)):
+            task = next(task for task in held["tasks"] if task["id"] == "deploy")
+            self.assertEqual(("WAITING_RESOURCE", "UNCERTAIN"), (task["status"], task["sideEffect"]["state"]))
         receipt = self.evidence(run_id, "deployment-reconciliation", task_id="deploy", producer="mutation")
         reconciled = self.store.reconcile_side_effect(
             run_id,
@@ -2653,6 +2871,39 @@ class RuntimeV2Tests(unittest.TestCase):
     def next_action(self, run_id: str) -> dict[str, object]:
         return self.runtime_cli("status", run_id)["result"]["nextAction"]
 
+    def test_classification_unrun_target_identity_is_unknown_not_observed_blocked(self) -> None:
+        run_id = str(self.create()["runId"])
+        self.store.add_task(run_id, {"id": "unknown", "objective": "Inspect configured target",
+                                    "acceptanceCriteria": ["OUTCOME-001"], "risk": "R0", "operations": ["test"]})
+        status = self.runtime_cli("status", run_id)["result"]
+        self.assertEqual(("inspect-prerequisite", None),
+                         (status["nextAction"]["kind"], status["nextAction"]["command"]))
+        unknown = status["execution"]["notDispatchable"][0]
+        self.assertEqual(("TARGET_IDENTITY_REQUIRED", "unknown_prerequisite"),
+                         (unknown["code"], unknown["classification"]))
+        self.assertEqual("TARGET_IDENTITY_REQUIRED",
+                         self.runtime_cli("task-start", run_id, "unknown", "--worker-id", "protected",
+                                          expected=1)["error"]["code"])
+        self.add_task(run_id, "independent", risk="R0")
+        status = self.runtime_cli("status", run_id)["result"]
+        self.assertEqual(("dispatch-ready", ["independent"]),
+                         (status["nextAction"]["kind"], status["nextAction"]["taskIds"]))
+        self.assertEqual(0, len(self.store.load(run_id)["workers"]))
+
+    def test_classification_unrun_gate_and_ready_work_are_both_exposed(self) -> None:
+        run_id = str(self.create()["runId"])
+        self.add_task(run_id, "written", risk="R0")
+        self.store.start_task(run_id, "written", worker_id="writer")
+        self.store.finish_worker(run_id, "written", worker_id="writer", status="FINISHED")
+        self.add_task(run_id, "independent", risk="R0")
+        status = self.runtime_cli("status", run_id)["result"]
+        self.assertEqual("ready_to_qualify", status["execution"]["finishedCandidates"][0]["classification"])
+        self.assertEqual({"run-gate", "dispatch-ready"},
+                         {a["kind"] for a in status["execution"]["runnableActions"]})
+        self.assertEqual("run-gate", status["nextAction"]["kind"])
+        self.assertNotEqual("PASS", self.store.load(run_id)["acceptanceCriteria"][0]["status"])
+        self.store.start_task(run_id, "independent", worker_id="independent")
+
     def test_status_next_action_follows_cli_lifecycle(self) -> None:
         run_id = str(self.create(autonomy="current-task")["runId"])
         self.assertEqual("plan-tasks", self.next_action(run_id)["kind"])
@@ -2787,14 +3038,27 @@ class RuntimeV2Tests(unittest.TestCase):
                 self.git("checkout", "--", "README.md")
 
     def test_status_dispatch_mirror_matches_task_start_codes(self) -> None:
+        self.enterContext(mock.patch.object(
+            self.store, "create", side_effect=AssertionError("bootstrap this regression through the public CLI")
+        ))
         # Every READY-task refusal the status mirror reports (notDispatchable or hold) must be the code real
         # task-start returns, and every task status names dispatch-ready must be accepted by real task-start.
-        # Not reachable for a READY task through the public CLI, so not exercised here: PUSHBACK_NOT_KEPT
-        # (DEFER/CUT verdicts never leave a task READY), LANE_DEFERRED (task-add always targets an active lane),
-        # RETRY_EXHAUSTED (an exhausted task becomes FAILED) and RETRY_BACKOFF (no CLI backoff flag).
-        # The remaining-budget FEASIBILITY_STOP inside effective_work_budget is mirrored but not driven here.
-        edit = [{"scope": "repository", "operations": ["edit"]}]
+        # Both call RunStore._admission_checks (#49); this drives each code through the real CLI (#50).
+        # Not reachable for a READY task through the public CLI: PUSHBACK_NOT_KEPT (DEFER/CUT verdicts leave the
+        # task DEFERRED/SKIPPED) and LANE_DEFERRED (task-add defers a task whose lane cannot be activated, and an
+        # objective replacement supersedes the old tasks first). Retry refusals also carry the refusal a new
+        # hypothesis would meet and any backoff deadline (#51), checked against a real hypothesis retry.
         config = self.repo / "architrave.config.json"
+
+        def create(*, allow_edit: bool = False) -> str:
+            created = self.runtime_cli(
+                "run", "--goal", "Exercise the durable runtime.",
+                "--outcome", "The fixture reaches a verified outcome.",
+                "--criterion", "OUTCOME-001|The fixture reaches a verified outcome.|fixture|R1|deterministic",
+                "--autonomy", "approved-program",
+                *(["--allow", "repository:edit"] if allow_edit else []),
+            )
+            return str(created["result"]["runId"])
 
         def add(run_id: str, task_id: str, *extra: str, pushback: bool = True) -> None:
             self.runtime_cli("task-add", run_id, "--id", task_id, "--title", task_id, "--objective", "Deliver fixture",
@@ -2811,36 +3075,61 @@ class RuntimeV2Tests(unittest.TestCase):
                                     *extra, expected=expected)
 
         def pushback_missing() -> tuple[str, str]:
-            run_id = str(self.create()["runId"])
+            run_id = create()
             add(run_id, "unvetted", pushback=False)
             add(run_id, "ready")
             return run_id, "unvetted"
 
         def retry_reason() -> tuple[str, str]:
-            run_id = str(self.create()["runId"])
+            run_id = create()
             add(run_id, "retry", "--max-attempts", "2")
             start(run_id, "retry")
             self.runtime_cli("worker-finish", run_id, "retry", "--worker-id", f"w-{run_id[-6:]}-retry",
                              "--status", "FAILED")
             return run_id, "retry"
 
+        def retry_exhausted() -> tuple[str, str]:
+            run_id = create()
+            add(run_id, "spent", "--max-attempts", "1")
+            start(run_id, "spent", "--lease-seconds", "1")
+            time.sleep(1.1)
+            self.runtime_cli("resume", run_id)  # an expired attempt returns READY with its attempt counted
+            return run_id, "spent"
+
+        def retry_backoff() -> tuple[str, str]:
+            run_id = create()
+            add(run_id, "later", "--max-attempts", "2", "--backoff-seconds", "600")
+            start(run_id, "later")
+            self.runtime_cli("worker-finish", run_id, "later", "--worker-id", f"w-{run_id[-6:]}-later",
+                             "--status", "FAILED")
+            return run_id, "later"
+
+        def remaining_budget() -> tuple[str, str]:
+            # The reset leaves budget below BUDGET_100 but no turn for the lane: effective_work_budget's stop.
+            run_id = create()
+            add(run_id, "owner")
+            reset_lane(run_id, "owner")
+            turns = self.runtime_cli("inspect", run_id)["result"]["eventCursor"]["sequence"]
+            config.write_text(json.dumps({"evaluation": {"budget": {"maxTurns": turns + 1}}}), encoding="utf-8")
+            return run_id, "owner"
+
         def parallelism() -> tuple[str, str]:
             config.write_text(json.dumps({"workers": {"maxParallel": 1}}), encoding="utf-8")
-            run_id = str(self.create()["runId"])
+            run_id = create()
             add(run_id, "first")
             add(run_id, "second")
             start(run_id, "first")
             return run_id, "second"
 
         def isolation() -> tuple[str, str]:
-            run_id = str(self.create(allow=edit)["runId"])
+            run_id = create(allow_edit=True)
             add(run_id, "m1", "--mutable-path", "iso/a.txt")
             add(run_id, "m2", "--mutable-path", "iso/b.txt")
             start(run_id, "m1")
             return run_id, "m2"
 
         def in_run_conflict() -> tuple[str, str]:
-            run_id = str(self.create(allow=edit)["runId"])
+            run_id = create(allow_edit=True)
             add(run_id, "m1", "--mutable-path", "conflict/a.txt")
             add(run_id, "m2", "--mutable-path", "conflict/a.txt", "--workspace", workspace("ws-conflict"))
             start(run_id, "m1")
@@ -2848,29 +3137,29 @@ class RuntimeV2Tests(unittest.TestCase):
 
         def collision() -> tuple[str, str]:
             shared = workspace("ws-shared")
-            run_id = str(self.create(allow=edit)["runId"])
+            run_id = create(allow_edit=True)
             add(run_id, "m1", "--mutable-path", "collide/a.txt", "--workspace", shared)
             add(run_id, "m2", "--mutable-path", "collide/b.txt", "--workspace", shared)
             start(run_id, "m1")
             return run_id, "m2"
 
         def cross_run_conflict() -> tuple[str, str]:
-            other = str(self.create(allow=edit)["runId"])
+            other = create(allow_edit=True)
             add(other, "holder", "--mutable-path", "cross/a.txt")
             start(other, "holder")
-            run_id = str(self.create(allow=edit)["runId"])
+            run_id = create(allow_edit=True)
             add(run_id, "contender", "--mutable-path", "cross/a.txt")
             add(run_id, "ready")
             return run_id, "contender"
 
         def mutation_denied() -> tuple[str, str]:
-            run_id = str(self.create()["runId"])
+            run_id = create()
             add(run_id, "denied", "--mutable-path", "denied/a.txt")
             add(run_id, "ready")
             return run_id, "denied"
 
         def budget() -> tuple[str, str]:
-            run_id = str(self.create()["runId"])
+            run_id = create()
             add(run_id, "spent")
             config.write_text(json.dumps({"evaluation": {"budget": {"maxTurns": 1}}}), encoding="utf-8")
             return run_id, "spent"
@@ -2882,7 +3171,7 @@ class RuntimeV2Tests(unittest.TestCase):
                              "--output-bytes", "10000")
 
         def lane_busy() -> tuple[str, str]:
-            run_id = str(self.create()["runId"])
+            run_id = create()
             add(run_id, "owner")
             add(run_id, "sibling")
             reset_lane(run_id, "owner")
@@ -2890,7 +3179,7 @@ class RuntimeV2Tests(unittest.TestCase):
             return run_id, "sibling"
 
         def lane_turns_unknown() -> tuple[str, str]:
-            run_id = str(self.create()["runId"])
+            run_id = create()
             add(run_id, "owner")
             add(run_id, "sibling")
             reset_lane(run_id, "owner")
@@ -2901,7 +3190,7 @@ class RuntimeV2Tests(unittest.TestCase):
 
         def stopped_lane_and_budget() -> tuple[str, str]:
             # Double fault: real task-start refuses FEASIBILITY_STOP before BUDGET_100, so no owner hold is shown.
-            run_id = str(self.create()["runId"])
+            run_id = create()
             add(run_id, "owner")
             add(run_id, "sibling")
             reset_lane(run_id, "owner")
@@ -2909,15 +3198,17 @@ class RuntimeV2Tests(unittest.TestCase):
             return run_id, "sibling"
 
         def unreadable_other_run() -> tuple[str, str]:
-            broken = str(self.create()["runId"])
+            broken = create()
             (self.store.runs_root / broken / "run.json").write_text("{not json", encoding="utf-8")
-            run_id = str(self.create(allow=edit)["runId"])
+            run_id = create(allow_edit=True)
             add(run_id, "blind", "--mutable-path", "blind/a.txt")
             return run_id, "blind"
 
         cases = [
             ("PUSHBACK_MISSING", pushback_missing),
             ("RETRY_REASON_REQUIRED", retry_reason),
+            ("RETRY_REASON_REQUIRED", retry_exhausted),
+            ("RETRY_REASON_REQUIRED", retry_backoff),
             ("PARALLELISM_EXCEEDED", parallelism),
             ("WORKSPACE_ISOLATION_REQUIRED", isolation),
             ("RESOURCE_CONFLICT", in_run_conflict),
@@ -2928,8 +3219,10 @@ class RuntimeV2Tests(unittest.TestCase):
             ("FEASIBILITY_LANE_BUSY", lane_busy),
             ("FEASIBILITY_BUDGET_UNKNOWN", lane_turns_unknown),
             ("FEASIBILITY_STOP", stopped_lane_and_budget),
+            ("FEASIBILITY_STOP", remaining_budget),
             ("RESOURCE_STATE_UNREADABLE", unreadable_other_run),  # last: it leaves an unreadable Run behind
         ]
+        then_codes = {retry_reason: None, retry_exhausted: "RETRY_EXHAUSTED", retry_backoff: "RETRY_BACKOFF"}
         for code, build in cases:
             with self.subTest(case=build.__name__):
                 try:
@@ -2943,6 +3236,20 @@ class RuntimeV2Tests(unittest.TestCase):
                     self.assertFalse(action["kind"] == "dispatch-ready" and task_id in action["taskIds"])
                     for ready in action["taskIds"] if action["kind"] == "dispatch-ready" else []:
                         start(run_id, ready)
+                    if build is remaining_budget:
+                        self.assertIn("remaining parent/task/global budget exhausted", start(run_id, task_id, expected=1)["error"]["message"])
+                    if build in then_codes:
+                        entry = next(item for item in status["execution"]["notDispatchable"]
+                                     if item["taskId"] == task_id)
+                        then = then_codes[build]
+                        self.assertEqual((then, 1), (entry["thenRefusal"], entry["attempts"]))
+                        self.assertEqual(build is retry_backoff, entry["retryNotBefore"] is not None)
+                        retried = start(run_id, task_id, "--retry-hypothesis", "a new idea",
+                                        expected=0 if then is None else 1)
+                        if then is not None:
+                            self.assertEqual(then, retried["error"]["code"])
+                        if then == "RETRY_BACKOFF":
+                            self.assertEqual(entry["retryNotBefore"], retried["error"]["details"]["retryNotBefore"])
                 finally:
                     config.unlink(missing_ok=True)
 
@@ -2950,7 +3257,8 @@ class RuntimeV2Tests(unittest.TestCase):
         with self.subTest(kind="reconcile-side-effect"):
             run_id = str(self.create(allow=[{"scope": "homelab:fixture", "operations": ["deploy"]}])["runId"])
             self.add_task(run_id, "deploy", side_effect={"operation": "deploy", "target": "homelab:fixture"})
-            self.store.start_task(run_id, "deploy", worker_id="w-deploy")
+            self.store.start_task(run_id, "deploy", worker_id="w-deploy", lease_seconds=1)
+            time.sleep(1.1)
             self.runtime_cli("resume", run_id)
             self.assertEqual("UNCERTAIN", self.store.load(run_id)["tasks"][0]["sideEffect"]["state"])
             action = self.next_action(run_id)
@@ -3037,7 +3345,7 @@ class RuntimeV2Tests(unittest.TestCase):
         self.assertEqual("CONFIRMED", deploy["sideEffect"]["state"])
 
     def test_status_waits_for_live_peer_before_suggesting_resume(self) -> None:
-        # resume abandons every RUNNING task, so a PAUSED Run with a live peer lease must wait, not resume.
+        # resume refuses live RUNNING leases, so a PAUSED Run with a live peer must wait.
         run_id = str(self.create(autonomy="current-task")["runId"])
         self.add_task(run_id, "a")
         self.add_task(run_id, "peer")
@@ -3109,7 +3417,8 @@ class RuntimeV2Tests(unittest.TestCase):
             self.assertEqual([], status["holds"])
             self.runtime_cli("task-start", run_id, "first", "--worker-id", "w-first")
             status = self.runtime_cli("status", run_id)["result"]
-            self.assertEqual([{"taskId": "second", "code": "PARALLELISM_EXCEEDED"}], status["execution"]["notDispatchable"])
+            self.assertEqual([{"taskId": "second", "code": "PARALLELISM_EXCEEDED", "classification": "held"}],
+                             status["execution"]["notDispatchable"])
             self.assertEqual([], status["execution"]["sequenced"])
             self.assertEqual("PARALLELISM_EXCEEDED", self.runtime_cli("task-start", run_id, "second", "--worker-id",
                                                                       "w-second", expected=1)["error"]["code"])
@@ -3122,7 +3431,8 @@ class RuntimeV2Tests(unittest.TestCase):
         (self.repo / "README.md").write_text("# Moved\n", encoding="utf-8")
         self.git("commit", "-qam", "baseline moved")
         status = self.runtime_cli("status", run_id)["result"]
-        self.assertEqual([{"taskId": "denied", "code": "STALE_REPOSITORY"}], status["execution"]["notDispatchable"])
+        self.assertEqual([{"taskId": "denied", "code": "STALE_REPOSITORY", "classification": "held"}],
+                         status["execution"]["notDispatchable"])
         self.assertEqual([], status["holds"])
         self.assertEqual("reconcile", status["nextAction"]["kind"])
         self.assertEqual("STALE_REPOSITORY", self.runtime_cli("task-start", run_id, "denied", "--worker-id", "w-denied",
@@ -3500,5 +3810,66 @@ class RuntimeV2Tests(unittest.TestCase):
         self.assertEqual("run.migrated", self.store.events(run_id)[-1]["type"])
 
 
+def recurrence_replay(output: Path) -> None:
+    import architrave_runtime
+    import textwrap
+
+    baseline_ref = "01b4f9447d89a4c7c4fbdc3ab0b713a6f68e9134"
+    frozen_ref = "1bc4359d0134281c282c958f856fdad154cf485e"
+    def gate_source(ref):
+        source = subprocess.check_output(["git", "show", f"{ref}:harness/architrave_runtime.py"],
+                                         cwd=ROOT, text=True)
+        start = source.index("    def execute_gate(")
+        return textwrap.dedent(source[start:source.index("    def assert_gate_sources_current(", start)])
+    baseline_source = gate_source(baseline_ref)
+    frozen_source = gate_source(frozen_ref)
+    assert baseline_source == frozen_source, "frozen #95 checker implementation differs"
+    namespace = dict(vars(architrave_runtime))
+    exec(compile(baseline_source, f"{baseline_ref}:execute_gate", "exec"), namespace)
+    baseline_gate = namespace["execute_gate"]
+    frozen_namespace = dict(vars(architrave_runtime))
+    exec(compile(frozen_source, f"{frozen_ref}:execute_gate", "exec"), frozen_namespace)
+    frozen_gate = frozen_namespace["execute_gate"]
+    trials = []
+    for repetition in range(3):
+        for arm, gate in [("baseline", baseline_gate), ("frozen95", frozen_gate), ("corrected", None)]:
+            case = RuntimeV2Tests()
+            case.setUp()
+            try:
+                row = case.checker_recurrence(gate)
+                assert row["effectCount"] == 1 and row["originalReceiptPreserved"]
+                assert row["timedOut"] and row["checkerBudgetSeconds"] == 1
+                if arm != "corrected":
+                    assert (row["gateStatus"], row["runStatusAfterChecker"], row["independent"]) == (
+                        "FAIL", "FAILED", "RUN_TERMINAL")
+                else:
+                    assert (row["gateStatus"], row["independent"], row["independentResult"], row["recovery"]) == (
+                        "BLOCKED", "ran", "candidate", "PASS")
+                trials.append({"arm": arm, "repetition": repetition, **row})
+            finally:
+                case.tearDown()
+    for repetition in range(3):
+        rows = [row for row in trials if row["repetition"] == repetition]
+        assert len({row["originalReceiptSha256"] for row in rows}) == 1
+    output.write_text(json.dumps({
+        "baseline": baseline_ref, "frozen95": frozen_ref,
+        "baselineGateSha256": hashlib.sha256(baseline_source.encode()).hexdigest(),
+        "method": "Original pinned execute_gate method versus corrected source, shared unchanged Run APIs",
+        "environment": {"python": sys.version.split()[0], "platform": sys.platform},
+        "fixture": "Four-task graph, same criteria/grant/one-second checker budget/local effect/checker command",
+        "evidence": "Real bounded local checker and local surrogate effect; not the external workflow's exact cause",
+        "recovery": "One scoped rerun after observed checker readiness; same command, budget and original effect receipt",
+        "performanceClaim": False, "cost": None, "trials": trials,
+    }, indent=2) + "\n", encoding="utf-8")
+    print("PASS 3 matched repetitions across 01b4f944, frozen #95 and corrected source; receipt retained without replay")
+
+
 if __name__ == "__main__":
-    unittest.main(verbosity=2)
+    if "--recurrence-replay" in sys.argv:
+        import argparse
+        parser = argparse.ArgumentParser(description="Pinned checker timeout recurrence; no live/model effects")
+        parser.add_argument("--recurrence-replay", action="store_true")
+        parser.add_argument("--output", type=Path, required=True)
+        recurrence_replay(parser.parse_args().output)
+    else:
+        unittest.main(verbosity=2)

@@ -15,8 +15,10 @@ skill's reported directory (`../..`), not repository cwd or guessed caches.
   Missing sources on another ref do not authorize changing the assigned base.
   Report denied host authorization without bypassing it or retrying unchanged.
 - Work to assigned task/attempt IDs and acceptance from canonical `state context`.
-  Use the parent's state API with `--worker <assigned-id>` for observations,
-  evidence and retained results; do not rewrite state or revise intent.
+  Use the parent's state API with `--worker <assigned-id>` only for that
+  attempt's observations, evidence and retained results. The coordinator alone
+  writes shared authority: do not rewrite state, revise intent, select outputs
+  or integrate candidates yourself.
   Read `docs/lifecycle-state.md` from the supplied kit when using that protocol.
   Without selected state, existing tasks.md is migration input only. Read current
   corrections and failed approaches first. Report actual progress and evidence;
@@ -25,7 +27,12 @@ skill's reported directory (`../..`), not repository cwd or guessed caches.
   scope; report missing sources or narrowed acceptance to the parent.
   Do not start a recursive program board or redeclare the parent's work.
 - Keep the assigned outcome, owned scope, expected result and any authorization
-  holds. Use host limits for brief tasks; explicit acceptance checks, finite
+  holds. Verify the baseline revision, governing source references and contracts,
+  exact owned paths, explicit exclusions and acceptance before acting. The
+  assignment does not grant or widen host permissions. Hold the affected action
+  if those bindings conflict or are unknown; report discrepancies without
+  changing the governing sources or relaxing acceptance. Use host limits for
+  brief tasks; explicit acceptance checks, finite
   budgets and recovery detail apply when assigned or required by risk.
   No child spawning, scope expansion, new dependencies
   or model overrides merely to complete the assignment.
@@ -49,6 +56,23 @@ skill's reported directory (`../..`), not repository cwd or guessed caches.
   stop, cost, ownership and unknown-effect holds; continue independent work.
   Routine answers do not create `record_question` approval holds. Source-only work
   acquires no deployment or packaging gate; unit/launch success is not full closure.
+- A blocker owned by another lane or the owner is misowned: never edit that
+  owner's paths. Report it once to the parent as a structured blocker (owner or
+  path scope, exact requirement, evidence, minimal remedy, what it blocks) and
+  continue independent assigned work. The parent routes it (execution policy,
+  Delegation).
+- Default to deep ownership-aware problem management before escalating a blocker.
+  Reproduce the exact obstacle immediately; gather minimal resource identity,
+  creation/attempt owner, project, logs and existing authority. Use
+  `systematic-debugging` and execution policy's Ownership-aware problem management;
+  `python harness/architrave_cli.py diagnose` supplies bounded read-only preflight.
+  Distinguish owned stale disposable, unrelated, unknown/unsupported and actual
+  denial. Labels/PIDs/same user are not cleanup authority. Revalidate identity and
+  grants before correcting only known owned disposable resources, or choose a free
+  local alternative within the existing contract. Never stop/delete unrelated or
+  unknown resources. Reconcile possible prior effects; independently verify recovery
+  and resume original acceptance. Pending tests/unknown inspection are runnable
+  permitted preflight; preserve real denials/stops and continue eligible work.
 - Preparation is not implementation. When ownership is held, send readiness once
   and yield for the parent's release; do not keep an idle worker alive with
   shell sleeps, repeated reads or repeated held-status messages. Automatic
@@ -60,6 +84,9 @@ skill's reported directory (`../..`), not repository cwd or guessed caches.
   and terminal-result/handback. Send an extra update only for a material blocker,
   a changed next action or an explicit question; no periodic status or full logs.
   Name changed behavior, remaining criterion, exact command/result and ownership.
+  Bind each check to the exact candidate, governing inputs, baseline and check
+  inputs. Retain old results on their original identity; report new evidence for
+  a changed candidate rather than relabeling prior evidence.
   Do not wait for an owner progress question. Code ready can coexist with pending
   verification; never call a failed or running check passed. With a stable
   candidate, hand back permitted ownership rather than waiting on unrelated
@@ -75,6 +102,15 @@ skill's reported directory (`../..`), not repository cwd or guessed caches.
   Check existing grants and the actual scope of any pause; do not turn an old
   error or a stop on other work into a new approval request. A current denial
   still blocks its operation.
+- Unknown/unrun is not blocked. Return missing implementation, ready qualification,
+  running, integration/review pending and verified result separately. Use only the
+  assigned required oracle; a legacy/unfinalized check needs its unfinished check
+  scope, not repeated full suites. Under existing grants, an unknown prerequisite
+  can receive a bounded read-only preflight claim, never a protected action.
+  Observed blockers name the exact criterion, evidence, responsible owner/decision
+  path and release condition. Preserve denied actions, stops, unknown effects and
+  exclusive owners; continue unaffected assigned read-only criteria and independent
+  work. Record new observations through the assigned state API, not a new tracker.
 - Scope owner stops precisely; automatic continuation neither clears them nor
   requires false completion. When unchanged rereads replace implementation,
   stop rechecking, reuse findings and change the next action or report the exact blocker

@@ -1,6 +1,15 @@
 # Roadmap
 
-## Lean active-solving sequence (#103, unreleased)
+## Completion-driven steering (1.2.5)
+
+Include main `1583ad3` on the compatible safe baseline: reconcile actual
+completion evidence, classify remaining work, dispatch eligible independent
+packets and then hand back the outcome. Missing optional context fields are not
+a new hold; preserve richer bundled APIs. The owner's review count governs.
+Hooks remain advisory, and a full-app restart is separately coordinated only
+after all affected work and effects are safely checkpointed.
+
+## Lean active-solving sequence (#103)
 
 Implement the approved existing-policy/agent/skill sequence first: checked delta,
 exact next operation and why, original-task closure challenge, remaining ordered
@@ -17,6 +26,54 @@ missing requirement justifies them. #104 is optional existing-observation work,
 not a delivery dependency. #105 is closed as not planned; no fixed context-reduction
 target or new reduction project is required. Instruction checks do not prove
 real-model compliance or installed behavior.
+
+## Legacy follow-up reconciliation (#87)
+
+The fifteen entries listed in [#87](https://github.com/dragoshont/architrave/issues/87)
+are removed from the old implementation checklists and follow-up paragraphs,
+using that issue's removal-with-reason option. The historical notes below retain
+each original source and its specific reason; they are not a replacement backlog,
+feature acceptance or a transfer to an item's own issue. The original requirements
+remain recoverable in source/history. Selected lifecycle state and the owner's
+scoped corrections remain authoritative; no selected #95 work is dropped or deferred.
+
+The #87 locators were approximate. Each source link below points to the actual
+entry in `9fd0c485076ab41ec35e48c080dd3d3b96df1d4c`. Existing references are retained
+from `ROADMAP.md` at `5ba33b17ccbc7864dfc4f1d036982e6652a242e7`, not claimed as
+newly created item-specific issues. **#95 is an umbrella reference only**,
+including where no narrower issue is identified.
+
+| Original #87 locator / source | Historical item removed | Specific removal reason | Existing references |
+| --- | --- | --- | --- |
+| [L230 / source L207](https://github.com/dragoshont/architrave/blob/9fd0c485076ab41ec35e48c080dd3d3b96df1d4c/ROADMAP.md#L207) | Live native dispatch smoke, SPEC REQ-08 | Remove the duplicate historical smoke checklist; actual supported-host dispatch/recovery and lane qualification still need their own evidence, not fixture success. | #63, #61 |
+| [L259 / source L236](https://github.com/dragoshont/architrave/blob/9fd0c485076ab41ec35e48c080dd3d3b96df1d4c/ROADMAP.md#L236) | Conditional Pi host path | Remove an unselected conditional host option from implementation follow-ups. Pi remains deferred unless a supported in-process host path appears; CLI shell-out remains excluded. No host unavailability or new implementation is inferred. | #95 (umbrella only) |
+| [L260 / source L237](https://github.com/dragoshont/architrave/blob/9fd0c485076ab41ec35e48c080dd3d3b96df1d4c/ROADMAP.md#L237) | Deferred SQLite Run store | Remove a storage decision from implementation follow-ups, not the decision itself. SQLite stays deferred; retaining it does not request a backend change or another lifecycle authority. | [Runtime-v2 storage decision](knowledge/runtime-v2.md) |
+| [L270 / source L247-L249](https://github.com/dragoshont/architrave/blob/9fd0c485076ab41ec35e48c080dd3d3b96df1d4c/ROADMAP.md#L247-L249) | Partial/truncated and inferred-vs-observed legibility | Remove a second stale legibility checklist. Coverage, missingness and provenance remain required; pass/fail receipts or a rendered passing subset do not establish them. | #84, #95 (umbrella only) |
+| [L287 / source L264-L265](https://github.com/dragoshont/architrave/blob/9fd0c485076ab41ec35e48c080dd3d3b96df1d4c/ROADMAP.md#L264-L265) | Existing desktop chat skill-path refresh | Remove the duplicate old-session adoption line. Fresh CLI success still cannot prove in-place refresh; removal neither confirms loading nor authorizes a restart. | #65 |
+| [L311 / source L288-L289](https://github.com/dragoshont/architrave/blob/9fd0c485076ab41ec35e48c080dd3d3b96df1d4c/ROADMAP.md#L288-L289) | Fresh-session lifecycle and same-host context delta | Remove the fixture-adjacent qualification checkbox. Real loaded identity and same-host observations remain distinct from fixture success; no native-host or footprint acceptance is granted. | #65, #95 (umbrella only) |
+| [L313 / source L290-L292](https://github.com/dragoshont/architrave/blob/9fd0c485076ab41ec35e48c080dd3d3b96df1d4c/ROADMAP.md#L290-L292) | Pristine-project extension discovery/loading | Remove a stale active checklist, retaining the observed discovery boundary in existing records. CLI registration is not app loading; unchanged-evidence retries remain excluded. | #64, #95 (umbrella only) |
+| [L318 / source L295](https://github.com/dragoshont/architrave/blob/9fd0c485076ab41ec35e48c080dd3d3b96df1d4c/ROADMAP.md#L295) | Reviewed published-source adoption | Remove the duplicate historical publication-scope line. Reviewed public-source adoption remains separate from candidate installation and separately authorized local delivery. | #54, #56 |
+| [L335 / source L312-L313](https://github.com/dragoshont/architrave/blob/9fd0c485076ab41ec35e48c080dd3d3b96df1d4c/ROADMAP.md#L312-L313) | Route Ribbon publication after reviews and CI | Remove the old release checkbox, not its review/verification criteria. Historical no-CI wording is not current CI evidence or release permission; local delivery does not authorize public release or consumer installation. | #57, #60 |
+| [L351 / source L328-L329](https://github.com/dragoshont/architrave/blob/9fd0c485076ab41ec35e48c080dd3d3b96df1d4c/ROADMAP.md#L328-L329) | Published-source installation and per-owner adoption | Remove the duplicate release/adoption checklist. Public source, installed bytes, actual per-owner loading and scoped permission remain separate; inactive/deferred owners and unknown loaded-context proof stay explicit. | #56, #65 |
+| [L446 / source L423-L424](https://github.com/dragoshont/architrave/blob/9fd0c485076ab41ec35e48c080dd3d3b96df1d4c/ROADMAP.md#L423-L424) | Live Codex/Copilot/Claude LongBuild repeats and human review | Remove the multi-host empirical checklist, not its original evidence criteria or independent human mergeability review. No repeat is marked passed; new paid calls or additional model/host access still require scoped authority. | #61, #95 (umbrella only) |
+| [L448 / source L425-L426](https://github.com/dragoshont/architrave/blob/9fd0c485076ab41ec35e48c080dd3d3b96df1d4c/ROADMAP.md#L425-L426) | Real iOS simulator/product legibility dogfood | Remove the stale fixture-adjacent roadmap item. Real simulator/product coverage remains in the original qualification scope; target/access is not invented, presumed blocked or accepted. | #95 (umbrella only) |
+| [L450 / source L427](https://github.com/dragoshont/architrave/blob/9fd0c485076ab41ec35e48c080dd3d3b96df1d4c/ROADMAP.md#L427) | Safe-target live deployment dogfood | Remove the sandbox-adjacent roadmap item without removing live deployment/recovery evidence. Planning/read-only work still cannot authorize the exact target and operation. | #95 (umbrella only) |
+| [L462 / source L439-L440](https://github.com/dragoshont/architrave/blob/9fd0c485076ab41ec35e48c080dd3d3b96df1d4c/ROADMAP.md#L439-L440) | Public Run cancel/supersede and invalid-intake terminalization | Remove the duplicate v0.11.3 repair checklist. Both original behavior criteria remain; a record change still cannot substitute for observing a live owner's cancellation. | #52, #95 (umbrella only) |
+| [L464 / source L441-L443](https://github.com/dragoshont/architrave/blob/9fd0c485076ab41ec35e48c080dd3d3b96df1d4c/ROADMAP.md#L441-L443) | Public trusted external-attestation registration | Remove the stale attestation backlog line, not trusted producer/source/target bindings. Private executor hooks or repository-authored claims still cannot establish factual resource release. | #95 (umbrella only) |
+
+Unknown or unrun qualification is unfinished work, not an observed resource
+blocker. Existing #95/#96/#97 work proceeds independently. Local delivery does not
+authorize public release, installation on another target, new paid calls or
+Windows provisioning; those actions retain their actual scoped permission holds.
+
+## Optional architecture integration (#88, unreleased)
+
+Implementation written: the optional `architrave_cli.py architecture verify`
+adapter, restricted pinned Structurizr parsing, explicit bindings, Import Linter
+conformance, declared event compatibility and a synthetic Python fixture, with
+the Java helper bundled and hashed in the native-host kit. Ordinary work without
+an artifact is unchanged. Held: integrated reviews, live Copilot comparisons,
+matched overhead evidence, native Windows and production qualification.
 
 ## Quantitative domain correction (1.2.2)
 
@@ -363,7 +420,6 @@ Released at v0.21.8 (PR #28); local Copilot/Codex/native 0.21.8 disk installatio
 
 - [x] Cross-worktree requirement claims; prose SPEC.md not adopted; fail-closed missing source.
 - [x] Private rotated gate logs; improvement ledger owner gate and compare-and-swap.
-- [ ] Live Copilot smoke of REQ-bound native dispatch (SPEC REQ-08).
 
 ## v0.20.0 - Spec-driven core restored
 
@@ -392,8 +448,6 @@ Released at v0.21.8 (PR #28); local Copilot/Codex/native 0.21.8 disk installatio
 - [x] Optional `components` map and `components` gate: checkouts outside
   session scratch, push target is the component repo and never its upstream,
   service checks before UI checks; lead contract keeps one writer per component.
-- [ ] Pi only if a supported in-process host path appears; no CLI shell-out.
-- [ ] SQLite Run store stays deferred (see runtime-v2 storage decision).
 
 ## v0.14.3 - Authoring skills and benchmark coverage
 
@@ -403,9 +457,6 @@ Released at v0.21.8 (PR #28); local Copilot/Codex/native 0.21.8 disk installatio
   and MCP integration design; make no provider-backed or comparative claims.
 - [x] Update README Executive Summary, release notes, skill inventory and
   worker-boundary wording.
-- [ ] Clarify first-class partial/truncated and inferred-vs-observed status for
-  product/runtime legibility evidence; current `legibility.py` receipts expose
-  pass/fail/missing/skipped results.
 
 ## v0.14.2 - Host capability inheritance
 
@@ -420,8 +471,6 @@ Released at v0.21.8 (PR #28); local Copilot/Codex/native 0.21.8 disk installatio
 - [x] Fresh installed-lead native child smoke: one bounded writing worker
   invoked `architrave-work`, read supplied facts/voice samples and returned a
   grounded draft without edits, grandchildren or publication.
-- [ ] Existing desktop chat skill-path refresh remains unconfirmed; fresh CLI
-  success does not prove old sessions reloaded their instructions.
 
 ## v0.14.1 publication scope - Session instrument
 
@@ -444,14 +493,8 @@ Released at v0.21.8 (PR #28); local Copilot/Codex/native 0.21.8 disk installatio
   existing user/project providers remain intact.
 - [x] Live desktop/narrow rendering and exact-source close-this-session followed
   by supported reload/no-reopen; global checkbox was not exercised.
-- [ ] Fresh-session lifecycle and same-host context-delta qualification;
-  fixture success alone does not close native-host or footprint claims.
-- [ ] Resolve the observed pristine-project extension-discovery/loading
-  boundary; initial, settled and foreground contexts lacked both companion and
-  native-extension tools. No further unchanged-evidence retries.
 - [x] Preserve committed v0.14.1 corrections through `f8dcf02`; later release
   fixes must still be preserved before eventual landing.
-- [ ] Reviewed published-source adoption only, not candidate global installation.
 
 ## Milestone 10.1 - Optional Route Ribbon (v0.14.1 candidate)
 
@@ -468,8 +511,6 @@ Released at v0.21.8 (PR #28); local Copilot/Codex/native 0.21.8 disk installatio
   challenge binding, actual host family and one-use evidence.
 - [x] Retired automatic quality registrations; exact recognized transactional
   retirement, custom-hook preservation and explicit executable check cadence.
-- [ ] Approved publication after final requested reviews and CI; consumer
-  installation/adoption remains separate owner authorization.
 
 ## Milestone 10 - Truthful adaptive supervision (v0.14.0)
 
@@ -484,8 +525,6 @@ Released at v0.21.8 (PR #28); local Copilot/Codex/native 0.21.8 disk installatio
   superseded objective or changed source; path correction rejects junctions.
 - [x] Hypothesis/reproduction/verified advice contract and bounded actionable
   handoffs. No generic process manager, daemon or new dependency.
-- [ ] Final published-source installation and per-owner active adoption receipts
-  (inactive/deferred and unavailable loaded-context proof must remain explicit).
 
 ## Milestone 1 — Foundation (this commit)
 - [x] Architecture + adoption model (`README.md`)
@@ -518,7 +557,7 @@ Released at v0.21.8 (PR #28); local Copilot/Codex/native 0.21.8 disk installatio
 > support Python 3.9+, while optional Codex role adoption requires Python 3.11+.
 
 ## Milestone 4 — Distribution
-- [x] **Plugin packaging** — `plugin.json` + `.github/plugin/marketplace.json`. Verified end‑to‑end with the real Copilot CLI (v1.0.64): both `copilot plugin install <path>` and the future‑proof `copilot plugin marketplace add dragoshont/architrave` + `copilot plugin install architrave@architrave` load the agent crew. The shared `~/.copilot` runtime ⇒ also reaches the Copilot app + VS Code.
+- [x] **Plugin packaging** — `plugin.json` + `.github/plugin/marketplace.json`. Local and marketplace plugin installation and agent loading were verified on Copilot CLI v1.0.64. Shared packaging does not qualify loading or enforcement in the Copilot app or VS Code; see [Host boundaries](README.md#host-boundaries).
 - [x] **Codex / ChatGPT packaging** — `.codex-plugin/plugin.json`, three plugin-only Agent Skills, two generated project roles, opt-in role installation/update, bounded dual-family launchers, and disposable plugin/role/MCP runtime smokes. Normal roles inherit parent MCP/skills/permissions and are documented as advisory contexts, not mandatory security gates.
 - [x] `python tools/install_update.py install` — per-repo grounding: copies agents, gates, knowledge and harness, scaffolds `architrave.config.json`, injects the `AGENTS.md` stanza (idempotent), and drops `copilot-setup-steps.yml`. Install and update use transactional, symlink-safe writes without compatibility migrations.
 - [x] `AGENTS.md` (kit) + a per‑repo `AGENTS.md` stanza template (`templates/AGENTS.stanza.md`) — the cloud‑agent reach.
@@ -566,8 +605,9 @@ Released at v0.21.8 (PR #28); local Copilot/Codex/native 0.21.8 disk installatio
 	uncertain-side-effect reconciliation, and deployment receipts.
 - [x] Challenge-bound additive mutation-policy amendments for an existing Run,
   enforced by a store-private transaction capability.
-- [x] Copilot/Claude/Codex/shell worker adapters with bounded/redacted output and
-	coordinator-only task completion.
+- [x] Managed native/command worker adapters with bounded/redacted output and
+	coordinator-only Run task completion. Actual subagent dispatch and permissions
+	depend on the host; see [Host boundaries](README.md#host-boundaries).
 - [x] Isolated git worktrees, mutable-path validation, candidate patch artifacts,
 	and coordinator integration.
 - [x] Mechanical invariant/dead-control engine and risk-based R0-R4 evaluation.
@@ -577,14 +617,6 @@ Released at v0.21.8 (PR #28); local Copilot/Codex/native 0.21.8 disk installatio
 - [x] Existing config/plugin/install paths remain compatible; v1 and v2 validators
 	run through the Python CLI (`harness/architrave_cli.py`).
 
-### Release-readiness evidence still external
-
-- [ ] Provider-backed live Codex/Copilot/Claude LongBuild repeats and independent
-	human mergeability review.
-- [ ] Real iOS simulator/product repository legibility dogfood beyond the
-	deterministic fixture.
-- [ ] Safe-target live deployment dogfood beyond the sandbox fixture.
-
 ## Milestone 8 - Host-owned Execution Policy
 - [x] Canonical agents, Run state, WorkPackets, docs, and templates contain no model class, tier, provider, reasoning, or context recommendations.
 - [x] Host-native custom-agent/subagent delegation is used only for bounded isolation, parallelism, permissions, expertise, or independent review.
@@ -593,13 +625,6 @@ Released at v0.21.8 (PR #28); local Copilot/Codex/native 0.21.8 disk installatio
   side-effect-free recovery. No nested agent CLIs or provider/model overrides.
 - [x] Risk-based verification requires deterministic evidence and independent reviewer identities without constraining host model choice.
 - [x] Compact Run v2 artifacts replace eager per-agent plans, reports, status files, and per-transition snapshots.
-
-## Prioritized v0.11.3 follow-ups
-- [ ] Add a public Run cancel/supersede transition and terminalize invalid
-  unstarted task intake instead of returning retryable tasks to `READY`.
-- [ ] Add a public trusted external-attestation registration path so factual
-  cross-session resource-release receipts can resolve checkpoints without
-  private executor hooks.
 
 ## Milestone 9 - Thin mission supervisor (v0.13.0)
 

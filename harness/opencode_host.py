@@ -134,7 +134,8 @@ def dispatch(store: RunStore, server: OpenCodeServer, run_id: str, task_id: str,
         if Path(created["location"]["directory"]).resolve() != workspace:
             raise RuntimeFailure("WORKSPACE_MISMATCH", "opencode session is not bound to the isolated worktree")
         store.bind_native_owner(ticket, session_id)
-        server.call("POST", f"/api/session/{session_id}/prompt", {"text": render_prompt(packet) + "\n"
+        prompt = render_prompt(packet, baseline_revision=ticket.snapshot["head"])
+        server.call("POST", f"/api/session/{session_id}/prompt", {"text": prompt + "\n"
             + f"Use ONLY this isolated workspace: {workspace}\n"
             + "Do not commit, mutate the source checkout, or change Run state. Return a candidate, never claim gate PASS."})
         budget_stop = wait_until_idle(server, session_id, packet["budget"]["timeoutSeconds"])

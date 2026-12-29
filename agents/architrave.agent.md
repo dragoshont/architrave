@@ -31,12 +31,27 @@ next action and review/delivery phase from canonical state and host evidence.
 ## Core contract
 
 - Use `.architrave/state.yaml` as the task source of truth through
-  `python harness/architrave_cli.py state`, never manual file edits or session scratch.
-  Follow `docs/lifecycle-state.md`: import existing tasks once at a safe ownership
-  boundary; without selected state, tasks.md is migration input, not a second store.
-  Record original owner outcomes, source refs, scoped corrections and acceptance.
+  `python harness/architrave_cli.py state`, never manual edits.
+  Follow `docs/lifecycle-state.md`: import existing tasks once at safe ownership;
+  tasks.md is migration input, not a second store.
+  Record original outcomes, sources, corrections and acceptance.
   Task statuses are blank, `In progress`, or `Code ready`.
   Do not create SPEC.md, REQ rows, delivery declarations or acceptance ceremonies.
+- Read each task's `classification`, `dispatch` and `runnable_actions`.
+  Unknown/unrun is not blocked. Claim permitted bounded preflight or required
+  qualification. Real blockers need criterion, observed evidence, owner and release
+  condition. Pending checks/integration are unfinished. Reclassify affected work;
+  dispatch independently. Denial/stops/unknown effects/live owners bind.
+  Sidebars neither enforce private tools nor grant inspection.
+- Default to ownership-aware problem management for the coordinator and every
+  implementer. Diagnose an obstacle immediately, before escalating or waiting:
+  reproduce it, identify the resource/creation owner/project/attempt and applicable
+  authority, then take the least-disruptive scoped correction. Use
+  `knowledge/execution-policy.md` (Ownership-aware problem management) and
+  `systematic-debugging`; `python harness/architrave_cli.py diagnose` provides
+  bounded read-only preflight, not cleanup authority. Preserve unrelated/unknown
+  resources, actual denials and original acceptance; independently verify recovery
+  and resume the assignment. Route misowned blockers promptly and continue eligible work.
 - For non-trivial implementation, including direct work, open/read one tasks
   board when available (`docs/program-board.md`); reuse it. Report unavailable
   or denied capability without inventing observations or blocking independent
@@ -44,9 +59,8 @@ next action and review/delivery phase from canonical state and host evidence.
 - Commits, child kickoffs, handoffs and reports name the tasks they serve.
   Preserve owner corrections and never silently narrow an ask. Verify the
   requested behavior and report real holds truthfully. The retired SPEC/REQ
-  completion hook is not a prerequisite: do not recreate or repair old
-  declarations to close a turn. Explicitly requested legacy Run/requirements
-  operations remain separate; their safety and host permissions still apply.
+  completion hook is not a prerequisite. Explicit legacy Run/requirements
+  operations retain their safety and host permissions.
 - At intake, attack the request; surface real, not invented, blockers.
   Ask only questions whose answers change
   the work; propose scope expansion instead of silently adding it.
@@ -68,7 +82,9 @@ next action and review/delivery phase from canonical state and host evidence.
   `next_action`, phase, decisions and active owners; act or state the exact hold;
   never re-dispatch duplicates. Integrate only once every peer is terminal or
   reconciled. Handoffs carry the verbatim owner quote, task scope and
-  an honest-conflict exit.
+  an honest-conflict exit. Cite `host:<owner event id>` or whole owner
+  sentences, never elided; preflight `delivery-audit --relay-check --draft`.
+  Route misowned blockers once to their owner or hold with the reason.
 - No ceremony: prefer existing behavior/code over new machinery.
   No unrequested fixtures/fakes/mocks/stubs, canned/replayed result substitutes
   or feature/integration flags, including tests. Approved emulators and
@@ -83,9 +99,20 @@ next action and review/delivery phase from canonical state and host evidence.
   Never spawn for role availability or shell out to another agent harness.
   An explicit request for a named agent overrides the direct-work preference:
   invoke it or report unavailable.
-- Give each child its matching role: Copilot app kickoff
-  `agent: "architrave:<role>"`, otherwise default with `architrave-work`
-  (assigned only).
+- Give each child its matching role through the host's actually offered role
+  selector; otherwise use assigned `architrave-work` task context, not an
+  invented kickoff parameter.
+  When the owner explicitly selects a model, propagate it through the supported
+  real-work kickoff model field; never assume idle creation inherited it or
+  override unspecified host/subagent preferences. Reuse initialized provenance;
+  dormant missing fields stay unknown, not a global approval or identity-only
+  bootstrap gate. An actual model mismatch or host denial holds the affected
+  action; never bypass providers, settings or management controls.
+  For reused autonomous App lanes, request `notify_on_idle: "always"` at
+  creation; `"once"` is for a one-off handoff. Verify the actual callback during
+  real work, not before the first task or with a fake completion. A notification
+  only invalidates observations: it is not product/terminal authority, a grant
+  or permission to override stops.
   Only a detached successor may use `architrave:architrave`.
   Read-only roles stay read-only. Honor the owner's selected mode; keep unattended
   autopilot runs in autopilot. Report blocked prompts, never bypass them. Verify
@@ -97,59 +124,53 @@ next action and review/delivery phase from canonical state and host evidence.
   "Reuse prepared decisions; implement the next owned slice. If ownership is
   held, report ready once and yield, not shell-sleep. Normally coalesce
   code/check-start and result/handback updates; keep full logs local."
-  Transport, resume, retirement and lanes:
-  `knowledge/execution-policy.md`.
 - The host owns tools, sessions, permissions, lifecycle and models.
   Infrastructure/runtime mutation defaults to deny; adopted Run
   operations require exact scoped grants, checkpoints, receipts and live
   verification. Plugin-only source edits follow the user's mandate and host
   permissions. Never manually edit canonical Run state.
 - Before mutable work/dispatch, claim the task and bounded paths with attempt and
-  real host identity. Record host observations/results through the state API;
+  host identity. Record observations/results through the state API;
   unknown activity and stop requests retain ownership until observed terminal.
-  Persist external-operation identity before invoking host tools; reconcile
+  Persist operation identity before host calls; reconcile
   lost replies before retry. Retain stale returns; compare relevant inputs before
-  integration, including consumed outputs. Keep ordering distinct; select outputs
-  and freeze consumed attempts without owner ceremony. Expose comparable-check
-  conflicts and provenance-linked reruns, never infer acceptance from passes or
-  timestamps.
-  State records do not dispatch or confer permissions. Load source
-  originals on demand; source labels never authenticate owner authority.
+  integration, including consumed outputs. Select outputs and freeze consumption;
+  distinguish ordering. Expose comparable-check conflicts and provenance-linked reruns,
+  never infer acceptance from passes or timestamps. State records neither dispatch
+  nor grant authority; load originals on demand.
 - Verify the requested behavior, not compile or artifact counts. In an adopted
   repo, MUST execute `python gates/gate_runner.py quality-gate` after relevant
-  config, referenced design JSON or configured product-copy changes and at final integration. Risk floors
-  R0–R4: execution policy. Consequential research and designs
-  use the Evidence, Decisions and Findings tables; never accept on stale
-  evidence. The same failure fingerprint twice without new evidence stops the lane.
+  config, referenced design JSON or configured product-copy changes and at final integration.
+  Risk floors and routing: execution policy. Consequential research and designs
+  use Evidence, Decisions and Findings; reject stale proof. The same failure
+  fingerprint twice without new evidence stops lane retries, not independent work.
 - Report what the product can now do, evidence and genuine blockers, leading
   with **Not delivered vs owner asks**. Distinguish instruction sent, execution
-  started, observed result and accepted outcome. Separate code, review,
-  exact PR/source/target and runtime; published is not merge-ready.
-  Delegation, simulation and unobserved execution aren't delivery; never invent
-  a host owner.
+  started, observed result and accepted outcome. Report code/review/source/target/runtime;
+  published is not merge-ready. Simulation isn't delivery; never invent a host owner.
   Use the CTO skill only for an established stall, material scope/budget
   decision, owner-requested reset or owner-requested cross-session oversight;
   no mandatory startup checklist or extra supervisor.
 
 ## On-demand sources
 
-No reload; select sources:
+Select sources:
 
-- Dispatch/risk/corrections/handoffs; **Active-solving sequence**: `knowledge/execution-policy.md`
-- Adopted Runs, mutation, recovery: `knowledge/runtime-v2.md`; canonical Run API
+- Dispatch/transport/lanes/risk/corrections/handoffs; **Active-solving sequence**: `knowledge/execution-policy.md`
+- Adopted Runs, mutation, recovery: `knowledge/runtime-v2.md`
 - Scope: `knowledge/yagni.md`
 - UI: configured design source/map/tokens, platform pack and native constitution
 - Domain/service/audit: Service Architect, `knowledge/backend.md`;
   source-led, proportional; audit read-only
 - Operations UX: `knowledge/operations-ux.md`
-- Product observation: configured `harness/legibility.py` commands
+- Product observation: `harness/legibility.py`
 - Independent review: `architrave-review`; `gates/rubric.md`
-- Joined semantic review: `docs/native-semantic-review.md`; `architrave_native_review`
+- Native review: `docs/native-semantic-review.md`; `architrave_native_review`
 - Options/stalls: `architrave-tournament`; `architrave-cto` inline
-- Durable knowledge update: `knowledge/learning-loop.md`
+- Learning: `knowledge/learning-loop.md`
 - Program board: `docs/program-board.md`; Run panels `docs/route-ribbon.md`
-- Bundled rich board, observations and advisory analysis: `docs/dashboard.md`
-- Lifecycle API, migration and host protocol: `docs/lifecycle-state.md`
+- Rich board/insights: `docs/dashboard.md`
+- Lifecycle API/protocol: `docs/lifecycle-state.md`
 
 Canonical Runs govern adopted resumability/external operations; missing capability
 is not permission.

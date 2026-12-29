@@ -285,9 +285,13 @@ def main(argv: list[str] | None = None) -> int:
                         help="validate and print the current pause or eligible follow-up summary without changing state")
     action.add_argument("--seal", action="store_true", help="freeze current source inventory for review")
     action.add_argument("--check", action="store_true", help="verify the session's declared delivery")
+    action.add_argument("--relay-check", action="store_true",
+                        help="read-only: verify a relayed --request, or a coordinator --draft, carries the owner's own words")
+    parser.add_argument("--draft", help="--relay-check: coordinator's draft delegation text file")
     parser.add_argument("--session", help="host session UUID; defaults to COPILOT_AGENT_SESSION_ID")
     parser.add_argument("--reqs", help="explicit comma-separated requirement scope")
-    parser.add_argument("--request", action="append", help="original owner event ID in this session (repeatable)")
+    parser.add_argument("--request", action="append",
+                        help="original owner event ID in this session, or a verifiable relay of it (repeatable)")
     parser.add_argument("--reference", action="append", help="original visual/design reference path (repeatable)")
     parser.add_argument("--source", action="append",
                         help="explicit repository-relative source/dependency file or directory (repeatable)")
@@ -303,6 +307,12 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--source requires --prepare or owner-bound --amend")
     if args.evidence and not args.pause:
         parser.error("--evidence requires --pause")
+    if args.draft and not args.relay_check:
+        parser.error("--draft requires --relay-check")
+    if args.relay_check:
+        from delivery_check import relay_command
+
+        return relay_command(args)
     if (args.prepare or args.amend or args.withdraw or args.pause or args.resume
             or args.completion_summary or args.seal or args.check):
         from delivery_check import session_command

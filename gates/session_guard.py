@@ -16,6 +16,9 @@ import tempfile
 import time
 from uuid import UUID
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "harness"))
+from problem_management import diagnose_tool_result, diagnostic_context
+
 
 def bootstrap_context() -> str:
     root = Path(__file__).resolve().parents[1]
@@ -25,14 +28,15 @@ def bootstrap_context() -> str:
         f"read `{root / 'agents' / 'architrave.agent.md'}` once. "
         "One case: acceptance/design, focused checks, authorized commit; hold consequential choices. "
         "Code ready=written implementation; qualification/permission holds bind. "
-        "All code ready, two independent final reviews by default; accepted corrections to fresh implementers before authorized deployment. "
+        "All code ready, two independent final reviews by default (owner count overrides); accepted corrections to fresh implementers before authorized deployment. "
         "Restore case/phase; use architrave_cli.py state, docs/lifecycle-state.md; import tasks.md once. "
         "Selected state alone; no SPEC/declarations. Read tasks board; no approval gate; trivial/read-only exempt, workers reuse parent scope. "
         "Before yield on child return: notification invalidates, not terminal/permission proof. "
         "Validate exact attempt/source/inputs/terminal/effects through current state/host; reconcile unknown receipts/owners/reservations. "
         "Reclassify; immediately claim/dispatch all eligible independent work to capacity, including corrections/review/functional verification/integration. "
         "Then outcome/next-packet binding or exact holds; no status-only yield. Half-hour check-in=safety net. "
-        "Challenge invented dependencies/idle gaps; preserve refusals/stops/permissions/mode; no duplicate effects."
+        "Challenge invented dependencies/idle gaps; preserve refusals/stops/permissions/mode; no duplicate effects. "
+        "Ownership-aware problem management: diagnose obstacles immediately; pending tests/unknown inspection remain runnable."
     )
 
 
@@ -144,14 +148,14 @@ def _loop_state(path: Path) -> dict:
 
 
 def post_tool_use(payload: dict[str, object]) -> dict[str, str]:
-    """Nudge repeated reads or standalone waits without denying or rewriting tools."""
+    """Diagnose reported obstacles first; nudge loops without denying or rewriting tools."""
     try:
         tool = _field(payload, "toolName", "tool_name")
         if not isinstance(tool, str):
             raise ValueError("Missing tool identity")
         tool = tool.rsplit(".", 1)[-1]
         tool = {"Read": "view", "Grep": "grep", "Glob": "glob",
-                "WebFetch": "web_fetch", "WebSearch": "web_search"}.get(tool, tool)
+                "WebFetch": "web_fetch", "WebSearch": "web_search", "Bash": "bash"}.get(tool, tool)
         if tool not in READ_TOOLS | SHELL_TOOLS:
             return {}
         tool = {"read_file": "view", "rg": "grep"}.get(tool, tool)
@@ -159,9 +163,15 @@ def post_tool_use(payload: dict[str, object]) -> dict[str, str]:
         if not isinstance(result, dict):
             raise ValueError("Missing read result")
         kind = _field(result, "resultType", "result_type")
-        if kind == "failure":
-            return {}
+        exit_code = _field(result, "exitCode", "exit_code")
+        failed = (kind == "failure" or tool in SHELL_TOOLS
+                  and type(exit_code) is int and exit_code != 0)
         text = _field(result, "textResultForLlm", "text_result_for_llm")
+        if isinstance(text, str) or failed:
+            diagnosis = diagnose_tool_result(tool, kind if isinstance(kind, str) else "unknown",
+                                             text if isinstance(text, str) else "", exit_code=exit_code)
+            if diagnosis:
+                return {"additionalContext": diagnostic_context(diagnosis)}
         if kind != "success" or not isinstance(text, str):
             raise ValueError("Invalid successful read result")
         arguments = _field(payload, "toolArgs", "tool_input")

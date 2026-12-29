@@ -24,9 +24,7 @@ BEGIN = "<!-- architrave:begin -->"
 END = "<!-- architrave:end -->"
 KNOWLEDGE_AGENTS = (
     "architrave",
-    "cto",
     "adversarial-judge",
-    "tournament-analyst",
     "product-research",
     "runtime-observer",
 )
@@ -228,8 +226,39 @@ def _replace_private_bytes(content: bytes, destination: Path, label: str) -> Non
             pass
 
 
-def install_native_host(kit: Path) -> int:
-    """Explicit user-scope install; repository adoption never grants host capability."""
+def install_native_host(kit: Path, *, session_dir: Path | None = None) -> int:
+    """Explicit user install or bounded session staging; neither grants host capability."""
+    label = "native-host-stage" if session_dir is not None else "native-host-install"
+    if session_dir is not None:
+        if (not session_dir.is_absolute() or session_dir.parent.name != "session-state"
+                or not re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", session_dir.name)
+                or not session_dir.is_dir() or session_dir.resolve() != session_dir
+                or session_dir == kit.resolve() or kit.resolve() in session_dir.parents):
+            raise InstallerError(f"{label}: expected an existing exact session-state directory", 2)
+        info = session_dir.lstat()
+        if not _is_real_dir(info) or os.name != "nt" and info.st_uid != os.getuid():
+            raise InstallerError(f"{label}: session directory is unavailable or unsafe", 2)
+        active = session_dir / "extensions" / "architrave-native"
+        if active.is_symlink():
+            raise InstallerError(f"{label}: native extension destination is unsafe", 2)
+        if active.exists():
+            if not active.is_dir():
+                raise InstallerError(f"{label}: native extension destination is unsafe", 2)
+            if any(path.name not in {"runtime", "installation.json", "extension.mjs"} for path in active.iterdir()):
+                raise InstallerError(f"{label}: native extension destination contains unmanaged files", 2)
+            manifest_path, entry = active / "installation.json", active / "extension.mjs"
+            if any(active.iterdir()):
+                require_source_file(manifest_path, label)
+                require_source_file(entry, label)
+                try:
+                    previous = json.loads(manifest_path.read_text(encoding="utf-8"))
+                except (ValueError, OSError) as exc:
+                    raise InstallerError(f"{label}: existing staged manifest is invalid", 2) from exc
+                if (not isinstance(previous, dict) or previous.get("schema") != "architrave.native-installation.v1"
+                        or previous.get("extensionSha256") != sha256_file(entry)
+                        or not isinstance(previous.get("root"), str)
+                        or Path(previous["root"]).parent != active / "runtime"):
+                    raise InstallerError(f"{label}: existing native extension is not an intact session staging", 2)
     if sys.version_info < (3, 9):
         raise InstallerError("native-host-install requires Python 3.9+", 2)
     extension = kit / "extensions" / "architrave-native" / "bridge.mjs"
@@ -239,6 +268,12 @@ def install_native_host(kit: Path) -> int:
                      "harness/platform_launch.py", "gates/gate_runner.py"):
         require_source_file(kit / relative, "native-host-install")
     files = [(source, source.relative_to(kit).as_posix()) for source in sorted((kit / "harness").glob("*.py"))]
+    pool = kit / "extensions" / "architrave-native" / "pool_replenishment.mjs"
+    require_source_file(pool, "native-host-install")
+    files.append((pool, "extensions/architrave-native/pool_replenishment.mjs"))
+    if (kit / "harness" / "architecture_adapter.py").exists():
+        # The optional architecture command source-launches this helper beside the adapter.
+        files.append((kit / "harness" / "StructurizrIndex.java", "harness/StructurizrIndex.java"))
     files.extend((kit / "gates" / name, f"gates/{name}") for name in
                  ("gate_runner.py", "delivery_audit.py", "delivery_check.py"))
     for source, _ in files:
@@ -247,22 +282,31 @@ def install_native_host(kit: Path) -> int:
     for source, relative in files:
         digest.update(relative.encode("utf-8"))
         digest.update(source.read_bytes())
-    state_root = trusted_user_state_root()
-    _ensure_private_directory(state_root, "native-host-install")
-    _ensure_private_directory(state_root / "native-host", "native-host-install")
-    root = state_root / "native-host" / digest.hexdigest()
+    if session_dir is None:
+        state_root = trusted_user_state_root()
+        _ensure_private_directory(state_root, "native-host-install")
+        _ensure_private_directory(state_root / "native-host", "native-host-install")
+        root = state_root / "native-host" / digest.hexdigest()
+    else:
+        _ensure_private_directory(session_dir / "extensions", label)
+        _ensure_private_directory(active, label)
+        _ensure_private_directory(active / "runtime", label)
+        root = active / "runtime" / digest.hexdigest()
     _ensure_private_directory(root, "native-host-install")
+    _ensure_private_directory(root / "extensions", "native-host-install")
+    _ensure_private_directory(root / "extensions" / "architrave-native", "native-host-install")
     installed_files = {}
     for source, relative in files:
         destination = root / relative
         _replace_private_bytes(source.read_bytes(), destination, "native-host-install")
         installed_files[str(destination)] = sha256_file(destination)
     python = Path(sys.executable).resolve()
-    copilot = state_root.parent / ".copilot"
-    _ensure_private_directory(copilot, "native-host-install")
-    _ensure_private_directory(copilot / "extensions", "native-host-install")
-    active = copilot / "extensions" / "architrave-native"
-    _ensure_private_directory(active, "native-host-install")
+    if session_dir is None:
+        copilot = state_root.parent / ".copilot"
+        _ensure_private_directory(copilot, "native-host-install")
+        _ensure_private_directory(copilot / "extensions", "native-host-install")
+        active = copilot / "extensions" / "architrave-native"
+        _ensure_private_directory(active, "native-host-install")
     content = extension.read_bytes()
     manifest = {
         "schema": "architrave.native-installation.v1", "version": plugin_version(kit, "native-host-install"),
@@ -271,7 +315,8 @@ def install_native_host(kit: Path) -> int:
     }
     _atomic_private_json(active / "installation.json", manifest)
     _replace_private_bytes(content, active / "extension.mjs", "native-host-install")
-    print(json.dumps({"status": "installed", "extension": str(active), **manifest}, indent=2))
+    print(json.dumps({"status": "staged" if session_dir is not None else "installed",
+                     "extension": str(active), **manifest}, indent=2))
     print("Reload supported host extensions. Older hosts without tasks RPC fail early; there is no agent CLI fallback.",
           file=sys.stderr)
     return 0
@@ -1370,7 +1415,7 @@ def copy_shared_assets(managed: ManagedRoot, kit: Path) -> None:
         managed.ensure_dir(PurePosixPath(relative).parent.as_posix())
         managed.replace_file(kit / relative, relative)
     print("  ok adopted agent and delivery guidance")
-    print("  native agent workers require one user-scope setup: python <kit>/tools/install_update.py native-host-install")
+    print("  optional joined Copilot Run bridge (supported hosts only): python <kit>/tools/install_update.py native-host-install")
 
 
 def update_gitignore(managed: ManagedRoot) -> None:
@@ -1648,6 +1693,8 @@ def parser() -> argparse.ArgumentParser:
     executor.add_argument("--reconcile-outcome", choices=("applied-closed", "closed-unknown"))
     executor.add_argument("--reconcile-process-id", type=int)
     subcommands.add_parser("native-host-install", help="install the minimal joined Copilot host extension and pinned Python bridge")
+    native_stage = subcommands.add_parser("native-host-stage", help="stage a pinned native entry only inside an existing session-state directory; no user-profile install")
+    native_stage.add_argument("session_dir", help="exact existing absolute session-state/<uuid> directory; not an SDK identity grant")
     canvas = subcommands.add_parser("canvas-install", help="opt-in install/refresh of the single-file Copilot Route Ribbon")
     canvas.add_argument("target")
     companion = subcommands.add_parser("companion-install", help="explicit one-file user companion adoption; default-on in future supported sessions")
@@ -1735,6 +1782,8 @@ def main(argv: list[str] | None = None) -> int:
             return update(args, kit)
         if args.command == "native-host-install":
             return install_native_host(kit)
+        if args.command == "native-host-stage":
+            return install_native_host(kit, session_dir=Path(args.session_dir))
         if args.command == "canvas-install":
             return install_canvas(kit, Path(args.target))
         if args.command == "companion-install":

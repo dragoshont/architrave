@@ -4,6 +4,7 @@
     {
       "id": "copilot-architrave",
       "runner": "copilot",
+      "profile": "non-governance",
       "agent": "architrave:architrave",
       "customInstructions": true,
       "allowAll": true,

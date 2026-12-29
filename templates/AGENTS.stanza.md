@@ -9,7 +9,8 @@ Read-only questions and trivial edits need no board or sidebar.
 
 Development loop: one case, acceptance/design, focused checks, authorized commit;
 inspect facts and hold consequential unresolved choices for a scoped decision; all code
-ready, then two independent reviews; fix findings via task corrections before
+ready, then two independent reviews by default unless the owner specifies otherwise;
+fix findings via task corrections before
 authorized deployment; restore case/phase after interruptions.
 
 Use `python harness/architrave_cli.py state` (`docs/lifecycle-state.md`):
@@ -41,3 +42,13 @@ source-backed meaning before contracts, proportional modeling, audit read-only.
 Host permissions and scoped grants/holds remain binding; infrastructure/runtime
 mutation defaults to deny. Preserve secrets and uncertain-side-effect recovery.
 Hooks are advisory, not SPEC completion gates.
+Default to ownership-aware problem management for coordinator and implementers:
+diagnose the exact obstacle immediately, before escalating; identify real creation
+owner/project/attempt and existing authority. Follow execution policy and
+`systematic-debugging`; `architrave_cli.py diagnose` is read-only preflight, not
+cleanup authority. Revalidate identity before scoped cleanup of known owned
+disposable resources or a contract-permitted free alternative. Never stop/delete
+unrelated or unknown resources. Reconcile prior effects, independently verify
+recovery and resume original acceptance. Pending tests and unknown inspection are
+runnable permitted preflight; preserve actual denials/stops, route misowned
+blockers promptly and continue eligible work.

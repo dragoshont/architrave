@@ -16,6 +16,7 @@ import fnmatch
 import hashlib
 import hmac
 import json
+import math
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -73,6 +74,14 @@ EXTERNAL_TYPES = {
 }
 EVENT_TYPE_RE = re.compile(r"^[a-z][a-z0-9_.-]+$")
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+REVIEW_CHARGES = {
+    "intent": "Review charge: INTENT. Judge whether the implementation fulfils the stated objective and acceptance "
+              "criteria as the owner intended, including scope omissions and contradicted guidance.",
+    "control": "Review charge: CONTROL. Judge correctness and safety: failure modes, boundaries, ownership and "
+               "recovery under uncertainty, regressions and claims that lack observed evidence.",
+}
+ROUTED_FINGERPRINT_RE = re.compile(r"[0-9a-f]{64}")
+ROUTED_ACK_RE = re.compile(r"^ARCHITRAVE-ROUTED ([0-9a-f]{64}) (resolved|declined)\b")
 SENSITIVE_KEY_RE = re.compile(
     r"(?:authorization|cookie|password|passwd|secret|token|api[_-]?key|private[_-]?key|session)",
     re.IGNORECASE,
@@ -2851,6 +2860,10 @@ class RunStore:
             existing_ids = {existing["id"] for existing in state["tasks"]}
             if not set(dependencies).issubset(existing_ids):
                 raise RuntimeFailure("INVALID_TASK", "task dependencies must already exist")
+            backoff_seconds = task.get("backoffSeconds", 0)
+            if (isinstance(backoff_seconds, bool) or not isinstance(backoff_seconds, (int, float))
+                    or not math.isfinite(backoff_seconds) or backoff_seconds < 0):
+                raise RuntimeFailure("INVALID_TASK", "backoffSeconds must be a finite number of seconds >= 0")
             superseded_dependencies = [
                 dependency
                 for dependency in dependencies
@@ -3411,8 +3424,71 @@ class RunStore:
             raise RuntimeFailure("BUDGET_100", "Run budget is exhausted; no new worker dispatches", details=budget)
         self._assert_primary_admission(state, task, events)
 
+    def _retry_evidence_changed(
+        self, state: dict[str, Any], task: dict[str, Any], events: Sequence[dict[str, Any]],
+    ) -> bool:
+        loop = task.get("loop")
+        if loop:
+            return loop["evidence"] != retry_evidence_digest(state, task, self.repository)
+        last_start = max((event["sequence"] for event in events
+                          if event["type"] == "task.started" and event.get("taskId") == task["id"]), default=0)
+        return any(
+            event["sequence"] > last_start and (
+                event["type"] == "external.wait_resolved" and event["payload"].get("resumeTask") == task["id"]
+                or event["type"] == "mutation.reconciled" and event.get("taskId") == task["id"]
+                and event["payload"].get("result") == "not-applied"
+            )
+            for event in events
+        )
+
+    def _admission_checks(
+        self, state: dict[str, Any], task: dict[str, Any], events: Sequence[dict[str, Any]], *,
+        baseline: Callable[[], None], target: Callable[[], None], retry_hypothesis: str | None = None,
+        retry_evidence: Sequence[str] = (), confirmed: bool = False, preparing_workspace: bool = False,
+    ) -> None:
+        """The one ordered list of task-start refusals (#49).
+
+        start_task's transaction and the read-only status mirror both call this, so a new refusal code cannot
+        miss the mirror. It never changes state; callers own every mutation. Only the baseline and target
+        observations differ: the mirror cannot run the trusted target executor and reports that conservatively.
+        """
+        baseline()
+        if state["status"] in {"COMPLETED", "FAILED", "CANCELLED"}:
+            raise RuntimeFailure("RUN_TERMINAL", "cannot start a task on a terminal Run")
+        if state["status"] == "PAUSED":
+            raise RuntimeFailure("RUN_PAUSED", "cannot start a task while the Run is paused; call resume() explicitly first")
+        self._assert_task_start_context(state, task, events)
+        if feasibility_status(state, task):
+            effective_work_budget(state, task)
+        loop = task.get("loop")
+        if loop and loop.get("stopped"):
+            raise RuntimeFailure("REPEATED_FAILURE", "same failure twice without new evidence; this lane is stopped")
+        if task["attempts"]:
+            if retry_evidence:
+                require_evidence_refs(state, retry_evidence, allowed={"artifact", "gate"})
+            hypothesis_changed = bool(retry_hypothesis and retry_hypothesis.strip()
+                                      and retry_hypothesis.strip() != (loop or {}).get("hypothesis"))
+            if not hypothesis_changed and not self._retry_evidence_changed(state, task, events):
+                raise RuntimeFailure("RETRY_REASON_REQUIRED", "a retry needs a new hypothesis or registered evidence",
+                                     details={"retryNotBefore": task.get("retryNotBefore"),
+                                              "attempts": task["attempts"],
+                                              "maxAttempts": task["retryPolicy"]["maxAttempts"]})
+        if task.get("objectiveVersion", state["objective"]["version"]) != state["objective"]["version"]:
+            raise RuntimeFailure("OBJECTIVE_SUPERSEDED", "task belongs to a superseded objective")
+        if task.get("lane", "product") not in {item["id"] for item in state["lanes"]["active"]}:
+            raise RuntimeFailure("LANE_DEFERRED", "task lane is not active")
+        if task["status"] != "READY":
+            raise RuntimeFailure("TASK_NOT_READY", f"task {task['id']} is {task['status']}")
+        if not dependencies_completed(state, task):
+            raise RuntimeFailure("DEPENDENCY_NOT_READY", "task dependencies are not completed or skipped")
+        if task_has_pending_checkpoint(state, task["id"]):
+            raise RuntimeFailure("EXTERNAL_CHECKPOINT_PENDING", "task still has an unresolved external checkpoint")
+        target()
+        self._assert_task_resources(state, task, confirmed=confirmed, preparing_workspace=preparing_workspace)
+
     def _assert_task_resources(
         self, state: dict[str, Any], task: dict[str, Any], *, confirmed: bool = False,
+        preparing_workspace: bool = False,
     ) -> None:
         if task["attempts"] >= task["retryPolicy"]["maxAttempts"]:
             raise RuntimeFailure("RETRY_EXHAUSTED", f"task {task['id']} exhausted its retry policy")
@@ -3426,7 +3502,7 @@ class RunStore:
             raise RuntimeFailure("PARALLELISM_EXCEEDED", f"configured workers.maxParallel={max_parallel} concurrent task limit reached")
         if task["mutablePaths"]:
             mutating = [other for other in running if other["mutablePaths"]]
-            if mutating and not task.get("workspace"):
+            if mutating and not task.get("workspace") and not preparing_workspace:
                 raise RuntimeFailure("WORKSPACE_ISOLATION_REQUIRED", "concurrent mutating tasks require isolated assigned workspaces")
             conflicting = [other["id"] for other in mutating
                            if mutable_scopes_overlap(task["mutablePaths"], other["mutablePaths"])]
@@ -3444,6 +3520,20 @@ class RunStore:
         if task["sideEffect"] is not None:
             require_mutation_allowed(state, task["sideEffect"]["target"], task["sideEffect"]["operation"], confirmed=confirmed)
 
+    def native_dispatch_readiness(self, state: dict[str, Any], task: dict[str, Any],
+                                  events: Sequence[dict[str, Any]]) -> None:
+        """Read-only native preflight; preparation and locked start still recheck actual authority."""
+        if task["workerProfile"] not in {"native", "copilot", "claude", "codex"}:
+            raise RuntimeFailure("NATIVE_PROFILE_REQUIRED", "task is not a native agent WorkPacket")
+        if task["sideEffect"] is not None:
+            raise RuntimeFailure("NATIVE_SIDE_EFFECT_DENIED", "native candidates cannot execute registered side effects")
+        if task["workPacket"].get("execution"):
+            raise RuntimeFailure("NATIVE_EXECUTION_DENIED", "agent WorkPackets cannot carry shell execution recipes")
+        if TARGET_OPERATIONS.intersection(task.get("operations") or []):
+            raise RuntimeFailure("TARGET_IDENTITY_REQUIRED", "target identity needs the trusted executor")
+        self._admission_checks(state, task, events, baseline=lambda: self._assert_repository_baseline(state),
+                               target=lambda: None, preparing_workspace=True)
+
     def start_task(
         self,
         run_id: str,
@@ -3456,8 +3546,13 @@ class RunStore:
         retry_hypothesis: str | None = None,
         retry_evidence: Sequence[str] = (),
         _native_owner: str | None = None,
+        _routed_blocker: str | None = None,
     ) -> dict[str, Any]:
         require_id(worker_id, "worker id")
+        if _routed_blocker is not None and (
+                _native_owner is None or not isinstance(_routed_blocker, str)
+                or not ROUTED_FINGERPRINT_RE.fullmatch(_routed_blocker)):
+            raise RuntimeFailure("ROUTE_INVALID", "a routed correction needs a native owner and an exact fingerprint")
         preflight_revision: int | None = None
         preflight_observation: dict[str, Any] | None = None
         snapshot = self.load(run_id)
@@ -3517,87 +3612,58 @@ class RunStore:
             preflight_observation = result["observation"]
 
         def mutate(state: dict[str, Any]) -> dict[str, Any]:
-            self._assert_repository_baseline(state)
-            if state["status"] in {"COMPLETED", "FAILED", "CANCELLED"}:
-                raise RuntimeFailure("RUN_TERMINAL", "cannot start a task on a terminal Run")
-            if state["status"] == "PAUSED":
-                raise RuntimeFailure(
-                    "RUN_PAUSED",
-                    "cannot start a task while the Run is paused; call resume() explicitly first",
-                )
             task = find_task(state, task_id)
-            self._assert_task_start_context(state, task, self._read_events(self.run_dir(run_id)))
+
+            def target() -> None:
+                if TARGET_OPERATIONS.intersection(task.get("operations") or []):
+                    if preflight_revision != state["revision"] or preflight_observation is None:
+                        raise RuntimeFailure("TARGET_IDENTITY_STALE", "target observation became stale before task start")
+                    identity = state.get("targetIdentity")
+                    if not identity or identity.get("status") != "VERIFIED":
+                        raise RuntimeFailure("TARGET_IDENTITY_REQUIRED", "launch/test/install requires verified target identity")
+                    if identity.get("taskId") != task["id"]:
+                        raise RuntimeFailure("TARGET_IDENTITY_REQUIRED", "verified target identity belongs to another task")
+                    if identity.get("verifiedRevision") != state["revision"]:
+                        raise RuntimeFailure("TARGET_IDENTITY_STALE", "verified target identity is stale after an intervening Run transition")
+                    expected_identity = task.get("targetIdentity") or {}
+                    mismatches = {
+                        key: {"expected": value, "actual": identity["observed"].get(key)}
+                        for key, value in expected_identity.items()
+                        if identity["observed"].get(key) != value
+                    }
+                    if mismatches:
+                        raise RuntimeFailure("TARGET_IDENTITY_MISMATCH", "task target does not match verified identity", details=mismatches)
+                    artifact_path_value = identity.get("artifactPath")
+                    if identity.get("transport") == "local" and artifact_path_value:
+                        artifact_path = Path(str(artifact_path_value))
+                        try:
+                            artifact_info = artifact_path.lstat()
+                        except OSError as exc:
+                            raise RuntimeFailure("TARGET_IDENTITY_STALE", "verified target artifact is unavailable") from exc
+                        if (
+                            not artifact_path.is_absolute()
+                            or not stat.S_ISREG(artifact_info.st_mode)
+                            or artifact_path.is_symlink()
+                            or _is_reparse_point(artifact_info)
+                            or sha256_file(artifact_path) != expected_identity.get("sha256")
+                        ):
+                            raise RuntimeFailure("TARGET_IDENTITY_STALE", "verified target artifact changed after attestation")
+
+            self._admission_checks(
+                state, task, self._read_events(self.run_dir(run_id)),
+                baseline=lambda: self._assert_repository_baseline(state), target=target,
+                retry_hypothesis=retry_hypothesis, retry_evidence=retry_evidence, confirmed=confirmed,
+            )
             reset = feasibility_status(state, task)
-            if reset:
-                effective_work_budget(state, task)
-            loop = task.get("loop")
-            if loop and loop.get("stopped"):
-                raise RuntimeFailure("REPEATED_FAILURE", "same failure twice without new evidence; this lane is stopped")
             if task["attempts"]:
-                if retry_evidence:
-                    require_evidence_refs(state, retry_evidence, allowed={"artifact", "gate"})
-                evidence_changed = loop and loop["evidence"] != retry_evidence_digest(state, task, self.repository)
-                if loop is None:
-                    history = self._read_events(self.run_dir(run_id))
-                    last_start = max((event["sequence"] for event in history
-                                      if event["type"] == "task.started" and event.get("taskId") == task_id), default=0)
-                    evidence_changed = any(
-                        event["sequence"] > last_start and (
-                            event["type"] == "external.wait_resolved"
-                            and event["payload"].get("resumeTask") == task_id
-                            or event["type"] == "mutation.reconciled"
-                            and event.get("taskId") == task_id
-                            and event["payload"].get("result") == "not-applied"
-                        )
-                        for event in history
-                    )
-                hypothesis_changed = bool(retry_hypothesis and retry_hypothesis.strip()
-                                          and retry_hypothesis.strip() != (loop or {}).get("hypothesis"))
-                if not evidence_changed and not hypothesis_changed:
-                    raise RuntimeFailure("RETRY_REASON_REQUIRED", "a retry needs a new hypothesis or registered evidence")
                 task["retryHypothesis"] = retry_hypothesis.strip() if retry_hypothesis else None
-            if task.get("objectiveVersion", state["objective"]["version"]) != state["objective"]["version"]:
-                raise RuntimeFailure("OBJECTIVE_SUPERSEDED", "task belongs to a superseded objective")
-            if task.get("lane", "product") not in {item["id"] for item in state["lanes"]["active"]}:
-                raise RuntimeFailure("LANE_DEFERRED", "task lane is not active")
-            if task["status"] != "READY":
-                raise RuntimeFailure("TASK_NOT_READY", f"task {task_id} is {task['status']}")
-            if task_has_pending_checkpoint(state, task_id):
-                raise RuntimeFailure("EXTERNAL_CHECKPOINT_PENDING", "task still has an unresolved external checkpoint")
-            if TARGET_OPERATIONS.intersection(task.get("operations") or []):
-                if preflight_revision != state["revision"] or preflight_observation is None:
-                    raise RuntimeFailure("TARGET_IDENTITY_STALE", "target observation became stale before task start")
-                identity = state.get("targetIdentity")
-                if not identity or identity.get("status") != "VERIFIED":
-                    raise RuntimeFailure("TARGET_IDENTITY_REQUIRED", "launch/test/install requires verified target identity")
-                if identity.get("taskId") != task["id"]:
-                    raise RuntimeFailure("TARGET_IDENTITY_REQUIRED", "verified target identity belongs to another task")
-                if identity.get("verifiedRevision") != state["revision"]:
-                    raise RuntimeFailure("TARGET_IDENTITY_STALE", "verified target identity is stale after an intervening Run transition")
-                expected_identity = task.get("targetIdentity") or {}
-                mismatches = {
-                    key: {"expected": value, "actual": identity["observed"].get(key)}
-                    for key, value in expected_identity.items()
-                    if identity["observed"].get(key) != value
-                }
-                if mismatches:
-                    raise RuntimeFailure("TARGET_IDENTITY_MISMATCH", "task target does not match verified identity", details=mismatches)
-                artifact_path_value = identity.get("artifactPath")
-                if identity.get("transport") == "local" and artifact_path_value:
-                    artifact_path = Path(str(artifact_path_value))
-                    try:
-                        artifact_info = artifact_path.lstat()
-                    except OSError as exc:
-                        raise RuntimeFailure("TARGET_IDENTITY_STALE", "verified target artifact is unavailable") from exc
-                    if (
-                        not artifact_path.is_absolute()
-                        or not stat.S_ISREG(artifact_info.st_mode)
-                        or artifact_path.is_symlink()
-                        or _is_reparse_point(artifact_info)
-                        or sha256_file(artifact_path) != expected_identity.get("sha256")
-                    ):
-                        raise RuntimeFailure("TARGET_IDENTITY_STALE", "verified target artifact changed after attestation")
-            self._assert_task_resources(state, task, confirmed=confirmed)
+            if _routed_blocker is not None:
+                # Admission and the route binding commit together, so concurrent hosts cannot both deliver it.
+                prior = [item for item in state["workers"] if item.get("routedBlocker") == _routed_blocker
+                         and item["status"] in {"RUNNING", "FINISHED"}]
+                if prior:
+                    raise RuntimeFailure("ROUTE_SETTLED", "routed correction was already admitted to an attempt",
+                                         details={"attemptId": prior[-1]["id"], "status": prior[-1]["status"]})
             if task["sideEffect"] is not None:
                 task["sideEffect"]["state"] = "PENDING"
             if task["checkpointPolicy"]["beforeSideEffect"]:
@@ -3637,6 +3703,11 @@ class RunStore:
                 worker["mutablePaths"] = task["mutablePaths"]
                 worker["taskId"] = task_id
             worker = next(item for item in state["workers"] if item["id"] == worker_id)
+            worker.pop("routeAcknowledgement", None)
+            if _routed_blocker is not None:
+                worker["routedBlocker"] = _routed_blocker
+            else:
+                worker.pop("routedBlocker", None)
             if _native_owner is not None:
                 if worker["adapter"] != "native" or not _native_owner or len(_native_owner) > 256:
                     raise RuntimeFailure("NATIVE_OWNER_REQUIRED", "native preparation requires a bounded joined-host owner")
@@ -3651,7 +3722,8 @@ class RunStore:
             else:
                 worker.pop("admittedBudget", None)
             state["status"] = "RUNNING"
-            return {"taskId": task_id, "workerId": worker_id, "attempt": task["attempts"]}
+            return {"taskId": task_id, "workerId": worker_id, "attempt": task["attempts"],
+                    **({"routedBlocker": _routed_blocker} if _routed_blocker else {})}
 
         with FileLock(self.repository / ".architrave" / "resources.lock"):
             return self._transaction(run_id, mutate, event_type="task.started", actor=actor, task_id=task_id)
@@ -3943,7 +4015,8 @@ class RunStore:
 
     def begin_native_worker(self, run_id: str, task_id: str, *, host_owner: str,
                             retry_hypothesis: str | None = None,
-                            owner_handle: str | None = None) -> NativeWorkerTicket:
+                            owner_handle: str | None = None,
+                            routed_blocker: str | None = None) -> NativeWorkerTicket:
         """Admit one bounded task before the bridge invokes the current host."""
         from worker_adapters import git_status, ignored_fingerprint, workspace_fingerprint
         from workspaces import WorkspaceManager
@@ -4001,7 +4074,7 @@ class RunStore:
             run_id, task_id, worker_id=worker_id,
             lease_seconds=task["workPacket"]["budget"]["timeoutSeconds"], actor="native-host",
             retry_hypothesis=retry_hypothesis,
-            _native_owner=host_owner,
+            _native_owner=host_owner, _routed_blocker=routed_blocker,
         )
         task = find_task(state, task_id)
         snapshot["task"] = copy.deepcopy(task)
@@ -4104,11 +4177,23 @@ class RunStore:
         limit = min(ticket.snapshot["budget"]["maxOutputBytes"], 8192)
         bounded = text.encode("utf-8")[:limit].decode("utf-8", "ignore")
         artifact_id = f"native-result-{uuid.uuid4().hex}"
+        admitted_worker = next(item for item in state["workers"] if item["id"] == ticket.binding["workerId"])
+        routed_blocker = admitted_worker.get("routedBlocker")
+        acknowledgement = None
+        if routed_blocker:
+            # Only this admitted attempt can answer its route; a failed or cancelled attempt answers nothing.
+            outcomes = {match.group(2) for match in map(ROUTED_ACK_RE.match, bounded.splitlines())
+                        if match and match.group(1) == routed_blocker}
+            outcome = ("unobserved" if errors else "missing" if not outcomes
+                       else outcomes.pop() if len(outcomes) == 1 else "conflicting")
+            acknowledgement = {"outcome": outcome, "artifactId": artifact_id, "hostStatus": host_status,
+                               "provenance": "host-observed attempt; outcome worker-reported"}
         path = self.run_dir(state["runId"]) / "workers" / f"{artifact_id}.json"
         result = {
             "schema": "architrave.native-candidate.v1", "binding": ticket.binding,
             "status": "failed" if errors else "candidate", "observedHostStatus": host_status,
             "summary": redact(bounded), "truncated": len(text.encode("utf-8")) > limit,
+            **({"routedBlocker": routed_blocker, "routeAcknowledgement": acknowledgement} if routed_blocker else {}),
             "changedPaths": changed, "errors": errors, "observedAt": observed_at.isoformat().replace("+00:00", "Z"),
             "hostObservation": redact(host_observation or {}),
             "source": {
@@ -4126,6 +4211,8 @@ class RunStore:
             worker["status"] = "FAILED" if errors else "FINISHED"
             worker["finishedAt"] = utc_now()
             worker["reason"] = "; ".join(errors) or "candidate only"
+            if acknowledgement is not None:
+                worker["routeAcknowledgement"] = {**acknowledgement, "artifactSha256": sha256_file(path)}
             current_task["lease"] = None
             if errors:
                 self._apply_task_retry_or_terminate(
@@ -4146,7 +4233,10 @@ class RunStore:
             current["artifacts"].append(artifact)
             current["status"] = derive_run_status(current)
             return {
+                **({"routedBlocker": routed_blocker, "routeOutcome": acknowledgement["outcome"]}
+                   if acknowledgement else {}),
                 "workerId": worker["id"], "hostTaskId": host_task_id, "candidateStatus": result["status"],
+                "artifactId": artifact["id"], "artifactSha256": artifact["sha256"],
                 "releaseRequirements": host_status == "cancelled",
                 "reason": canonical_json(redact({
                     "hostStatus": host_status, "errors": errors,
@@ -4187,12 +4277,19 @@ class RunStore:
 
     def prepare_native_semantic_review(
         self, run_id: str, task_id: str, *, host_owner: str, invocation_id: str, reviewer: str,
+        charge: str | None = None,
     ) -> tuple[NativeSemanticTicket, str]:
-        """Only the installed joined bridge executes this producer, never an imported report."""
+        """Only the installed joined bridge executes this producer, never an imported report.
+
+        An optional review charge (intent or control) is bound into the prompt and receipt so one native receipt
+        can count as one of the two distinct final-review charges.
+        """
         from worker_adapters import git_status, workspace_fingerprint
 
         if reviewer not in {"code-review", "rubber-duck"}:
             raise RuntimeFailure("SEMANTIC_REVIEWER_UNSUPPORTED", "a supported independent review role is required")
+        if charge is not None and charge not in REVIEW_CHARGES:
+            raise RuntimeFailure("SEMANTIC_CHARGE_INVALID", "review charge must be intent or control")
         require_id(host_owner, "joined owner")
         require_id(invocation_id, "host invocation")
         state = self.load(run_id)
@@ -4219,7 +4316,7 @@ class RunStore:
                     and binding.get("taskId") == task_id and binding.get("source") == source
                     and binding.get("objectiveVersion") == state["objective"]["version"]
                     and binding.get("authority") == self._semantic_authority(state, task)
-                    and binding.get("role") == reviewer):
+                    and binding.get("role") == reviewer and binding.get("charge") == charge):
                 raise RuntimeFailure("SEMANTIC_ALREADY_OBSERVED", "this role already reviewed the frozen subject; new source/evidence is required")
         challenge = secrets.token_hex(32)
         now = dt.datetime.now(dt.timezone.utc)
@@ -4231,14 +4328,18 @@ class RunStore:
             "hostTaskId": None, "challengeHash": sha256_value(challenge),
             "preparedAt": now.isoformat(), "expiresAt": (now + dt.timedelta(seconds=budget["timeoutSeconds"])).isoformat(),
             "reviewScope": review_scope,
+            **({"charge": charge} if charge else {}),
         }
         instructions = {
             "scope": str(self.repository), "source": source, "criteria": binding["criteria"],
             "objective": state["objective"]["description"], "task": task["objective"],
             "challenge": challenge,
             "reviewScope": review_scope,
+            **({"charge": charge} if charge else {}),
         }
         prompt = (
+            (REVIEW_CHARGES[charge] + " ") if charge else ""
+        ) + (
             "Independently review the FULL frozen IMPLEMENTATION SOURCE, not a previous report. "
             "The declared reviewScope explicitly excludes canonical/private control-plane history and trust metadata; "
             "do not claim tracked-repository/history/Run acceptance. Retain that uncovered category in your summary. "
@@ -4403,6 +4504,7 @@ class RunStore:
         receipt = {
             "schema": "architrave.native-semantic-review.v1", "verdict": report["verdict"],
             "family": family, "reviewer": "host-native", "criteria": binding["criteria"],
+            **({"charge": binding["charge"]} if binding.get("charge") else {}),
             "binding": binding, "completion": completion, "report": redact({
                 "summary": report["summary"], "findings": report["findings"],
             }), "resultSha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
@@ -4611,13 +4713,14 @@ class RunStore:
             if ci_observation.get("status") != "completed":
                 raise RuntimeFailure("CI_PENDING", "CI is still running; no result has been registered", exit_code=2)
             passed = ci_observation.get("status") == "completed" and ci_observation.get("conclusion") == "success"
+        gate_status = "BLOCKED" if result["timedOut"] else "PASS" if passed else "FAIL"
         gate_id = f"gate-{recipe}-{uuid.uuid4().hex}"
         receipt = {
             "schema": "architrave.deterministic-observation.v1",
             "binding": {"runId": run_id, "taskId": task_id, "objectiveVersion": before["objective"]["version"],
                         "revision": before["revision"], "criteria": task["acceptanceCriteria"], "risk": task["risk"]},
             "source": {"commit": before["baseline"]["commit"], "sha256": source, "scope": "git-visible-source"},
-            "command": command, "cwd": str(gate_cwd), "recipe": recipe, "status": "pass" if passed else "fail",
+            "command": command, "cwd": str(gate_cwd), "recipe": recipe, "status": gate_status.lower(),
             "observedAt": utc_now(), **redact(result),
             "ci": ci_observation,
         }
@@ -4631,12 +4734,16 @@ class RunStore:
         artifact_ref = f"artifact:{gate_id}"
         self.record_gate(
             run_id, gate_id=gate_id, task_id=task_id, gate_type="deterministic",
-            status="PASS" if passed else "FAIL", evidence_refs=[artifact_ref] if artifact_ref else [],
+            status=gate_status, evidence_refs=[artifact_ref] if artifact_ref else [],
             criteria=task["acceptanceCriteria"], actor="deterministic-executor",
         )
         return {"gateRef": f"gate:{gate_id}", "artifactRef": artifact_ref,
-                "status": "PASS" if passed else "FAIL", "exitCode": result["exitCode"],
-                "source": receipt["source"], "observedAt": receipt["observedAt"]}
+                "status": gate_status, "exitCode": result["exitCode"], "timedOut": result["timedOut"],
+                "source": receipt["source"], "observedAt": receipt["observedAt"],
+                **({"hold": {"code": "CHECKER_BUDGET_EXHAUSTED", "taskId": task_id, "recipe": recipe,
+                    "budgetSeconds": task["workPacket"]["budget"]["timeoutSeconds"],
+                    "nextAction": "Resolve the checker condition and rerun only this required check; do not replay effects"}}
+                   if gate_status == "BLOCKED" else {})}
 
     def assert_gate_sources_current(self, state: dict[str, Any], references: Sequence[str]) -> None:
         from worker_adapters import workspace_fingerprint
@@ -5928,6 +6035,7 @@ class RunStore:
         return decision
 
     def resume(self, run_id: str, *, accept_commit: bool = False, actor: str = "coordinator") -> dict[str, Any]:
+        """Resume settled/expired shell records, never a live lease or unreconciled native owner."""
         identity = self.repository_identity()
 
         current = self.load(run_id)
@@ -5936,17 +6044,7 @@ class RunStore:
             for key in ("commit", "branch")
             if current["baseline"].get(key) != identity.get(key)
         }
-        if drift and not accept_commit:
-            def pause(state: dict[str, Any]) -> dict[str, Any]:
-                state["status"] = "PAUSED"
-                return {"reason": "stale-repository", "drift": drift}
-
-            self._transaction(run_id, pause, event_type="run.paused", actor=actor)
-            raise RuntimeFailure("STALE_REPOSITORY", "repository baseline drift requires reconciliation", details=drift)
-
-        def mutate(state: dict[str, Any]) -> dict[str, Any]:
-            if Path(state["baseline"]["repository"]).resolve() != self.repository:
-                raise RuntimeFailure("STALE_REPOSITORY", "Run belongs to a different repository")
+        def refuse_live_owners(state: dict[str, Any]) -> None:
             native_tasks = [task for task in state["tasks"]
                             if task["status"] == "RUNNING"
                             and task["workerProfile"] in {"native", "copilot", "claude", "codex"}]
@@ -5961,6 +6059,30 @@ class RunStore:
                     details={"taskId": task["id"], "attemptId": lease.get("owner"),
                              "hostTaskId": binding.get("hostTaskId"), "hostDisposition": "unconfirmed"},
                 )
+            now = dt.datetime.now(dt.timezone.utc)
+            for task in state["tasks"]:
+                lease = task.get("lease")
+                if task["status"] == "RUNNING" and lease and parse_iso(lease["expiresAt"]) > now:
+                    raise RuntimeFailure(
+                        "LIVE_WORKER_PENDING",
+                        "resume cannot release an unexpired RUNNING lease; observe the owner's terminal result before retry",
+                        details={"taskId": task["id"], "attemptId": lease["owner"],
+                                 "leaseExpiresAt": lease["expiresAt"]},
+                    )
+
+        if drift and not accept_commit:
+            def pause(state: dict[str, Any]) -> dict[str, Any]:
+                refuse_live_owners(state)
+                state["status"] = "PAUSED"
+                return {"reason": "stale-repository", "drift": drift}
+
+            self._transaction(run_id, pause, event_type="run.paused", actor=actor)
+            raise RuntimeFailure("STALE_REPOSITORY", "repository baseline drift requires reconciliation", details=drift)
+
+        def mutate(state: dict[str, Any]) -> dict[str, Any]:
+            if Path(state["baseline"]["repository"]).resolve() != self.repository:
+                raise RuntimeFailure("STALE_REPOSITORY", "Run belongs to a different repository")
+            refuse_live_owners(state)
             if drift:
                 state["baseline"]["commit"] = identity["commit"]
                 state["baseline"]["branch"] = identity["branch"]
@@ -6619,6 +6741,27 @@ def find_task(state: dict[str, Any], task_id: str) -> dict[str, Any]:
     if task is None:
         raise RuntimeFailure("TASK_NOT_FOUND", f"task not found: {task_id}")
     return task
+
+
+def worker_result_registered(events: Sequence[dict[str, Any]], artifact: dict[str, Any],
+                             started: dict[str, Any] | None) -> bool:
+    """Recognize actual shell registration or native atomic finish/registration provenance."""
+    if started is None:
+        return False
+    for event in events:
+        if event["sequence"] <= started["sequence"]:
+            continue
+        payload = event["payload"]
+        if event["type"] == "artifact.recorded" and payload.get("artifactId") == artifact["id"]:
+            return True
+        if (event["type"] == "worker.finished" and event["actor"] == "native-host"
+                and event.get("taskId") == started.get("taskId")
+                and payload.get("workerId") == started["payload"].get("workerId")
+                and payload.get("artifactId") == artifact["id"]
+                and payload.get("artifactSha256") == artifact["sha256"]
+                and payload.get("candidateStatus") == "candidate"):
+            return True
+    return False
 
 
 def assert_native_workers_settled(
@@ -7478,12 +7621,11 @@ def execution_projection(state: dict[str, Any], store: "RunStore", events: list[
             if mutation_decision(state, "repository", "edit", confirmed=False)["status"] != "allowed":
                 hold("MUTATION_DENIED", task["id"], "mutation is denied or needs owner confirmation under the Run policy")
                 continue
-            started_at = max((event["sequence"] for event in events
-                              if event["type"] == "task.started" and event.get("taskId") == task["id"]), default=0)
-            results = {artifact["id"] for artifact in state["artifacts"] if artifact["producer"] == "worker"
-                       and artifact["kind"] == "worker-result" and f"task:{task['id']}" in artifact["evidenceRefs"]}
-            observed = any(event["type"] == "artifact.recorded" and event["payload"].get("artifactId") in results
-                           and event["sequence"] > started_at for event in events)
+            started = next((event for event in reversed(events)
+                            if event["type"] == "task.started" and event.get("taskId") == task["id"]), None)
+            results = [artifact for artifact in state["artifacts"] if artifact["producer"] == "worker"
+                       and artifact["kind"] == "worker-result" and f"task:{task['id']}" in artifact["evidenceRefs"]]
+            observed = any(worker_result_registered(events, artifact, started) for artifact in results)
             if not observed:
                 if "worker-result" not in missing:
                     missing.append("worker-result")
@@ -7499,6 +7641,9 @@ def execution_projection(state: dict[str, Any], store: "RunStore", events: list[
         else:
             disposition = ("complete-task", f"task-complete {run_id} {task['id']} --evidence gate:{passed[-1]}")
         candidates.append({"taskId": task["id"], "disposition": disposition[0], "command": disposition[1],
+                           "classification": ("ready_to_qualify" if disposition[0] == "run-gate" else
+                                              "integration_review_pending" if disposition[0] in
+                                              {"integrate-candidate", "complete-task"} else "implementation_needed"),
                            "failedGates": failed, "passGates": passed, "missingArtifacts": missing})
 
     try:
@@ -7513,56 +7658,43 @@ def execution_projection(state: dict[str, Any], store: "RunStore", events: list[
     running = [task for task in state["tasks"] if task["status"] == "RUNNING"]
     admissible: list[dict[str, Any]] = []
     not_dispatchable: list[dict[str, str]] = []
-    active_lanes = {item["id"] for item in state["lanes"]["active"]}
     for task in current:
         if task["status"] != "READY":
             continue
 
-        def refusal() -> str | None:
+        def drifted() -> None:
+            if drift:
+                raise RuntimeFailure(drift.get("error") or "STALE_REPOSITORY", "repository baseline drift")
+
+        def refusal() -> RuntimeFailure | None:
+            # task-start runs the context check and the target executor preflight before its transaction.
             try:
                 store._assert_task_start_context(state, task, events)
+                if TARGET_OPERATIONS.intersection(task.get("operations") or []):
+                    raise RuntimeFailure("TARGET_IDENTITY_REQUIRED", "target identity needs the trusted executor")
+                store._admission_checks(state, task, events, baseline=drifted, target=lambda: None)
             except RuntimeFailure as exc:
-                return exc.code
-            reset = feasibility_status(state, task)
-            if TARGET_OPERATIONS.intersection(task.get("operations") or []):
-                return "TARGET_IDENTITY_REQUIRED"
-            if drift:
-                return drift.get("error") or "STALE_REPOSITORY"
-            if state["status"] in {"COMPLETED", "FAILED", "CANCELLED"}:
-                return "RUN_TERMINAL"
-            if state["status"] == "PAUSED":
-                return "RUN_PAUSED"
-            if reset:
-                try:
-                    effective_work_budget(state, task)
-                except RuntimeFailure as exc:
-                    return exc.code
-            if (task.get("loop") or {}).get("stopped"):
-                return "REPEATED_FAILURE"
-            if task["attempts"]:
-                loop = task.get("loop")
-                if loop:
-                    changed = loop["evidence"] != retry_evidence_digest(state, task, store.repository)
-                else:
-                    last_start = max((event["sequence"] for event in events if event["type"] == "task.started"
-                                      and event.get("taskId") == task["id"]), default=0)
-                    changed = any(event["sequence"] > last_start and (
-                        event["type"] == "external.wait_resolved" and event["payload"].get("resumeTask") == task["id"]
-                        or event["type"] == "mutation.reconciled" and event.get("taskId") == task["id"]
-                        and event["payload"].get("result") == "not-applied") for event in events)
-                if not changed:
-                    return "RETRY_REASON_REQUIRED"
-            if task.get("lane", "product") not in active_lanes:
-                return "LANE_DEFERRED"
-            if task_has_pending_checkpoint(state, task["id"]):
-                return "EXTERNAL_CHECKPOINT_PENDING"
-            try:
-                store._assert_task_resources(state, task)
-            except RuntimeFailure as exc:
-                return exc.code
+                return exc
             return None
 
-        code = refusal()
+        def retry_projection(failure: RuntimeFailure | None) -> dict[str, Any]:
+            """#51: expose retry backoff and the refusal a new hypothesis would meet, without reordering codes."""
+            if failure is None or failure.code not in {"RETRY_REASON_REQUIRED", "RETRY_BACKOFF"}:
+                return {}
+            projected = {"retryNotBefore": task.get("retryNotBefore"), "attempts": task["attempts"],
+                         "maxAttempts": task["retryPolicy"]["maxAttempts"]}
+            if failure.code == "RETRY_REASON_REQUIRED":
+                try:
+                    store._admission_checks(state, task, events, baseline=drifted, target=lambda: None,
+                                            retry_hypothesis=f"{(task.get('loop') or {}).get('hypothesis')}+new")
+                except RuntimeFailure as then:
+                    projected["thenRefusal"] = then.code
+                else:
+                    projected["thenRefusal"] = None
+            return projected
+
+        failure = refusal()
+        code = failure.code if failure else None
         if code is None:
             admissible.append(task)
         elif code in OWNER_HOLD_CODES:
@@ -7572,7 +7704,9 @@ def execution_projection(state: dict[str, Any], store: "RunStore", events: list[
                 "EXTERNAL_CHECKPOINT_PENDING": "owner or external principal must resolve the pending external checkpoint",
             }[code])
         else:
-            not_dispatchable.append({"taskId": task["id"], "code": code})
+            not_dispatchable.append({"taskId": task["id"], "code": code,
+                                     "classification": "unknown_prerequisite" if code == "TARGET_IDENTITY_REQUIRED" else "held",
+                                     **retry_projection(failure)})
 
     # Pass (b): select admissible tasks that could start together; the rest are sequenced, never refused.
     dispatch: list[str] = []
@@ -7596,7 +7730,7 @@ def execution_projection(state: dict[str, Any], store: "RunStore", events: list[
             dispatch.append(task["id"])
 
     terminal = state["status"] in {"COMPLETED", "FAILED", "CANCELLED"}
-    # Integration mutates the frozen base and resume abandons RUNNING tasks: both yield to live peers.
+    # Integration mutates the frozen base and resume refuses live RUNNING leases: both yield to live peers.
     first = next((item for item in candidates
                   if not live or item["disposition"] != "integrate-candidate"), None)
     review = "semantic and E2E review needs remain separate; disposition is not acceptance"
@@ -7610,7 +7744,7 @@ def execution_projection(state: dict[str, Any], store: "RunStore", events: list[
                              f"worker-recover {run_id}")
     elif drift:
         next_action = action("wait-for-worker", live, f"baseline drift on {', '.join(sorted(drift))} is pending; "
-                             "resume --accept-commit abandons RUNNING tasks and is deferred until live peers are "
+                             "resume --accept-commit refuses live RUNNING leases and is deferred until live peers are "
                              "terminal (drift refuses worker-finish, so a live peer ends by lease expiry)",
                              None)
     elif uncertain:
@@ -7641,6 +7775,11 @@ def execution_projection(state: dict[str, Any], store: "RunStore", events: list[
         next_action = action("owner-hold", held, "; ".join(item["code"] for item in holds.values()), None, owner=True)
     elif not current:
         next_action = action("plan-tasks", [], "no open current-objective tasks", None)
+    elif any(item["code"] == "TARGET_IDENTITY_REQUIRED" for item in not_dispatchable):
+        next_action = action("inspect-prerequisite", [item["taskId"] for item in not_dispatchable
+                             if item["code"] == "TARGET_IDENTITY_REQUIRED"],
+                             "target identity is unverified, not observed unavailable; inspect only under existing "
+                             "host grants, then use the existing task-bound target verification; protected action stays held", None)
     else:
         next_action = action("blocked", [item["taskId"] for item in not_dispatchable] or [task["id"] for task in current],
                              "; ".join(sorted({item["code"] for item in not_dispatchable})) or "no admissible action", None)
@@ -7658,6 +7797,11 @@ def execution_projection(state: dict[str, Any], store: "RunStore", events: list[
         "sequenced": sequenced[:PROJECTION_ID_CAP],
         "finishedCandidates": [{key: value for key, value in item.items() if key != "command"}
                                for item in candidates[:PROJECTION_ID_CAP]],
+        "runnableActions": ([action("dispatch-ready", dispatch, "Mirrored admission; transaction rechecks authority", None)]
+                            if dispatch and not terminal else []) + [
+                                action(item["disposition"], [item["taskId"]], "Scoped candidate work, not acceptance",
+                                       item["command"]) for item in candidates[:PROJECTION_ID_CAP]
+                                if not terminal and (not live or item["disposition"] != "integrate-candidate")],
     }
     execution["truncated"] = truncated or max(len(not_dispatchable), len(sequenced), len(candidates)) > PROJECTION_ID_CAP
     return execution, hold_list, next_action
@@ -7890,6 +8034,8 @@ def build_parser() -> argparse.ArgumentParser:
     task_add.add_argument("--artifact", action="append", default=[])
     task_add.add_argument("--gate")
     task_add.add_argument("--max-attempts", type=int, default=1)
+    task_add.add_argument("--backoff-seconds", type=float, default=0.0,
+                          help="minimum delay before a retried attempt may start (status shows retryNotBefore)")
     task_add.add_argument("--pushback", help="KEEP|CUT|DEFER:one-line reason (push-back verdict for this item)")
     task_add.add_argument("--effort", choices=["low", "default", "high"],
                           help="capability signal mapped only to host-exposed controls; never a model name")
@@ -8074,8 +8220,9 @@ def cli(argv: Sequence[str] | None = None) -> int:
         elif command == "gate-execute":
             output = store.execute_gate(args.run_id, args.task_id, recipe=args.recipe, ci_run_id=args.ci_run_id)
             if output["status"] != "PASS":
-                print(json.dumps({"status": "failed", "result": output}, indent=2))
-                return 1
+                print(json.dumps({"status": "blocked" if output["status"] == "BLOCKED" else "failed",
+                                  "result": output}, indent=2))
+                return 2 if output["status"] == "BLOCKED" else 1
         elif command == "inspect":
             output = store.load(args.run_id)
         elif command == "events":
@@ -8207,6 +8354,7 @@ def cli(argv: Sequence[str] | None = None) -> int:
                     "requiredArtifacts": args.artifact,
                     "gate": args.gate,
                     "maxAttempts": args.max_attempts,
+                    "backoffSeconds": args.backoff_seconds,
                     "pushback": args.pushback,
                     "effort": args.effort,
                     "sideEffect": side_effect,

@@ -5,6 +5,52 @@ All notable changes to **Architrave** are documented here. This project follows
 Releases at or before **v0.8.12** are on the
 [GitHub Releases](https://github.com/dragoshont/architrave/releases) page.
 
+## Unreleased
+
+### Changed
+
+- Improvement approval requires `--session-id` and `--owner-event` identifying
+  a direct original owner message exactly matching the printed
+  `ARCHITRAVE-IMPROVEMENT-APPROVAL v1` statement. `--by` and `--owner-approved`
+  no longer authorize approval; the bound after check is rerun before recording it.
+- Run `status` now uses the same ordered admission predicate as `task-start`
+  rather than a best-effort subset. The snapshot is read-only and `task-start`
+  remains authoritative under the Run lock.
+- Native dispatch gives host cleanup, Run persistence and bridge close separate
+  5 s recovery budgets after lease-bounded admission and observation.
+
+## 1.2.5
+
+### Changed
+
+- Include the completion-driven steering from main `1583ad3`: treat child
+  notifications as invalidation, reconcile current evidence and ownership,
+  dispatch eligible independent work and hand back the actual outcome.
+- Preserve every safe 1.2.4 baseline fix, including Python import resolution
+  and canonical lifecycle task authority. Keep 1.2.4 only as private rollback.
+- Honor the owner's selected review count instead of imposing a default second
+  review. Keep real authority, effect, capacity and risk protections.
+- Check completion handback against whichever optional lifecycle context fields
+  the bundled API provides; do not remove richer API behavior for a test.
+
+Hooks remain advisory. Package/source publication, disk installation, loaded
+context and a coordinated full-app restart are separate observed operations.
+
+## 1.2.4 (private rollback baseline)
+
+### Changed
+
+- Preserve the safe delivered private 1.2.3 baseline and its ownership,
+  correction, evidence and recovery guards without importing later held work.
+- Add the approved lean #103 active-solving policy/agent/skill sequence:
+  checked delta, exact next action, closure challenge, targeted follow-up,
+  authorized execution and observed outcome.
+- Use a unique synchronized package version instead of changing cached 1.2.3
+  contents. Encoder, automatic DAG and UI work remain deferred.
+
+Package preparation is not disk installation, loaded-context adoption or public
+release. Existing sessions are not restarted or implicitly refreshed.
+
 ## 1.2.2 (2026-11-12)
 
 ### Fixed
@@ -1572,8 +1618,11 @@ reinventing them** — including when you hand it a task or a screenshot.
   them up too).
 
 ### Upgrade notes
-- In an **already‑adopted repo**, run `tools/update.sh` (or `tools/update.ps1` on Windows) after updating
-  the plugin — this copies the constitutions in and refreshes the `AGENTS.md` stanza. A plain
+- Historical command erratum: in an **already‑adopted repo**, the current command is
+  `python /path/to/architrave/tools/install_update.py update /path/to/your/repo`
+  after updating the plugin — this copies the constitutions in and refreshes the `AGENTS.md` stanza.
+  This pointer correction does not claim that the historical upgrade was rerun or a new installation
+  performed. A plain
   `copilot plugin update architrave` refreshes the plugin's agents but **not** the per‑repo copied assets,
   so the root‑level constitutions won't appear until you run the updater.
 

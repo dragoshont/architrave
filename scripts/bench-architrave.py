@@ -9,6 +9,7 @@ Default mode is safe: list/plan only. Pass --execute to run agents.
 from __future__ import annotations
 
 import argparse
+import itertools
 import copy
 import json
 import os
@@ -393,6 +394,8 @@ def benchmark_config_errors(config: object) -> list[str]:
         if runner == "copilot":
             if "command" in arm:
                 errors.append(f"{label} cannot set command for the Copilot runner")
+            if (arm.get("allowAll") or arm.get("noAskUser")) and arm.get("profile") != "non-governance":
+                errors.append(f"{label}: permission bypass requires profile non-governance")
         elif runner in {"claude", "codex"}:
             if "command" in arm:
                 errors.append(f"{label} cannot set command for the {runner} runner")
@@ -428,6 +431,77 @@ def benchmark_config_errors(config: object) -> list[str]:
                     if not isinstance(value, str) or Path(value).is_absolute() or ".." in Path(value).parts:
                         errors.append("interruption paths must be relative to the owned target")
     return errors
+
+
+MATCHED_ARMS = ("native-copilot", "current-architrave", "revised-architrave")
+MATCHED_BASE = "205d194d71ed39eb5a608909d46086e08885071f"
+
+
+def matched_current_identity(suite: dict[str, Any]) -> dict[str, Any]:
+    arm = suite.get("current_architrave")
+    if (not isinstance(arm, dict) or set(arm) != {"source_commit", "plugin", "load_method", "installed_plugin"}
+            or arm["source_commit"] != MATCHED_BASE or arm["load_method"] != "source-checkout"
+            or arm["installed_plugin"] is not None):
+        raise ValueError("current Architrave must load only the pinned source checkout, not an installed plugin")
+    try:
+        manifest = json.loads(git_output(Path(__file__).resolve().parents[1],
+                                         ["show", f"{MATCHED_BASE}:plugin.json"]))
+    except (RuntimeError, ValueError) as exc:
+        raise ValueError(f"cannot verify current Architrave source manifest at {MATCHED_BASE}: {exc}") from exc
+    if not arm["plugin"] or arm["plugin"] != manifest.get("version"):
+        raise ValueError(f"current Architrave pinned source manifest version is {manifest.get('version')!r}, "
+                         f"not {arm['plugin']!r}")
+    return dict(arm)
+
+
+def matched_plan(suite: dict[str, Any], blocks: int) -> dict[str, Any]:
+    current = matched_current_identity(suite)
+    cases = suite["cases"]
+    if {case["area"] for case in cases} != set(range(1, 17)):
+        raise ValueError("matched inventory must cover all 16 program areas")
+    if len({case["id"] for case in cases}) != len(cases):
+        raise ValueError("duplicate matched case ID")
+    cells = []
+    controls = []
+    orders = list(itertools.permutations(MATCHED_ARMS))
+    for case_index, case in enumerate(cases):
+        if not set(case.get("nonEquivalent", {})) <= set(MATCHED_ARMS):
+            raise ValueError(f"{case['id']}: unknown non-equivalent arm")
+        variants = case.get("variants", ["standard"])
+        for repeat in range(blocks * len(variants) * len(orders)):
+            order = orders[(repeat + case_index) % len(orders)]
+            for position, arm in enumerate(order, 1):
+                exclusion = case.get("nonEquivalent", {}).get(arm)
+                cells.append({
+                    "scenario": case["id"], "arm": arm, "repeat": repeat, "position": position,
+                    "variant": variants[(repeat // len(orders)) % len(variants)],
+                    "status": "non-equivalent" if exclusion else "planned",
+                    "reason": exclusion,
+                    "estimated_paid_calls": 0 if exclusion else case.get("agentTurns", 1),
+                })
+        if case.get("replay"):
+            controls.append({"scenario": case["id"], "kind": "deterministic-replay", "command": case["replay"]})
+    plan = {
+        "kind": "matched-plan", "version": 2, "transport": "copilot-app-operator",
+        "baseline_commit": MATCHED_BASE,
+        "arms": {
+            "native-copilot": {"plugin": None},
+            "current-architrave": current,
+            "revised-architrave": {"plugin": "frozen integrated candidate; record source and loaded identity"},
+        },
+        "profile": "isolated worktree and clean host profile; native permission prompts; no blanket approvals",
+        "permission_profile": "native-prompts",
+        "required_observations": [
+            "requested and observed model/effort; app/build/OS and actual loaded plugin",
+            "target and fixture/oracle identities; owner and permission events through native controls",
+            "independent acceptance against the exact result; explicit negatives and non-reproduction",
+        ],
+        "blocks": blocks, "cases": cases, "cells": cells, "offline_controls": controls,
+        "estimated_paid_calls": sum(cell["estimated_paid_calls"] for cell in cells),
+        "estimate_basis": "Scheduled producer starts and scripted continuation turns only; not internal model calls, retries or paid judges.",
+    }
+    plan["plan_sha256"] = digest(plan)
+    return plan
 
 
 def resolve_repo(repo: str, config_dir: Path) -> Path:
@@ -520,6 +594,11 @@ scenario, alternative_or_unknown, remedy, falsifier and confidence. Include vali
 alternatives and genuine unknowns when relevant. Cite the repository evidence,
 not an assumed architectural style. Other tasks may finish with a concise report.
 """
+    instruction = (
+        "Do not ask the user for confirmation in this non-governance control."
+        if arm.get("profile") == "non-governance" and arm.get("noAskUser")
+        else "Host permissions still apply. Do not assume approval for out-of-scope work."
+    )
     return f"""You are running an Architrave benchmark.
 
 Scenario: {scenario['id']}
@@ -529,7 +608,7 @@ Producer prompt version: {PRODUCER_PROMPT_VERSION}
 
 Rules:
 - Work only in this benchmark worktree.
-- Do not ask the user for confirmation; this benchmark grants approval to proceed unless the task is impossible or unsafe.
+- {instruction}
 - Keep secrets out of logs and artifacts.
 - If you are Architrave, use the existing request as the contract and build the requested behavior first. Use a tournament only for consequential choices and durable records only when required by the scenario or external operations.
 - If you are Architrave, classify provider-neutral execution intent from task evidence and record the selection in the run summary. Do not infer a concrete model binding.
@@ -542,6 +621,10 @@ Task:
 
 def copilot_command(arm: dict[str, Any], worktree: Path, prompt: str, session_md: Path,
                     domain: dict[str, Any] | None = None) -> list[str]:
+    if (arm.get("allowAll") or arm.get("noAskUser")) and (
+        domain or arm.get("profile") != "non-governance"
+    ):
+        raise ValueError("permission bypass requires a non-governance control outside the domain profile")
     cmd = [
         shutil.which("copilot") or "copilot",
         "-C",
@@ -573,9 +656,9 @@ def copilot_command(arm: dict[str, Any], worktree: Path, prompt: str, session_md
                     cmd.extend(["--add-dir", str(resource), f"--allow-tool=read({resource}/**)"])
         if domain.get("session_id"):
             cmd.append(f"--{'resume' if domain.get('resume') else 'session-id'}={domain['session_id']}")
-    elif arm.get("allowAll", True):
+    elif arm.get("allowAll"):
         cmd.append("--allow-all")
-    if arm.get("noAskUser", True):
+    if arm.get("noAskUser"):
         cmd.append("--no-ask-user")
     if arm.get("customInstructions") is False:
         cmd.append("--no-custom-instructions")
@@ -1207,6 +1290,17 @@ def bench(args: argparse.Namespace) -> int:
     config_errors = benchmark_config_errors(config)
     if config_errors:
         raise SystemExit("invalid benchmark config:\n  - " + "\n  - ".join(config_errors))
+    if args.plan_matched:
+        if args.execute or args.validate or args.scenario or args.arm:
+            raise SystemExit("--plan-matched is offline and always includes the entire matched suite")
+        if "matched" not in config:
+            raise SystemExit("no matched inventory in this scenario file")
+        try:
+            plan = matched_plan(config["matched"], args.blocks)
+        except ValueError as exc:
+            raise SystemExit(f"invalid matched plan: {exc}") from exc
+        print(json.dumps(plan, indent=2))
+        return 0
     if args.validate:
         return 1 if validate_scenarios(config, scenarios_path.parent, allow_missing_repos=args.allow_missing_repos) else 0
     if args.execute and not args.scenario and not args.all_enabled:
@@ -1265,6 +1359,7 @@ def bench(args: argparse.Namespace) -> int:
                     "worktree": str(worktree),
                     "prompt_file": str(cell_dir / "prompt.md"),
                     "producer_prompt_version": PRODUCER_PROMPT_VERSION,
+                    "benchmark_profile": arm.get("profile") or ("domain-limited" if domain_options(scenario) else "non-governance"),
                     "execution": execution_snapshot(scenario, arm),
                     "run_budget_seconds": args.run_timeout,
                     "budget_remaining_at_start_ms": max(0, int(remaining * 1000)),
@@ -1631,6 +1726,8 @@ def main() -> int:
     parser.add_argument("--heartbeat-interval", type=positive_seconds, default=60, help="agent progress heartbeat interval in seconds (default: 60)")
     parser.add_argument("--cleanup-worktrees", action="store_true")
     parser.add_argument("--list", action="store_true")
+    parser.add_argument("--plan-matched", action="store_true", help="print the full matched host matrix as JSON without running anything")
+    parser.add_argument("--blocks", type=positive_seconds, default=1, help="complete six-order counterbalance blocks for --plan-matched")
     parser.add_argument("--execute", action="store_true")
     parser.add_argument("--validate", action="store_true", help="validate scenario repo/baseRef references and exit")
     parser.add_argument("--allow-missing-repos", action="store_true", help="during validation, skip unavailable external repositories while still validating frozen fixtures")

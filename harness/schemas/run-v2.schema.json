@@ -572,6 +572,7 @@
         },
         "checkpointPolicy": { "$ref": "#/definitions/checkpointPolicy" },
         "attempts": { "type": "integer", "minimum": 0 },
+        "retryNotBefore": { "type": ["string", "null"], "format": "date-time" },
         "lease": {
           "type": ["object", "null"],
           "required": ["owner", "acquiredAt", "expiresAt"],
@@ -786,6 +787,19 @@
         "finishedAt": { "type": "string" },
         "reason": { "type": "string" },
         "admittedBudget": { "$ref": "#/definitions/workPacket/properties/budget" },
+        "routedBlocker": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "routeAcknowledgement": {
+          "type": "object",
+          "required": ["outcome", "artifactId", "artifactSha256", "hostStatus", "provenance"],
+          "additionalProperties": false,
+          "properties": {
+            "outcome": { "type": "string", "enum": ["resolved", "declined", "missing", "conflicting", "unobserved"] },
+            "artifactId": { "$ref": "#/definitions/id" },
+            "artifactSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+            "hostStatus": { "type": "string", "enum": ["completed", "idle", "failed", "cancelled"] },
+            "provenance": { "type": "string" }
+          }
+        },
         "nativeBinding": {
           "type": "object",
           "required": ["runId", "taskId", "workerId", "workPacketId", "objectiveVersion", "revision", "acquiredAt", "owner", "hostTaskId"],

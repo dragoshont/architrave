@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "harness"))
 from lifecycle import (StateError, StateStore, attempt_applicability, encode, evidence_applicability,
                        inputs, overlaps, parse, reported_machine, seal, snapshot, task_projection)
-from architrave_runtime import RunStore, RuntimeFailure
+from architrave_runtime import RunStore, RuntimeFailure, sha256_value
 import program_board
 
 NOW = "2026-11-11T17:00:00Z"
@@ -29,6 +29,16 @@ def writer(root, cid, ready, output):
     try:
         receipt = StateStore(root).apply(dict(project_id="project", command_id=cid,
                                              expected_revision=0, operation="set_phase", payload={"phase": "review"}))
+        output.put(("ok", receipt["revision"]))
+    except StateError as exc:
+        output.put((exc.code, None))
+
+def classification_claim_writer(root, revision, cid, ready, output):
+    ready.wait()
+    try:
+        receipt = StateStore(root).apply(dict(project_id="project", command_id=cid, expected_revision=revision,
+            operation="claim_task", payload=dict(id=cid, task_id="local", worker=cid, host="fixture:host",
+                                                read_only=True, purpose="preflight")))
         output.put(("ok", receipt["revision"]))
     except StateError as exc:
         output.put((exc.code, None))
@@ -115,15 +125,20 @@ class Lifecycle(unittest.TestCase):
         return self.command("observe_operation", payload)
 
     def checked_proof(self, eid, aid, *, result="pass", environment="fixture-local", supersedes=None,
-                      name="criterion-check"):
+                      name="criterion-check", teardown="completed", reuse=None, cid=None):
         s = self.store.read()
         tid = s["attempts"][aid]["task_id"]
-        cid = "criterion-" + tid
+        cid = cid or "criterion-" + tid
         payload = dict(id=eid, criterion_id=cid, inputs=inputs(s, tid, cid), attempt_id=aid,
                        artifact="fixture-result:" + eid, method="asserted fixture outcome",
                        identity=s["attempts"][aid]["result"]["identity"], result=result, observed_at=NOW,
                        limitations="Synthetic API scenario, not production execution",
-                       check=dict(name=name, environment=environment))
+                       check=dict(name=name, environment=environment,
+                                  **(dict(selector="fixture:" + name, scope="focused", relevant_source="digest:fixture",
+                                          config="gate-config:fixture", oracle="oracle:fixture")
+                                     if reuse is None else reuse)))
+        if teardown is not None:
+            payload["finalization"] = dict(outcome=teardown, reference="teardown:" + eid, observed_at=NOW)
         if supersedes is not None:
             payload["supersedes"] = supersedes
         return self.command("record_evidence", payload)
@@ -345,6 +360,41 @@ class Lifecycle(unittest.TestCase):
         with self.assertRaisesRegex(StateError, "RESULT"):
             self.command("integrate_candidate", dict(attempt_id="attempt", operation_id="integration", checks=["late-pass"]))
 
+    def test_integration_check_reference_errors_name_flat_ids_and_recovery(self):
+        self.request()
+        self.candidate("local", "subject", "tree:subject", integrate=False)
+        self.operation("op-subject", "integrate", aid="subject")
+        self.observe_operation("succeeded", oid="op-subject")
+        before = self.store.read()
+        for label, checks in (("criterion-map", {"criterion-local": ["proof-subject"]}),
+                              ("check-display-name", ["criterion-check"])):
+            with self.subTest(case=label):
+                command = dict(project_id="project", command_id="invalid-checks-" + label,
+                               expected_revision=before["revision"], operation="integrate_candidate",
+                               payload=dict(attempt_id="subject", operation_id="op-subject", checks=checks))
+                result = subprocess.run(
+                    [sys.executable, str(ROOT / "harness/architrave_cli.py"), "state",
+                     "--repo", str(self.root), "apply", "--command", "-"],
+                    input=json.dumps(command), capture_output=True, text=True,
+                )
+                self.assertEqual(2, result.returncode, result.stdout)
+                self.assertEqual("", result.stdout)
+                error = json.loads(result.stderr)["error"]
+                self.assertTrue(error.startswith("REFERENCE:"), error)
+                self.assertIn("flat list of unique existing evidence IDs", error)
+                self.assertIn('["evidence-id"]', error)
+                self.assertIn("state context --tasks <task-id>", error)
+                self.assertIn("state snapshot", error)
+                self.assertNotIn("criterion-local", error)
+                self.assertNotIn("criterion-check", error)
+                self.assertEqual(before, self.store.read())
+        output = subprocess.check_output(
+            [sys.executable, str(ROOT / "harness/architrave_cli.py"), "state",
+             "--repo", str(self.root), "context", "--tasks", "local"], text=True,
+        )
+        proofs = json.loads(output)["tasks"][0]["acceptance"][0]["evidence"]
+        self.assertIn("proof-subject", {proof["id"] for proof in proofs})
+
     def test_late_qualification_selection_rejects_wrong_subject_and_stale_proof(self):
         self.request()
         self.candidate("local", "first", "tree:same")
@@ -392,7 +442,7 @@ class Lifecycle(unittest.TestCase):
         criteria = snapshot(self.store.read(), now=NOW)["tasks"][0]["acceptance"]
         self.assertEqual([c["qualification"]["status"] for c in criteria], ["pass", "fail"])
         legacy = dict(s["evidence"]["late-pass"], id="unknown-environment", result="fail", artifact="fixture:legacy")
-        del legacy["check"]
+        del legacy["check"], legacy["finalization"]
         self.command("record_evidence", legacy)
         self.command("select_output", dict(task_id="local", attempt_id="subject", checks=["late-pass"]))
         criterion = snapshot(self.store.read(), now=NOW)["tasks"][0]["acceptance"][0]
@@ -451,6 +501,232 @@ class Lifecycle(unittest.TestCase):
         with self.assertRaisesRegex(StateError, "IDEMPOTENCY_CONFLICT"):
             self.store.apply(changed)
         self.assertEqual(snapshot(self.store.read(), now=NOW)["tasks"][0]["acceptance"][0]["qualification"]["status"], "pass")
+
+    def qualified(self, aid, cid="criterion-local"):
+        return next(q for q in snapshot(self.store.read(), now=NOW)["tasks"][0]["acceptance"]
+                    if q["id"] == cid)["subjects"][[q["attempt_id"] for q in next(
+                        c for c in snapshot(self.store.read(), now=NOW)["tasks"][0]["acceptance"]
+                        if c["id"] == cid)["subjects"]].index(aid)]
+
+    def test_body_exit_without_or_with_failed_teardown_never_qualifies(self):
+        self.request()
+        self.candidate("local", "subject", "tree:subject", integrate=False)
+        self.checked_proof("body", "subject", name="module", teardown=None)
+        self.operation("op", "integrate", aid="subject")
+        self.observe_operation("succeeded", oid="op")
+        receipt = self.command("integrate_candidate", dict(attempt_id="subject", operation_id="op",
+                                                           checks=["proof-subject"]))
+        self.assertEqual(receipt["result"]["qualification"]["criterion-local"]["status"], "unfinalized")
+        restarted = StateStore(self.root).read()
+        self.assertNotIn("finalization", restarted["evidence"]["body"])
+        self.assertEqual(snapshot(restarted, now=NOW)["tasks"][0]["acceptance"][0]["qualification"]["status"],
+                         "unfinalized")
+        before = self.store.read()
+        for bad in (dict(outcome="completed", reference="fixture-result:body", observed_at=NOW),
+                    dict(outcome="pending", reference="teardown:late", observed_at=NOW)):
+            with self.assertRaisesRegex(StateError, "FINALIZATION"):
+                self.command("finalize_evidence", dict(evidence_id="body", **bad), worker="worker")
+        with self.assertRaisesRegex(StateError, "ROLE"):
+            self.command("finalize_evidence", dict(evidence_id="body", outcome="completed",
+                                                   reference="teardown:late", observed_at=NOW), worker="intruder")
+        self.assertEqual(self.store.read(), before)
+        late = dict(evidence_id="body", outcome="completed", reference="teardown:late", observed_at=NOW)
+        self.command("finalize_evidence", late, worker="worker")
+        self.command("finalize_evidence", late, worker="worker")
+        with self.assertRaisesRegex(StateError, "FINALIZED"):
+            self.command("finalize_evidence", dict(late, outcome="failed"), worker="worker")
+        self.assertEqual(snapshot(self.store.read(), now=NOW)["tasks"][0]["acceptance"][0]["qualification"]["status"],
+                         "pass")
+        self.checked_proof("teardown-error", "subject", name="second-module", teardown="failed")
+        s = self.store.read()
+        criterion = snapshot(s, now=NOW)["tasks"][0]["acceptance"][0]
+        self.assertEqual(criterion["qualification"]["status"], "fail")
+        self.assertEqual(s["evidence"]["teardown-error"]["result"], "pass")
+        failed = next(c for c in criterion["qualification"]["checks"] if "teardown-error" in c["evidence_ids"])
+        self.assertEqual(failed["proof_status"], {"teardown-error": "fail"})
+        self.checked_proof("unknown-teardown", "subject", name="third-module", result="unknown", teardown=None)
+        self.checked_proof("teardown-rerun", "subject", name="second-module", supersedes=["teardown-error"])
+        self.assertEqual(snapshot(self.store.read(), now=NOW)["tasks"][0]["acceptance"][0]["qualification"]["status"],
+                         "unknown")
+
+    def test_legacy_and_platform_unobserved_checks_stay_unfinalized_with_distinct_reasons(self):
+        self.request()
+        self.candidate("local", "subject", "tree:subject", integrate=False)
+        self.checked_proof("legacy", "subject", name="legacy-check", reuse={}, teardown=None)
+        self.checked_proof("windows", "subject", name="windows-check", teardown=None)
+        self.command("finalize_evidence", dict(evidence_id="windows", outcome="unobserved", reference="teardown:windows",
+                                               observed_at=NOW, reason="platform win32: teardown not observable"),
+                     worker="worker")
+        with self.assertRaisesRegex(StateError, "FINALIZED"):
+            self.command("finalize_evidence", dict(evidence_id="windows", outcome="completed",
+                                                   reference="teardown:windows", observed_at=NOW), worker="worker")
+        with self.assertRaisesRegex(StateError, "FINALIZATION"):
+            self.command("finalize_evidence", dict(evidence_id="legacy", outcome="unobserved",
+                                                   reference="teardown:legacy", observed_at=NOW), worker="worker")
+        subject = self.qualified("subject")
+        self.assertEqual(subject["status"], "unfinalized")
+        statuses = {e: v for c in subject["checks"] for e, v in c["proof_status"].items()}
+        reasons = {e: v for c in subject["checks"] for e, v in c["reasons"].items()}
+        self.assertEqual((statuses["legacy"], statuses["windows"], statuses["proof-subject"]),
+                         ("unfinalized", "unfinalized", "pass"))
+        self.assertIn("legacy check", reasons["legacy"])
+        self.assertIn("unobserved", reasons["windows"])
+        self.assertIn("platform win32", reasons["windows"])
+        self.assertNotIn("proof-subject", reasons)
+        self.candidate("local", "second", "tree:second", integrate=False)
+        s = self.store.read()
+        carry = dict({k: v for k, v in s["evidence"]["windows"].items() if k != "finalization"}, id="carry",
+                     attempt_id="second", identity=s["attempts"]["second"]["result"]["identity"], carried_from="windows")
+        with self.assertRaisesRegex(StateError, "CARRY"):
+            self.command("record_evidence", carry, worker="worker")
+
+    def test_worker_cannot_finalize_evidence_outside_its_own_attempt(self):
+        self.request()
+        self.claim()
+        self.result()
+        self.observation("completed")
+        self.evidence("unbound", aid="none")
+        before = self.store.read()
+        with self.assertRaisesRegex(StateError, "ROLE"):
+            self.command("finalize_evidence", dict(evidence_id="unbound", outcome="completed",
+                                                   reference="teardown:unbound", observed_at=NOW), worker="worker")
+        self.assertEqual(self.store.read(), before)
+
+    def test_finalized_unaffected_check_carries_across_restart_but_affected_ones_hold(self):
+        reuse = dict(selector="tests/module.py::case", scope="focused", relevant_source="digest:module-a",
+                     config="gate-config:1", oracle="oracle:v1")
+        self.request()
+        self.candidate("local", "first", "tree:first", integrate=False)
+        self.checked_proof("focused", "first", name="unit", reuse=reuse)
+        self.checked_proof("partial", "first", name="partial-unit", reuse=reuse, teardown=None)
+        self.checked_proof("bare", "first", name="bare-unit", reuse={})
+        self.candidate("local", "second", "tree:second", integrate=False)
+        original = copy.deepcopy(self.store.read()["evidence"])
+        s = self.store.read()
+
+        def carry(origin, eid, **changes):
+            current = self.store.read()
+            payload = {k: v for k, v in current["evidence"][origin].items() if k not in {"finalization", "supersedes"}}
+            payload.update(id=eid, attempt_id="second", identity=current["attempts"]["second"]["result"]["identity"],
+                           carried_from=origin)
+            payload.update(changes)
+            return self.command("record_evidence", payload, worker="worker")
+
+        rejected = [("partial", {}), ("bare", {}), ("focused", {"result": "fail"}),
+                    ("focused", {"attempt_id": "first", "identity": s["attempts"]["first"]["result"]["identity"]}),
+                    ("focused", {"finalization": dict(outcome="completed", reference="teardown:copy", observed_at=NOW)})]
+        rejected += [("focused", {"check": dict(s["evidence"]["focused"]["check"], **{key: "changed"})})
+                     for key in ("relevant_source", "config", "oracle", "selector", "environment")]
+        rejected.append(("focused", {"check": dict(s["evidence"]["focused"]["check"], scope="integrated")}))
+        for origin, changes in rejected:
+            with self.subTest(origin=origin, changes=changes), self.assertRaisesRegex(StateError, "CARRY|FINALIZATION"):
+                carry(origin, "rejected", **changes)
+        carry("focused", "carried")
+        restarted = StateStore(self.root).read()
+        self.assertEqual({k: restarted["evidence"][k] for k in original}, original)
+        subject = self.qualified("second")
+        self.assertEqual(subject["status"], "pass")
+        self.assertIn({"carried": "pass"}, [c["proof_status"] for c in subject["checks"]])
+        output = subprocess.check_output([sys.executable, str(ROOT / "harness/architrave_cli.py"), "state",
+                                          "--repo", str(self.root), "context", "--tasks", "local", "--now", NOW],
+                                         text=True)
+        self.assertEqual(json.loads(output), snapshot(restarted, now=NOW, task_ids=["local"]))
+        self.checked_proof("later-origin-failure", "first", name="unit", reuse=reuse, result="fail")
+        self.assertEqual(self.qualified("second")["status"], "held")
+        self.assertEqual(self.store.read()["evidence"]["carried"]["result"], "pass")
+        with self.assertRaisesRegex(StateError, "CARRY"):
+            carry("focused", "disputed-carry")
+        self.checked_proof("origin-rerun", "first", name="unit", reuse=reuse,
+                           supersedes=["focused", "later-origin-failure"])
+        self.assertEqual(self.qualified("second")["status"], "held")
+        with self.assertRaisesRegex(StateError, "CARRY"):
+            carry("carried", "carry-of-copy")
+        carry("origin-rerun", "carried-rerun", supersedes=["carried"])
+        self.assertEqual(self.qualified("second")["status"], "pass")
+        self.correction("criterion-local", {"expected": "Materially changed behavior"}, collection="criteria")
+        s = self.store.read()
+        self.assertEqual(evidence_applicability(s, s["evidence"]["carried-rerun"]), "stale")
+
+    def test_focused_check_never_satisfies_required_integrated_check(self):
+        self.request()
+        self.command("add_criterion", dict(id="integrated-criterion", task_id="local", expected="Full suite passes",
+                                          source_refs=["owner"], kind="integration"))
+        self.candidate("local", "subject", "tree:subject", integrate=False)
+        reuse = dict(selector="suite:all", relevant_source="digest:tree", config="gate-config:1", oracle="oracle:v1")
+        self.checked_proof("focused-only", "subject", cid="integrated-criterion", name="module",
+                           reuse=dict(reuse, scope="focused"))
+        self.assertEqual(self.qualified("subject", "integrated-criterion")["status"], "unavailable")
+        self.checked_proof("integrated", "subject", cid="integrated-criterion", name="suite",
+                           reuse=dict(reuse, scope="integrated"))
+        self.assertEqual(self.qualified("subject", "integrated-criterion")["status"], "pass")
+        self.checked_proof("integrated-late", "subject", cid="integrated-criterion", name="suite-2",
+                           reuse=dict(reuse, scope="integrated"), teardown=None)
+        self.assertEqual(self.qualified("subject", "integrated-criterion")["status"], "unfinalized")
+
+    def test_partial_check_identity_is_held_not_qualified(self):
+        self.request()
+        self.candidate("local", "subject", "tree:subject", integrate=False)
+        full = dict(selector="tests/module.py::case", scope="focused", relevant_source="digest:module",
+                    config="gate-config:1", oracle="oracle:v1")
+        self.checked_proof("full", "subject", name="full", reuse=full)
+        self.assertEqual(self.qualified("subject")["status"], "pass")
+        for missing in sorted(full):
+            reuse = {k: v for k, v in full.items() if k != missing}
+            self.checked_proof("missing-" + missing, "subject", name="partial-" + missing, reuse=reuse)
+        subject = self.qualified("subject")
+        self.assertEqual(subject["status"], "held")
+        self.assertEqual({e: v for c in subject["checks"] for e, v in c["proof_status"].items()},
+                         {"proof-subject": "pass", "full": "pass", **{"missing-" + k: "held" for k in full}})
+        self.checked_proof("bare-fail", "subject", name="bare-fail", reuse={}, result="fail")
+        self.checked_proof("bare-teardown", "subject", name="bare-teardown", reuse={}, teardown="failed")
+        statuses = {e: v for c in self.qualified("subject")["checks"] for e, v in c["proof_status"].items()}
+        self.assertEqual((statuses["bare-fail"], statuses["bare-teardown"]), ("fail", "fail"))
+        self.assertEqual(self.qualified("subject")["status"], "fail")
+
+    @unittest.skipUnless(os.name == "posix", "gate teardown is observed through POSIX process groups")
+    def test_gate_receipts_record_observed_or_failed_teardown(self):
+        from platform_launch import configured_recipe
+        self.request()
+        self.candidate("local", "subject", "tree:subject", integrate=False)
+        config, receipts = self.root / "architrave.config.json", self.root / "gate-receipts.json"
+
+        def gate(test, code):
+            config.write_text(json.dumps(dict(kind="knowledge", build=configured_recipe([sys.executable, "-c", "pass"]),
+                                              test=configured_recipe([sys.executable, "-c", test]))), encoding="utf-8")
+            run = subprocess.run([sys.executable, str(ROOT / "gates/gate_runner.py"), "checks", "--repo", str(self.root),
+                                  "--evidence", str(receipts)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, code, run.stdout + run.stderr)
+            return {r["name"]: r for r in json.loads(receipts.read_text(encoding="utf-8"))["checks"]}["test"]
+
+        def record(eid, row):
+            s = self.store.read()
+            self.command("record_evidence", dict(
+                id=eid, criterion_id="criterion-local", inputs=inputs(s, "local", "criterion-local"), attempt_id="subject",
+                identity=s["attempts"]["subject"]["result"]["identity"], artifact=row["artifact"], result=row["result"],
+                method="gate_runner checks --evidence", observed_at=row["finalization"]["observed_at"],
+                limitations="Local fixture recipe", check=row["check"], finalization=row["finalization"]))
+            return {e: v for c in self.qualified("subject")["checks"] for e, v in c["proof_status"].items()}[eid]
+
+        git = ["git", "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "-C", str(self.root)]
+        gate("pass", 0)
+        subprocess.run([*git, "init", "-q"], check=True)
+        subprocess.run([*git, "add", "architrave.config.json"], check=True)
+        subprocess.run([*git, "commit", "-qm", "fixture"], check=True)
+        row = gate("pass", 0)
+        self.assertTrue(row["check"]["relevant_source"].startswith(("git-tree:", "git-worktree:")))
+        self.assertEqual(record("gate-pass", row), "pass")
+        self.assertEqual(self.qualified("subject")["status"], "pass")
+        lingering = ("import subprocess, sys; from pathlib import Path; d = subprocess.DEVNULL; "
+                     "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'], "
+                     "stdin=d, stdout=d, stderr=d); Path('child.pid').write_text(str(p.pid))")
+        try:
+            row = gate(lingering, 1)
+        finally:
+            os.kill(int((self.root / "child.pid").read_text()), 9)
+        self.assertEqual((row["result"], row["teardown"]), ("pass", "failed"))
+        self.assertEqual(record("gate-lingering", row), "fail")
+        self.assertEqual(self.qualified("subject")["status"], "fail")
+        self.assertEqual(self.store.read()["evidence"]["gate-lingering"]["result"], "pass")
 
     def test_legacy_comparable_conflict_is_explicit_but_unbound_pass_not_qualified(self):
         self.request()
@@ -553,6 +829,70 @@ class Lifecycle(unittest.TestCase):
         self.assertEqual(list(before["tasks"]), list(after["tasks"]))
         self.assertEqual(after["corrections"][0]["before"]["title"], "Implement local")
         self.assertEqual(after["corrections"][0]["source_refs"], ["owner"])
+
+    def test_resume_after_stop_and_one_criterion_correction(self):
+        self.request()
+        goal = self.store.read()["goals"]["goal-local"]
+        tasks = [
+            dict(id=tid, goal_id=goal["id"], title=tid, source_refs=["owner"], depends_on=[],
+                 criteria=[], progress="", disposition=disposition, activation="automatic",
+                 paths=[f"src/{tid}"])
+            for tid, disposition in (("held", "deferred"), ("next", "active"), ("unselected", "active"))
+        ]
+        self.command("record_request", dict(goal=goal, tasks=tasks, criteria=[], constraints=[]))
+        self.command("add_criterion", dict(id="criterion-changed", task_id="local", kind="implementation",
+                                           expected="Original threshold", source_refs=["owner"]))
+        self.claim()
+        self.observation("running")
+        self.result()
+        self.checked_proof("kept-proof", "attempt")
+        self.checked_proof("changed-proof", "attempt", cid="criterion-changed")
+        scope = ["local", "held", "next"]
+        before = snapshot(self.store.read(), now=NOW, task_ids=scope)
+        self.assertEqual([c["subjects"][0]["status"] for c in before["tasks"][0]["acceptance"]],
+                         ["pass", "pass"])
+
+        self.command("request_stop", {"attempt_id": "attempt"})
+        self.observation("cancelled", ack=True)
+        stopped = self.store.read()
+        self.command("record_source", dict(id="owner-threshold", kind="owner", reference="message:owner-threshold",
+                                           excerpt="Change only the threshold on the stopped task.", available=True))
+        self.correction("criterion-changed", {"expected": "Corrected threshold"},
+                        collection="criteria", source="owner-threshold")
+
+        self.store = StateStore(self.root)
+        resumed = self.store.read()
+        self.assertEqual(resumed["tasks"], stopped["tasks"])
+        self.assertEqual(resumed["goals"], stopped["goals"])
+        self.assertEqual(set(resumed["criteria"]), set(stopped["criteria"]))
+        self.assertEqual(resumed["attempts"], stopped["attempts"])
+        self.assertEqual(resumed["evidence"], stopped["evidence"])
+        correction, = resumed["corrections"]
+        self.assertEqual((correction["target"], correction["source_refs"], correction["before"]["expected"],
+                          correction["after"]["expected"]),
+                         ("criterion-changed", ["owner-threshold"], "Original threshold", "Corrected threshold"))
+        view = snapshot(resumed, now=NOW, task_ids=scope)
+        self.assertEqual(view["goals"], [goal])
+        self.assertEqual([t["id"] for t in view["tasks"]], scope)
+        self.assertEqual([t["goal_id"] for t in view["tasks"]], [goal["id"]] * len(scope))
+        local, held, eligible = view["tasks"]
+        self.assertEqual(local["owners"], [])
+        self.assertEqual((view["attempts"][0]["activity"], view["attempts"][0]["stop"]),
+                         ("cancelled", "acknowledged"))
+        kept, changed = local["acceptance"]
+        self.assertEqual((kept["evidence"][0]["applicability"], kept["subjects"][0]["status"]), ("current", "pass"))
+        self.assertEqual((changed["evidence"][0]["applicability"], changed["subjects"][0]["status"]),
+                         ("stale", "unavailable"))
+        self.assertTrue(held["holds"])
+        self.assertEqual(eligible["holds"], [])
+        self.assertEqual(view["next_action"], {"kind": "work", "task_id": "next"})
+        self.assertIn("no automatic restart", " ".join(local["holds"]))
+        with self.assertRaisesRegex(StateError, "TERMINAL"):
+            self.observation("running")
+        output = subprocess.check_output([sys.executable, str(ROOT / "harness/architrave_cli.py"), "state",
+                                          "--repo", str(self.root), "context", "--tasks", ",".join(scope),
+                                          "--now", NOW], text=True)
+        self.assertEqual(json.loads(output), view)
 
     def test_proposals_questions_and_deferred_dependencies_do_not_activate(self):
         self.request()
@@ -867,6 +1207,89 @@ class Lifecycle(unittest.TestCase):
         with self.assertRaisesRegex(StateError, "IDEMPOTENCY_CONFLICT"):
             self.store.apply(command)
         self.assertEqual(before, self.store.read())
+
+    def test_cli_grows_and_reopens_snapshot_above_former_size_bound(self):
+        self.request()
+        self.correction("local", {"title": "Keep the original correction"})
+        expected = self.store.read()
+        for marker in ("a", "b"):
+            source = dict(id=f"source-{marker}", kind="document", reference=f"host:{marker}",
+                          excerpt=marker * (2 * 1024 * 1024), available=True)
+            receipt = self.command("record_source", source)
+            expected["sources"][source["id"]] = source
+            expected["receipts"][f"command-{self.sequence}"] = receipt
+            expected["revision"] += 1
+        self.assertGreater(self.store.path.stat().st_size, 4 * 1024 * 1024)
+        command = dict(project_id="project", command_id="after-size-bound", expected_revision=expected["revision"],
+                       operation="set_phase", payload={"phase": "review"})
+        cli = [sys.executable, str(ROOT / "harness/architrave_cli.py"), "state", "--repo", str(self.root)]
+        result = subprocess.run(cli + ["apply", "--command", "-"], input=encode(command), capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        reopened = StateStore(self.root).read()
+        expected["phase"] = "review"
+        expected["revision"] += 1
+        expected["receipts"][command["command_id"]] = json.loads(result.stdout)
+        for key in expected.keys() - {"updated_at", "integrity"}:
+            self.assertEqual(reopened[key], expected[key], key)
+
+        valid = self.store.path.read_bytes()
+        self.assertIn(b'"phase":"review"', valid)
+        for invalid, error in (
+            (valid.replace(b'"phase":"review"', b'"phase":"held"', 1), b"UNSUPPORTED_EDIT:"),
+            (b'{"schema":"architrave.lifecycle.v1",' + valid[1:], b"DUPLICATE_KEY:"),
+        ):
+            with self.subTest(error=error):
+                self.store.path.write_bytes(invalid)
+                result = subprocess.run(cli + ["context"], capture_output=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(error, result.stderr)
+
+    def test_cli_grows_receipts_above_former_count_bound_and_replays_after_restart(self):
+        original = dict(project_id="project", command_id="original", expected_revision=0,
+                        operation="set_phase", payload={"phase": "review"})
+        original_receipt = self.store.apply(original)
+        self.request()
+        self.correction("local", {"title": "Retain this correction"})
+        before = self.store.read()
+        # Prepare an existing valid history to avoid thousands of whole-snapshot replacements.
+        former_limit = 4096
+        for revision in range(before["revision"], former_limit):
+            prior = dict(original, command_id=f"prior-{revision}", expected_revision=revision)
+            before["receipts"][prior["command_id"]] = dict(digest=sha256_value(prior), revision=revision + 1,
+                                                          result={"operation": "set_phase"}, worker=None)
+        before["revision"] = former_limit
+        seal(before)
+        self.store.path.write_bytes(encode(before))
+        self.assertLess(self.store.path.stat().st_size, 4 * 1024 * 1024)
+
+        command = dict(original, command_id="after-count-bound", expected_revision=former_limit,
+                       payload={"phase": "held"})
+        cli = [sys.executable, str(ROOT / "harness/architrave_cli.py"), "state", "--repo", str(self.root),
+               "apply", "--command", "-"]
+        result = subprocess.run(cli, input=encode(command), capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        receipt = json.loads(result.stdout)
+        after = StateStore(self.root).read()
+        before["phase"] = "held"
+        before["revision"] = former_limit + 1
+        before["receipts"][command["command_id"]] = receipt
+        for key in before.keys() - {"updated_at", "integrity"}:
+            self.assertEqual(after[key], before[key], key)
+
+        persisted = self.store.path.read_bytes()
+        result = subprocess.run(cli, input=encode(original), capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), original_receipt)
+        for request, options, error in (
+            (dict(original, payload={"phase": "held"}), [], b"IDEMPOTENCY_CONFLICT:"),
+            (original, ["--worker", "other"], b"IDEMPOTENCY_CONFLICT:"),
+            (dict(original, command_id="stale"), [], b"STALE_REVISION:"),
+        ):
+            with self.subTest(error=error, options=options):
+                result = subprocess.run(cli + options, input=encode(request), capture_output=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(error, result.stderr)
+        self.assertEqual(self.store.path.read_bytes(), persisted)
 
     def test_concurrent_expected_revision_has_one_winner(self):
         context = multiprocessing.get_context("spawn")
@@ -1274,6 +1697,212 @@ StateStore(sys.argv[2]).apply(dict(project_id='project', command_id='crash', exp
         self.command("observe_source", {"id": "owner", "available": False})
         self.assertIn("source unavailable: owner", snapshot(self.store.read(), now=NOW)["tasks"][0]["holds"])
 
+    def test_classification_dispatches_unrun_qualification_without_verifying_it(self):
+        self.request()
+        self.candidate("local", "written", "tree:written")
+        self.command("select_output", dict(task_id="local", attempt_id="written", checks=[]))
+        view = snapshot(self.store.read(), now=NOW)
+        self.assertEqual(("Code ready", "ready_to_qualify"), tuple(view["tasks"][0][k]
+                         for k in ("progress", "classification")))
+        self.assertEqual({"kind": "qualify", "task_id": "local"}, view["next_action"])
+        self.command("claim_task", dict(id="qualifier", task_id="local", worker="review-worker",
+                                        host="host:qualifier", read_only=True, purpose="qualification"))
+        self.assertEqual("Code ready", self.store.read()["tasks"]["local"]["progress"])
+        self.assertEqual("running", snapshot(self.store.read(), now=NOW)["tasks"][0]["classification"])
+        s = self.store.read()
+        proof = copy.deepcopy(s["evidence"]["proof-written"])
+        proof.update(id="qualified", artifact="check:qualified")
+        proof.pop("finalization")
+        self.command("record_evidence", proof, worker="review-worker")
+        self.command("finalize_evidence", dict(evidence_id="qualified", outcome="completed",
+                     reference="teardown:qualified", observed_at=NOW), worker="review-worker")
+        self.observation("completed", aid="qualifier")
+        self.command("select_output", dict(task_id="local", attempt_id="written", checks=["qualified"]))
+        self.assertEqual("verified_complete", snapshot(self.store.read(), now=NOW)["tasks"][0]["classification"])
+
+    def test_classification_unknown_preflight_reclassifies_only_affected_work(self):
+        self.request()
+        self.request("independent")
+        unknown = dict(criterion_id="criterion-local", status="unknown", evidence="Availability has not been checked",
+                       reference="observation:unrun", observed_at=NOW,
+                       preflight=dict(action="Read the configured service health only", grant_ref="owner"))
+        receipt = self.command("observe_prerequisite", unknown)
+        s = self.store.read()
+        original_inputs = inputs(s, "local")
+        view = snapshot(s, now=NOW)
+        self.assertEqual("unknown_prerequisite", view["tasks"][0]["classification"])
+        self.assertEqual({"work", "preflight"}, {a["kind"] for a in view["runnable_actions"]})
+        with self.assertRaisesRegex(StateError, "prerequisite"):
+            self.claim()
+        self.command("claim_task", dict(id="inspect", task_id="local", worker="worker",
+                                        host="host:read-only", read_only=True, purpose="preflight"))
+        with self.assertRaisesRegex(StateError, "read-only"):
+            self.operation(aid="inspect")
+        self.command("observe_prerequisite", dict(criterion_id="criterion-local", status="available",
+                     evidence="Read-only health returned the required endpoint", reference="host:health",
+                     observed_at=NOW, attempt_id="inspect"), worker="worker")
+        self.observation("completed", aid="inspect")
+        s = self.store.read()
+        self.assertEqual(original_inputs, inputs(s, "local"))
+        self.assertEqual("unknown", receipt["result"]["observation"]["status"])
+        self.assertEqual(["work", "work"], [a["kind"] for a in snapshot(s, now=NOW)["runnable_actions"]])
+        self.claim()
+
+    def test_classification_real_blockers_require_metadata_and_denial_release(self):
+        self.request()
+        self.request("spare")
+        denied = dict(criterion_id="criterion-local", status="denied", evidence="Host denied the configured action",
+                      reference="host:denied", observed_at=NOW)
+        with self.assertRaisesRegex(StateError, "responsible owner"):
+            self.command("observe_prerequisite", denied)
+        denied.update(owner="owner:permission", release_condition="Host grants exactly the configured action")
+        self.command("observe_prerequisite", denied)
+        view = snapshot(self.store.read(), now=NOW)
+        self.assertEqual("blocked", view["tasks"][0]["classification"])
+        self.assertEqual("criterion-local", view["tasks"][0]["dispatch"]["blockers"][0]["criterion_id"])
+        self.assertEqual([{"kind": "work", "task_id": "spare"}], view["runnable_actions"])
+        self.correction("criterion-local", {"expected": "Revised criterion"}, collection="criteria")
+        self.assertEqual("blocked", snapshot(self.store.read(), now=NOW)["tasks"][0]["classification"])
+        released = dict(criterion_id="criterion-local", status="available", evidence="Host observed exact new grant",
+                        reference="host:grant", observed_at=NOW)
+        with self.assertRaises(StateError):
+            self.command("observe_prerequisite", released)
+        self.command("observe_prerequisite", dict(released, release_sources=["owner"]))
+        self.assertEqual("implementation_needed", snapshot(self.store.read(), now=NOW)["tasks"][0]["classification"])
+
+    def test_classification_partial_legacy_checks_are_runnable_not_real_blockers(self):
+        self.request()
+        self.candidate("local", "written", "tree:written")
+        self.command("select_output", dict(task_id="local", attempt_id="written", checks=[]))
+        s = self.store.read()
+        proof = copy.deepcopy(s["evidence"]["proof-written"])
+        proof.update(id="legacy", artifact="check:legacy", check={"name": "legacy", "environment": "fixture-local"})
+        proof.pop("finalization")
+        self.command("record_evidence", proof)
+        self.command("select_output", dict(task_id="local", attempt_id="written", checks=["legacy"]))
+        task = snapshot(self.store.read(), now=NOW)["tasks"][0]
+        self.assertEqual("unfinalized", task["acceptance"][0]["qualification"]["status"])
+        self.assertEqual("ready_to_qualify", task["classification"])
+        self.assertTrue(task["dispatch"]["eligible"])
+        self.assertEqual([], task["dispatch"]["blockers"])
+
+    def test_classification_denied_check_does_not_hold_other_read_only_criteria(self):
+        self.request()
+        self.command("add_criterion", dict(id="metadata", task_id="local", expected="Read configured metadata",
+                                           source_refs=["owner"], kind="runtime"))
+        self.candidate("local", "written", "tree:written")
+        self.command("observe_prerequisite", dict(criterion_id="criterion-local", status="denied",
+                     evidence="Paid comparison prohibited", reference="host:prohibition", observed_at=NOW,
+                     owner="owner:paid-comparison", release_condition="Owner authorizes only the paid comparison"))
+        task = snapshot(self.store.read(), now=NOW)["tasks"][0]
+        self.assertEqual("ready_to_qualify", task["classification"])
+        self.assertEqual(["metadata"], task["dispatch"]["criteria"])
+        self.command("claim_task", dict(id="metadata-worker", task_id="local", worker="reader", host="host:reader",
+                                        read_only=True, purpose="qualification", criteria=["metadata"]))
+        s = self.store.read()
+        proof = copy.deepcopy(s["evidence"]["proof-written"])
+        proof.update(id="forbidden", artifact="check:forbidden")
+        with self.assertRaises(StateError):
+            self.command("record_evidence", proof, worker="reader")
+        proof.update(id="metadata-proof", artifact="check:metadata", criterion_id="metadata",
+                     inputs=inputs(s, "local", "metadata"))
+        self.command("record_evidence", proof, worker="reader")
+        self.observation("completed", aid="metadata-worker")
+        self.assertEqual("denied", self.store.read()["criteria"]["criterion-local"]["prerequisite"]["status"])
+        self.assertNotEqual("verified_complete", snapshot(self.store.read(), now=NOW)["tasks"][0]["classification"])
+
+    def test_classification_unknown_without_grant_preserves_unaffected_qualification(self):
+        self.request()
+        self.command("add_criterion", dict(id="metadata", task_id="local", expected="Read configured metadata",
+                                           source_refs=["owner"], kind="runtime"))
+        self.candidate("local", "written", "tree:written")
+        self.command("observe_prerequisite", dict(criterion_id="criterion-local", status="unknown",
+                     evidence="Comparison not inspected; no inspection grant", reference="host:unrun", observed_at=NOW))
+        view = snapshot(self.store.read(), now=NOW)
+        task = view["tasks"][0]
+        self.assertEqual("ready_to_qualify", task["classification"])
+        self.assertEqual(["metadata"], task["dispatch"]["criteria"])
+        self.assertEqual([{"kind": "qualify", "task_id": "local"}], view["runnable_actions"])
+        with self.assertRaises(StateError):
+            self.command("claim_task", dict(id="comparison-worker", task_id="local", worker="reader", host="host:reader",
+                         read_only=True, purpose="qualification", criteria=["criterion-local"]))
+        self.command("claim_task", dict(id="metadata-worker", task_id="local", worker="reader", host="host:reader",
+                                        read_only=True, purpose="qualification", criteria=["metadata"]))
+        with self.assertRaises(StateError):
+            self.command("claim_task", dict(id="duplicate-worker", task_id="local", worker="other", host="host:other",
+                         read_only=True, purpose="qualification", criteria=["metadata"]))
+        self.assertEqual([], snapshot(self.store.read(), now=NOW)["runnable_actions"])
+        self.observation("completed", aid="metadata-worker")
+        self.assertEqual("unknown", self.store.read()["criteria"]["criterion-local"]["prerequisite"]["status"])
+        self.command("observe_source", dict(id="owner", available=False))
+        self.assertEqual([], snapshot(self.store.read(), now=NOW)["runnable_actions"])
+        with self.assertRaises(StateError):
+            self.command("claim_task", dict(id="unavailable-source", task_id="local", worker="reader", host="host:reader",
+                         read_only=True, purpose="qualification", criteria=["metadata"]))
+
+    def test_classification_concurrent_and_duplicate_preflight_claims_have_one_owner(self):
+        self.request()
+        self.command("observe_prerequisite", dict(criterion_id="criterion-local", status="unknown",
+                     evidence="Inspection unrun", reference="fixture:unrun", observed_at=NOW,
+                     preflight=dict(action="Read configured health only", grant_ref="owner")))
+        revision = self.store.read()["revision"]
+        ctx = multiprocessing.get_context("spawn")
+        ready, output = ctx.Event(), ctx.Queue()
+        children = [ctx.Process(target=classification_claim_writer, args=(str(self.root), revision, cid, ready, output))
+                    for cid in ("preflight-a", "preflight-b")]
+        for child in children:
+            child.start()
+        ready.set()
+        results = [output.get(timeout=10) for _ in children]
+        for child in children:
+            child.join(10)
+            self.assertEqual(0, child.exitcode)
+        self.assertEqual(["STALE_REVISION", "ok"], sorted(result[0] for result in results))
+        s = self.store.read()
+        self.assertEqual(1, len(s["attempts"]))
+        winner = next(iter(s["attempts"]))
+        replay = dict(project_id="project", command_id=winner, expected_revision=revision, operation="claim_task",
+                      payload=dict(id=winner, task_id="local", worker=winner, host="fixture:host",
+                                   read_only=True, purpose="preflight"))
+        self.assertEqual(s["receipts"][winner], self.store.apply(replay))
+        with self.assertRaises(StateError):
+            self.command("claim_task", dict(id="third", task_id="local", worker="third", host="fixture:third",
+                                            read_only=True, purpose="preflight"))
+        self.assertEqual("running", snapshot(self.store.read(), now=NOW)["tasks"][0]["classification"])
+
+    def test_classification_unknown_without_grant_and_stopped_preflight_cannot_release(self):
+        self.request()
+        unknown = dict(criterion_id="criterion-local", status="unknown", evidence="Inspection unrun",
+                       reference="fixture:unrun", observed_at=NOW)
+        self.command("observe_prerequisite", unknown)
+        self.assertEqual("unknown_prerequisite", snapshot(self.store.read(), now=NOW)["tasks"][0]["classification"])
+        self.assertFalse(snapshot(self.store.read(), now=NOW)["tasks"][0]["dispatch"]["eligible"])
+        with self.assertRaises(StateError):
+            self.command("claim_task", dict(id="no-grant", task_id="local", worker="worker", host="fixture:host",
+                                            read_only=True, purpose="preflight"))
+        self.command("observe_prerequisite", dict(unknown, preflight=dict(action="Read configured health", grant_ref="owner")))
+        self.command("claim_task", dict(id="inspect", task_id="local", worker="worker", host="fixture:host",
+                                        read_only=True, purpose="preflight"))
+        self.command("request_stop", dict(attempt_id="inspect"))
+        with self.assertRaises(StateError):
+            self.command("observe_prerequisite", dict(criterion_id="criterion-local", status="available",
+                         evidence="Claimed health", reference="fixture:health", observed_at=NOW,
+                         attempt_id="inspect"), worker="worker")
+        self.assertEqual("unknown", self.store.read()["criteria"]["criterion-local"]["prerequisite"]["status"])
+
+    def test_classification_stop_uncertain_effect_and_no_evidence_never_complete(self):
+        self.request()
+        self.claim()
+        self.operation()
+        self.command("request_stop", dict(attempt_id="attempt"))
+        self.observation("cancelled", ack=True)
+        self.command("record_progress", dict(task_id="local", progress="Code ready"))
+        task = snapshot(self.store.read(), now=NOW)["tasks"][0]
+        self.assertEqual("held", task["classification"])
+        self.assertFalse(task["dispatch"]["eligible"])
+        self.assertEqual("unavailable", task["acceptance"][0]["qualification"]["status"])
+        self.assertEqual([], task["dispatch"]["blockers"])
+
     def test_cli_round_trip_real_import_context_and_board(self):
         root = self.root / "cli"
         root.mkdir()
@@ -1422,6 +2051,32 @@ StateStore(sys.argv[2]).apply(dict(project_id='project', command_id='crash', exp
             with self.subTest(op=op), self.assertRaises(StateError):
                 self.command(op, payload)
             self.assertEqual(before, self.store.path.read_bytes())
+
+    def test_cli_bounds_commands_from_file_and_stdin_without_replacing_snapshot(self):
+        cli = [sys.executable, str(ROOT / "harness/architrave_cli.py"), "state", "--repo", str(self.root),
+               "apply", "--command"]
+        command = dict(project_id="project", command_id="bounded", expected_revision=0,
+                       operation="set_phase", payload={"phase": "review"})
+        bounded = encode(command).ljust(4 * 1024 * 1024, b" ")
+        nested = command["payload"]["phase"]
+        for _ in range(41):
+            nested = [nested]
+        too_deep = encode(dict(command, payload={"phase": nested}))
+        before = self.store.path.read_bytes()
+        command_file = self.root / "command.json"
+        for data, error in ((bounded + b" ", b"SIZE:"), (too_deep, b"DEPTH:")):
+            command_file.write_bytes(data)
+            for path, input_data in (("-", data), (str(command_file), None)):
+                with self.subTest(error=error, path=path):
+                    result = subprocess.run(cli + [path], input=input_data, capture_output=True)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn(error, result.stderr)
+                    self.assertEqual(self.store.path.read_bytes(), before)
+
+        command_file.write_bytes(bounded)
+        result = subprocess.run(cli + [str(command_file)], capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.store.read()["phase"], "review")
 
     def test_real_watcher_refresh_failure_preserves_revision_with_error(self):
         self.request()

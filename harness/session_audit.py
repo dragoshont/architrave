@@ -13,7 +13,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "gates"))
-from delivery_check import owner_reference
+from delivery_check import owner_reference, owner_words
 from delivery_audit import digest
 from validate_learning import SECRET_RE
 
@@ -114,12 +114,13 @@ def collect_session(sid: str, turn: str | None = None, snapshot_bytes: int | Non
         if event["type"] != "user.message":
             continue
         try:
-            reference = owner_reference(event["id"], [event])
+            # A verified relay contributes only its complete cited owner sources, not the sender's text.
+            reference = owner_reference(event["id"], events, relay=True)
         except ValueError as exc:
             warnings.append(f"Owner attribution unavailable for {event['id']}: {exc}")
             continue
         owners.append({**reference, "timestamp": event.get("timestamp"),
-                       **excerpt(event["data"]["content"])})
+                       **excerpt(owner_words(reference, event))})
     selected = events
     if turn:
         starts = [i for i, e in enumerate(events) if e["id"] == turn and e["type"] == "assistant.turn_start"]

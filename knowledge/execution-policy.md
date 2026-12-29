@@ -6,18 +6,23 @@ The current default uses the canonical lifecycle API and `.architrave/state.yaml
 (`docs/lifecycle-state.md`), with blank, In progress and Code ready progress.
 Existing tasks.md is imported once at a reconciled ownership boundary; after
 selection it is historical or a generated compatibility view, not writable authority.
+Malformed selected state fails explicitly; do not fall back to tasks.md, SPEC
+or a legacy Run. Restore the case, phase and next action from scoped state
+context and actual host observations.
 Original owner requests and later corrections govern scope; tasks,
 observable behavior and actual evidence govern progress. Do not create SPEC.md,
 REQ rows, delivery declarations or new approval stages to perform ordinary work.
 The program board reads the same immutable lifecycle revision as agent context;
-unavailable boards do not block independently
-authorized actions. Copilot's SPEC/REQ completion barrier is retired. Retained
-pre-tool-use commands are compatibility no-ops; never delete or rewrite historical
-evidence to get a turn to close. Startup guidance and advisory loop detection remain.
+open and read one when available, including for direct non-trivial work.
+Unavailable boards do not block independently authorized actions.
+Copilot's SPEC/REQ completion barrier is retired. Retained pre-tool-use commands
+are compatibility no-ops; never delete or rewrite historical evidence to get
+a turn to close. Startup guidance and advisory loop detection remain.
 
-The legacy requirements, delivery-audit and canonical Run sections below apply
-only when those operations are explicitly selected. They do not reintroduce
-mandatory SPEC/REQ tracking or completion checks into the current task workflow.
+Legacy requirements, delivery-audit and Run instructions apply only to those
+explicitly selected operations. They do not reintroduce mandatory SPEC/REQ
+tracking or completion checks into the current task workflow. A selected
+safety-only Run retains its scoped protections, not task or dispatch authority.
 
 Domain/service reasoning stays in the existing Service Architect and
 `knowledge/backend.md`, applied inline when direct work suffices. Preserve the
@@ -87,6 +92,23 @@ No new roadmap certificate, repeated approval or handback cycle is required.
 
 ### Worker readiness and observable handback
 
+Unknown/unrun is not blocked. Lifecycle `classification` separates implementation
+needed, ready qualification, running, integration/review pending, verified complete,
+observed blockers and other authority/ownership holds without changing progress.
+Read `runnable_actions` incrementally: claim and dispatch independently eligible
+work while other qualification, discovery and integration remain pending.
+A real blocker binds its exact criterion, observed supporting evidence, responsible
+owner/decision path and release condition. An unknown prerequisite instead receives
+a bounded read-only preflight only under existing host grants. A reported grant
+reference is not authority; no sidebar or state API can enforce private host tools.
+Never label unfinalized/legacy checks or elapsed time as observed unavailability.
+Run the existing matched required oracle, not a new aggregate research/qualification
+sequence or repeated broad suites. Reclassify only affected observations and keep
+receipt, evidence, original criteria and scope reservations intact. A paid-action
+denial holds that action, not permitted independent metadata/source review; scoped
+read-only qualification can retain unaffected criteria while full acceptance
+remains unmet. Owner stops, unknown effects and live conflicting owners still bind.
+
 Code ready includes written in-scope behavior and its producer/consumer wiring.
 An interface-only adapter, disabled required composition or unconnected helper
 is missing implementation, not merely absent runtime qualification. Distinguish
@@ -122,6 +144,71 @@ can flag supported standalone waits, not infer semantic lack of progress or
 guarantee that a worker responds. No arbitrary coding deadline, read quota,
 forced reset, permission override or new approval stage follows.
 
+### Ownership-aware problem management
+
+This is the default for the coordinator and all delegated implementers, not
+an optional note or a new gate. Investigate an obstacle on its first occurrence,
+before reporting a blocker or waiting. Reuse `systematic-debugging`:
+
+1. Reproduce the exact obstacle and collect the smallest relevant evidence:
+   resource identity, real creation/attempt owner and project, failure/log excerpt,
+   current effect and applicable existing authority. Use target-specific metadata,
+   not repeated broad checks. Do not expose argv/environment secrets or read
+   private browser data. Unknown inspection, unsupported tooling and pending tests
+   remain runnable permitted preflight, not observed denial or a wait deadline.
+2. Distinguish a known owned stale disposable resource, an unrelated project's
+   resource, unknown ownership/unsupported inspection and a genuine permission
+   denial. PID, command name, label, same user, claimed project, file age and lock
+   contents do not prove ownership or cleanup authority. Require real creation
+   provenance, current attempt/liveness and existing grants; revalidate identity
+   immediately before correction against PID/inode/container-ID reuse and concurrent
+   changes. If a safe conditional action is unavailable, preserve the resource.
+3. Use the least-disruptive scoped correction. Clean up positively owned disposable
+   resources only within existing authority; otherwise use a free local alternative
+   only if the existing configurable contract permits it and consumers stay aligned.
+   Preserve the original criterion, including required authenticated browser state:
+   a fresh empty profile is not equivalent to an authenticated persistent profile.
+   Never stop/delete unrelated or unknown resources, guess a PID mapping, clear
+   another owner's lock/lease/reservation or bypass a real denial. A stale browser
+   profile/lock, container, subprocess, lease, reservation, workspace/file conflict
+   follows the same rule as a port conflict. A free port/profile alone is not proof
+   that changing the original target is permitted.
+4. Reconcile uncertain or already-completed effects before any retry. Independently
+   verify the correction, rerun the original assignment/check and preserve its
+   original acceptance. Failed correction is not recovery; an already-completed
+   effect must not be duplicated. Route a misowned blocker promptly with evidence,
+   owner and release condition; continue independent eligible work. Retain real
+   host denials, scoped stops, protected decisions and unknown external effects.
+   Existing lane-local same-fingerprint stops remain; rewording the error or
+   changing tools/accounts does not clear a denial or stop.
+
+A safe scoped mitigation can restore authorized work before the full permanent
+root cause is known. First establish enough identity, authority and impact to
+choose that mitigation safely; report mitigation separately from a permanent fix.
+Lease expiry alone is not fencing or evidence that a previous owner stopped.
+
+The existing advisory post-tool hook diagnoses eligible failures immediately;
+successful source reads do not become failures because they mention errors.
+An explicit successful shell result with integer exit zero is not overridden
+by printed error examples. Legacy/nested failure text is reported, unconfirmed
+evidence for permitted diagnosis, not an authenticated denial. A failed command
+retains its actual outcome; EACCES/EPERM in a lock report can mean contention.
+Actual inspector permission errors and host-failure denial outcomes retain
+their scoped holds.
+`python harness/architrave_cli.py diagnose --kind port --port <port>` reads failure
+text on stdin and inspects only that explicitly supplied literal loopback endpoint;
+an endpoint in tool stdout is not bound to the failed operation or an inspection
+grant. Automatic text diagnosis leaves it uninspected. For an explicit
+profile lock, use `--kind profile-lock --path <absolute-lock-path>`; only lstat
+metadata is read, never lock contents or profile data. lstat avoids dereferencing
+the final entry, not symlinks in parent directories; the existing host path grant
+must cover that traversal. No safe global traversal or cleanup is inferred. Other kinds
+without a supported target inspector remain uninspected, not denied. This helper
+cannot authenticate a creator, grant cleanup, perform mutation or establish
+recovery. The current host performs authorized correction and original-assignment
+verification; retain those observations in existing task evidence, not a second
+problem tracker or diagnostic certificate.
+
 ### Final review and publication handoff
 
 Keep the final feature review after the coding pass. Recheck accepted fixes on
@@ -155,7 +242,7 @@ truth. An absent/unsupported request inherits the parent and reports that fact.
 
 The owner's development loop remains an active instruction across turns,
 corrections, child returns, compaction and handoffs, not a disposable plan.
-Use the existing task/requirements list and Handoff, never a second loop ledger.
+Use scoped canonical lifecycle context, never a second loop ledger.
 
 1. Select one implementation case at a time unless the owner requested parallel
    implementation. Read its full acceptance and relevant architecture/design
@@ -176,6 +263,11 @@ Use the existing task/requirements list and Handoff, never a second loop ledger.
    behavior, a public contract or data shape, persisted data, a security or
    permission effect, or an owner-visible outcome. Settle non-material choices
    from existing code and conventions and state them in the report.
+   Record the sources and affected criterion when they conflict. Against settled
+   intent, route the mismatch as a finding; hold only what depends on an
+   unresolved owner decision or missing required evidence. Neither an inferred
+   rule, a document not accepted as governing, nor observed behavior (including
+   bugs) may replace owner-accepted intent.
    Bind the child's question to the relevant source and affected case; hold that
    behavior rather than infer a contract. Continue the next independent ready
    case while research proceeds. If the host cannot create the child, report
@@ -208,8 +300,9 @@ Use the existing task/requirements list and Handoff, never a second loop ledger.
    coordinator may apply a one-line fix directly. Address findings, rerun
    affected checks and refresh affected review evidence before authorized
    deployment: the original reviewers re-check only the affected findings.
-   After two fix rounds that leave serious findings open, stop and bring the
-   exact conflict to the owner instead of starting another round. Verify the actual requested target after
+   After two fix rounds that leave the same serious finding open without new
+   evidence, stop retrying that finding and bring the exact conflict to the
+   owner. Continue independent authorized work. Verify the actual requested target after
    deployment. Review routing, deployment stack and destination are task-specific, not universal
    defaults; this loop does not authorize an unrequested deployment.
 
@@ -222,7 +315,7 @@ Code ready does not grant permission or prove acceptance. Only an explicit owner
 scope correction can remove an in-scope case.
 Preserve the current case, its next action, held cases and resolving children,
 remaining cases, and final review/delivery phase in the existing task state and
-Handoff. At every resumption, recover that loop from current source, owner
+host evidence. At every resumption, recover that loop from current source, owner
 corrections and observed results, not just the latest assistant summary. Continue
 the next authorized action; a progress reply does not terminate the loop.
 
@@ -240,9 +333,9 @@ default comes from the owner's direction, not from these sources.
 
 ## Specifications
 
-The requirements file is a contract for the owner's requested outcomes, not
-an execution diary. Reconcile the original request, relevant corrections and
-reference assets with the selected rows before implementing or declaring done.
+Canonical task criteria form a contract for the owner's requested outcomes,
+not an execution diary. Reconcile the original request, relevant corrections and reference
+assets with the selected criteria before implementing or claiming acceptance.
 Cover every distinct requested outcome without expanding scope. Retain stable
 IDs and source references; attach changes to the existing correction mechanism.
 Do not replace an original request with the latest agent summary.
@@ -263,7 +356,7 @@ selection, a later candidate becoming unavailable can matter as much as the
 first. Put the decisive acceptance in the existing authoritative row, or
 explicitly bind that row to its named detail and retrieve it for the task/review.
 Do not maintain a compressed row and unlinked detailed criteria as competing
-authorities or accept the row while its bound real-readback criterion is open.
+authorities or accept the task while its bound real-readback criterion is open.
 
 Preserve source semantics across derived requirements, contracts, implementation
 and checks, not just names or field shapes. Keep availability, selection for new
@@ -293,7 +386,7 @@ Missing required execution leaves that criterion open, not satisfied by unit
 counts or source-string assertions.
 
 When a correction changes meaning, update or explicitly supersede affected
-authoritative acceptance, derived contract and current Handoff/Verify claims,
+authoritative acceptance, derived contract and current handoff claims,
 using the existing correction mechanism. Retain historical provenance, but
 reopen affected acceptance and invalidate only evidence that no longer proves
 it; an appended note cannot leave contradictory claims authoritative. Preserve
@@ -306,9 +399,9 @@ that changes the blocked work, not for blanket approval to implement an already
 approved feature. Safety holds and uncertain operations remain binding.
 
 Research, specifications or publication can themselves be requested outcomes.
-Otherwise planning, integration steps, checks and coordination are tasks traced
-to a REQ, not extra REQs that make progress look larger. A bounded task need not
-split into one row per tool or phase. Do not keep reformatting the spec instead
+Otherwise planning, integration steps, checks and coordination serve the task
+criterion, not extra tasks that make progress look larger. A bounded task need
+not split into one entry per tool or phase. Do not keep reformatting the criteria instead
 of taking the first useful acceptance-related action.
 
 Before acceptance, use the existing independent semantic review to check both
@@ -326,11 +419,11 @@ whether they can advance concurrently without shared mutable files or a
 dependency between them. Parallel implementation must follow the mandate, not
 replace a requested case-by-case cadence. When the host exposes sidebar-session creation,
 every lane and every independent review must be a coordinated, visible sidebar
-session; the owner should not have to ask, and a running lane row without a
-host session ID fails the `requirements` gate. Create one bounded session per
-deliverable, with exclusive mutable ownership, and integrate and verify the
-results in the parent. This keeps authorized parallel work visible instead of
-hiding it in an ephemeral subagent.
+session; the owner should not have to ask. Record the actual host identity in
+the attempt; an unknown or unconfirmed session does not release ownership.
+Create one bounded session per deliverable, with exclusive mutable ownership,
+and integrate and verify the results in the parent. This keeps authorized
+parallel work visible instead of hiding it in an ephemeral subagent.
 
 When the owner explicitly requests a pipeline, dispatch the next eligible,
 independent assignment as capacity frees, subject to owner-set limits, actual
@@ -385,12 +478,40 @@ exact host blocker. These are launch checks, not new receipts or report files.
 
 A short native child assignment needs only an objective, owned scope, relevant
 context and expected result. For consequential handoffs, make these usable:
-the verbatim owner quote and REQ ids, resolvable inputs, applicable decisions,
+the verbatim owner quote and task IDs, resolvable inputs, applicable decisions,
 preserved constraints and unanswered questions, one observable outcome with
 exclusive ownership, the acceptance observation, a stop condition that includes
 an honest-conflict exit (report the conflict rather than silently reinterpret
 the ask) and a bounded evidence-return route (for example a reply to the
 assigning session).
+
+When a kickoff or follow-up relies on the owner's original approval, make the
+relay verifiable (`docs/delivery-authenticity.md`): cite the owner message as
+`host:<original owner event id>` and include every later applicable owner input.
+Put descriptive scope locators in backticks, not owner quotations; reserve
+quotation marks for complete verbatim owner statements. Never elide
+inside a cited sentence; quote separate complete sentences instead. Before
+saying delegated execution will proceed, preflight the existing source
+references; a failed locator is not a new owner decision. Before
+sending, run `python <kit>/gates/gate_runner.py delivery-audit --relay-check
+--session <coordinator-uuid> --draft <draft-delegation.txt>`. When it blocks,
+correct the citation or state that one limitation; do not ask the owner to
+repeat unchanged scope. A verified relay carries direction only: protected
+approvals keep the existing strict owner-words rule and host permission stays separate.
+
+A sidebar worker that hits a misowned blocker (a defect or missing decision
+owned by another lane or the owner) does not edit that owner's paths. It
+reports one structured blocker with the same fields as the native
+`ARCHITRAVE-BLOCKER` (`docs/runtime-v2.md`, Misowned blockers): owner or path
+scope, exact requirement, evidence, minimal remedy and what it blocks. It then
+continues independent assigned work. The coordinator routes each blocker,
+deduplicated by path, requirement and remedy, once to the owning lane's
+existing session as a source-linked task correction. When that owner is busy,
+terminal or unavailable, it holds the blocker with the exact reason; unowned,
+ambiguous and external blockers go to the coordinator or the owner. Never
+resolve a blocker by silence or a timer, and never let the reporter edit the
+other owner's paths. This adds no ledger or stage.
+
 Verify needed files, guidance, capabilities and permissions rather than assuming
 the child's cwd or inherited context. Use host limits; do not invent per-child budget,
 receipt or planning fields for a brief lookup. Return the answer or change,
@@ -400,8 +521,13 @@ explicit acceptance checks, permission boundaries, finite budgets and recovery
 detail as needed. Durable WorkPackets still obey their existing schema and
 admission checks; this shorter prompt contract does not relax that API.
 
+When delegated work relies on prior approval, carry the original scoped owner
+decision and a resolvable reference to its source. If the host cannot verify
+that the decision applies in the child, report the limitation before promising
+execution. A forwarded decision does not grant host permissions.
+
 Keep reusable workflow, verification and permission rules in Architrave; a
-project kickoff chiefly supplies the objective, requirements entry point,
+project kickoff chiefly supplies the objective, lifecycle context entry point,
 component refs and project-specific decisions, not a copy of the agent contract.
 The kickoff names only guidance actually needed for the task, using resolvable
 skills or verified source paths and repository instructions; parent skill
@@ -539,15 +665,14 @@ that history. Already-authorized branch operations need no repeat approval.
 In progress reports separate inherited commits and base diff from changes
 produced by this session; qualify unpushed counts by observed remote freshness.
 
-After requirements exist, rehydrate a task slice, not the whole ledger on every
-turn: selected full acceptance rows, necessary dependency rows, applicable
-correction chains, explicit global rules and unresolved potentially relevant
-restrictions, plus the existing Next/Failed approaches/Verify. Retain the
-Development loop's current case and final review/delivery phase in that same
-working set; a returned research answer does not advance the whole feature's
-phase or clear other cases' holds. Native packets
-already use `requirements_context(task)`; direct sessions retrieve the same
-bounded sources. Re-read changed rows and referenced code just in time.
+Rehydrate a task slice, not the whole history on every turn:
+`state context --tasks <ids>` gives scoped criteria, decisions, dependencies,
+phase, holds, active owners and the next action. Retrieve original owner
+sources, relevant corrections and changed code on demand. A returned research
+answer does not advance the whole feature's phase or clear other cases' holds.
+For explicitly selected legacy work, rehydrate selected full acceptance rows,
+necessary dependency rows, applicable corrections and Next/Failed
+approaches/Verify; legacy native packets use `requirements_context(task)`.
 
 The working set must retain the original goal and owner references, current
 exclusive/input owners, source revision and dirty-work identity, exact
@@ -567,7 +692,15 @@ a desktop threshold or force a reset, rotation or compaction. Smaller retrieval
 prevents additional growth; it does not evict already-loaded context before
 host compaction. Cumulative cache reads do not measure the active context window.
 
-State that must survive a session, worktree or branch change lives in the
+For the current workflow, a successor uses the same selected lifecycle state
+and the supported ownership/location handoff in `docs/lifecycle-state.md`.
+Reconcile active and uncertain effects before transferring ownership; preserve
+original sources, scope and holds. Never initialize a second store on resume.
+Commit or transfer source only as authorized, independently of state recovery.
+
+### Legacy requirements handoff and Run context (explicit opt-in)
+
+For legacy requirements handoffs, shared state lives in the
 committed requirements file on the coordinator's branch, not in git-ignored,
 worktree-local scratch (SDD `progress.md`, canvases, session notes). Before
 rotating, commit Handoff and pass `python gates/gate_runner.py requirements
@@ -586,7 +719,7 @@ claims are not fresh runtime evidence; retain them as provenance and reobserve
 the actual target when current runtime acceptance is required. This grants no
 new runtime permissions.
 
-New work selects its current Run/session artifacts explicitly, not the newest
+Explicit legacy operations select their Run/session artifacts by identity, not the newest
 scratch directory or every historical correction. A pure comma-separated REQ
 target applies only to those exact REQs; use `global` for genuine standing rules.
 Keep ambiguous legacy restrictions visible until their applicability is resolved,
@@ -596,6 +729,8 @@ inheritance or general filesystem access (see `knowledge/runtime-v2.md`).
 For selected `repo@commit:path` ledger evidence, the requirements gate compares
 HEAD, index and current worktree content; unrelated dirty paths do not stale it.
 Matching bytes establish source identity, not current architectural authority.
+
+### Repository and component context
 
 Use the existing optional source-cited repo profile or repository instructions
 as a compact project map: current accepted ADRs/contracts, active and retired
@@ -607,10 +742,11 @@ timestamps and hashes cannot automatically reconcile semantic contradictions.
 See `knowledge/learning-loop.md` for existing missing-link and reviewed-finding
 tools. No new config or indiscriminate history loading is required.
 
-Use the existing `components` map and requirements/Handoff for component
-identity, not a parallel inventory. Alongside the canonical `repo`, record its
-execution role (which side/process runs it), working branch/base when non-default,
-and safe write remote. Verify these against the checkout, including its
+Use the existing `components` map for component identity, not a parallel
+inventory. For an explicit legacy requirements program, use the existing
+`components` map and requirements/Handoff together. Alongside the canonical
+`repo`, record its execution role (which side/process runs it), working
+branch/base when non-default, and safe write remote. Verify these against the checkout, including its
 effective push remote and every push URL, using the existing components gate
 where configured. Do not assume the default branch contains rescued work or
 that `origin` is safe for private changes. Resolve rename redirects and confirm
@@ -618,10 +754,17 @@ the current canonical repository identity before destructive GitHub operations;
 an unresolved mismatch blocks that operation, not a reason to guess or rewrite
 remotes. Preserve dirty work and other owners' branches.
 
-Native batch dispatch, Run claims and mutable-path conflict checks are
-single-repository. A program spanning repositories keeps one committed
-requirements ledger in its coordination repository and runs one isolated
-writer session per component repository. Its machine-readable `## GHC
+For lifecycle-coordinated work across repositories, one coordinator owns the
+selected state and binds each assignment to its verified destination, inputs
+and exclusive mutable paths. Children use that scope without creating another
+task store. Native batch dispatch, Run claims and mutable-path conflict checks
+are single-repository within the Run bridge.
+
+### Legacy cross-repository requirements lanes (explicit opt-in)
+
+An explicitly selected legacy requirements program keeps one committed
+requirements ledger in its coordination repository and runs one isolated writer
+session per component repository. Its machine-readable `## GHC
 Scheduler` lane table is the one cross-repository source for REQ ownership,
 dependencies, session/assignment IDs, state and owner-only decisions;
 cross-repository order comes from that ledger's REQ dependencies. In the
@@ -649,7 +792,7 @@ Finish every feature's code before the combined final review; do not make an
 individual review a prerequisite for Code ready. Record the final review as
 `review: <reviewer session UUID> <verdict>` on its REQs or use the declared
 aggregate delivery review. With two final reviewers, record both notes; the gate
-checks only the latest note, so confirm both final verdicts are PASS before
+checks only the latest note, so confirm all required final verdicts are PASS before
 completion. `requirements --done` checks the final review,
 not an intermediate code-progress update; where local session logs
 exist it counts a PASS only when that session's log shows a reviewer kickoff role ending in
@@ -668,6 +811,8 @@ public or upstream remote, set `branch.<name>.pushRemote` or the clone's
 `remote.pushDefault` to the private component remote, and never push private
 work by naming `origin`. Shared clone config affects every worktree.
 
+### Shared operations and recovery
+
 Before assigning a child, confirm it can run the commands and read the files
 its assignment needs; new sessions may not reach paths outside their workspace
 or run a shell without host approval. When it cannot, inline the needed
@@ -681,7 +826,7 @@ starting new work below the floor. Exclusive desktop input, installed apps,
 VMs, signing and publication keep one owner each.
 
 Distinguish a known-working precursor/lab/handwritten path from the intended
-generated/product path in the requirements/Handoff. Evidence identifies the
+generated/product path in the task evidence and handoff. Evidence identifies the
 source ref/artifact and entry point that actually ran; success on the precursor
 does not accept its replacement. Preserve the proven baseline until replacement
 passes the real-flow parity check in Delivery detail below.
@@ -695,23 +840,22 @@ evidence; retirement is not permission for broad cleanup, archiving sessions
 or stopping unrelated processes. If host controls or authorization are
 unavailable, report the blocker instead of bypassing host lifecycle restrictions.
 
-## Spec first, then the product path
+## Acceptance first, then the product path
 
-The repository requirements file (config `requirements`, else `SPEC.md`) is the
-source of truth. Turn the user request or existing product contract into short
-REQ rows with testable acceptance there, then build the first useful
-end-to-end product slice that satisfies them. Begin implementation as soon as
-the REQs and their real blockers are known and scoped board startup below is
-observed or explicitly unavailable; the spec is a few table rows, not a
-document phase, and needs no separate evidence receipt per requirement beyond
-the row's Evidence cell.
-Once scope is frozen, stop adding planning documents. Map the contract directly
-to code and test owners in the existing task graph; revise it only for a real
-scope change or newly observed blocker.
+Record observable acceptance in the selected lifecycle state and build the
+first useful end-to-end product slice against it. Ground the design in the actually
+governing contracts. Task state selects the work; it does not designate an
+architectural baseline. Historical SPEC rows, generated views and file hashes
+do not establish design approval. Name an unresolved design decision only
+when it affects the case, and continue independent authorized work.
+Map the contract directly to code and test owners in the existing task graph;
+revise scope through the API when the original outcome or its interpretation
+changes. Use the configured `requirements` file (or `SPEC.md`) only as the
+ledger for an explicitly selected legacy requirements operation.
 
 Name the failing original acceptance criterion before adding adjacent work.
 If it has no demonstrated dependency on that criterion, propose it separately.
-Do not turn an analysis-before-agreement request into an active implementation REQ.
+Do not turn an analysis-before-agreement request into an active implementation task.
 Keep the proposal separate from accepted scope until the owner actually agrees.
 An automated reminder, transported agent message or unavailable-user fallback
 is not fresh owner approval, even when its transport role is `user`.
@@ -737,21 +881,20 @@ or product acceptance.
 
 ### Non-trivial startup and completion
 
-Every non-trivial task, including ordinary direct work in a default session,
-starts from REQs reconciled against original owner sources. Resolve the kit
-from the invoked skill's reported path, not a guessed cache. Follow
-`docs/program-board.md`: declare the session's REQ scope, start or reuse ONE
-existing program board for that scope, then open and read it through the host
-browser canvas before implementation. A watcher process, generated HTML or
-an unobserved open request alone does not satisfy this step.
+For non-trivial work, including ordinary direct work in a default session,
+reconcile scoped lifecycle context with original owner sources. Resolve the
+kit from the invoked skill's reported path, not a guessed cache. Follow
+`docs/program-board.md`: reuse or start one scoped board, then open and read
+it through the host when available. A watcher process, generated HTML or an
+unobserved open request is not an observation. The board is not an approval
+stage or completion check.
 
-Read-only questions and trivial edits do not declare work or start a board.
-Assigned children/reviewers inherit their parent's scope and board, not another
-coordinator or recursive board. A new coordinator must observe its own board.
-If the host lacks a canvas, denies permission or cannot observe the page,
-report that exact limitation without fabricating a panel or retrying unchanged.
-Continue independently safe authorized work; required board acceptance stays
-unverified until the observation exists.
+Read-only questions and trivial edits need no board or sidebar session.
+Assigned children and reviewers reuse their parent's scope and board. If the
+host lacks a canvas, denies permission or cannot observe the page, report the
+exact limitation without fabricating an observation or retrying unchanged.
+Continue independent authorized work. Preserve actual host permissions, owner
+stops, still-applicable original approvals, scoped holds and required evidence.
 
 The Copilot command hooks add a compact `sessionStart` pointer and an advisory
 `postToolUse` detector for repeated identical read/search results. Four matching
@@ -760,35 +903,20 @@ nudge; changed output resets that request's count. The local fingerprint cache
 survives resume, is bounded and does not contain source text or arguments.
 This detects repetition, not semantic lack of progress: necessary research,
 read-only work, scoped stops and host permissions remain valid. It neither blocks
-tools nor forces edits or continuation; see `docs/quality-check-cadence.md` for
-coverage, reminder suppression and host-loading limits. The sole
-`preToolUse` matcher is `task_complete`: an existing session-owned
-`architrave-delivery.json` declares work and invokes the read-only delivery
-checker. Both `prepared` and `sealed` reports are checked; only current accepted
-sealed evidence can complete active work. The checker can retire a sealed scope
-only with a digest-bound reviewer PASS, sealing time and later actual host
-completion; a new declaration archives it, never overwrites active work.
-Missing declarations leave unrelated/read-only work unchanged.
-This report binds evidence, not another requirements ledger or a
-permission grant. Bind `requirements --done` to that session with
-`--delivery-session <uuid>`; file presence, a success-shaped summary or an
-old accepted count is not acceptance.
-
-No PostToolUse quality polling, stop-hook forced continuation, permission
-auto-allow, output rewriting or global configuration edits are added.
-Command timeouts fail open in Copilot; disabled/unsupported hooks, undeclared
-work and mutable local evidence limit enforcement. The hook is a scoped
-acceptance barrier, not tamper-proof supervision or proof that every agent
-self-declares. Copilot/Claude compatibility and failure details are in
-`docs/quality-check-cadence.md`.
+tools nor forces edits or continuation. There is no `preToolUse` matcher for
+`task_complete`; the retained compatibility command returns `{}` without
+loading the old checker. No automatic quality polling, stop-hook forced
+continuation or permission auto-allow is installed. Explicit legacy delivery
+checks keep their own evidence rules; see `docs/quality-check-cadence.md` for
+those checks, hook coverage and host-loading limits.
 
 ### Owner intent and authentic execution
 
-Compare original owner messages and attached reference assets against REQs and docs,
+Compare original owner messages and attached reference assets against task criteria and docs,
 not merely against an agent's reconstruction. Preserve their source/event
 identities and authorized asset locators/digests; do not copy private context
 into shared repositories. Missing or unreadable sources remain an explicit
-acceptance gap. A narrowed SPEC, later summary or transported agent message
+acceptance gap. A narrowed criterion, later summary or transported agent message
 does not erase an owner criterion. Record acknowledged scope changes through
 the existing corrections path.
 
@@ -909,6 +1037,42 @@ verification evidence.
 
 ## Proportional ceremony
 
+Choose the lightest path that can prove the requested outcome. Judge from task
+uncertainty, coupling, irreversibility or security impact, and oracle
+availability (whether a real check can distinguish success from failure):
+
+- Settled, reversible work with a reliable check follows the ordinary direct
+  path and focused verification. Add no planning stage or specialist by default.
+- Resolve material factual uncertainty with bounded research that can change the
+  next action. Hold a consequential unresolved owner choice only where it applies.
+- Keep tightly coupled work with one owner. Delegate only independent slices
+  where isolation or separate context earns the coordination cost.
+- Use independent review for semantic or high-risk claims per the verification
+  floors. If a required oracle is unavailable, leave that criterion unverified;
+  review is not a substitute for the missing check.
+- Compare explicit options when plausible choices materially differ in
+  consequences or reversibility, especially security or irreversible effects.
+  Use the existing Backend Planner, Product Research or Tournament guidance
+  when relevant; routine choices follow established conventions.
+
+Proportionality changes the route, not the controls: never waive host
+permission, protected acceptance or required owner approval. No universal stop
+rule follows from the risk classification, elapsed time or attempt count.
+Honor evidenced lane-local repeat failures, actual owner stops and applicable
+Run retry or resource limits; continue independent authorized work.
+
+Distinguish an acceptance or permission hold from a turn-ending barrier:
+
+| Control | What it protects | Blocking failure | Recovery and decision |
+| --- | --- | --- | --- |
+| Selected lifecycle state | One task authority and correction history | Invalid state, competing `tasks.md` edit or unresolved migration | Reconcile the conflicting inputs through the lifecycle protocol; do not fall back or create another store. Hold affected state writes. |
+| Bounded ownership | No competing writers or duplicate external effects | Prior attempt or operation is still active or unknown | Reconcile with the actual host or target; retain overlapping ownership until terminal or otherwise resolved. Continue independent work. |
+| Original approval and host permission | Authorized scope and protected operations | Grant is missing, no longer matches, or the host denies the operation | Reuse a current matching grant; hold the denied or uncovered operation. Keep required Run checkpoints and receipts. |
+| Scoped board | Visible progress with honest host observations | Board or canvas is unavailable | Report the limitation and continue authorized work. No approval or automatic completion requirement. |
+| Explicit legacy delivery checks | Evidence bound to the selected legacy scope | Stale declaration or missing scoped evidence | Report or reconcile only that explicit check. Never repair declarations to close an ordinary turn. |
+| Authentic execution | Evidence from the requested service or product path | Real target is unavailable or proposed proof depends on an unapproved substitute | Keep the fixture rule unchanged. Report qualification as held; verify independent criteria with real available paths. |
+| Focused checks and independent review | Acceptance of actual, integrated behavior | Required check or review is missing, stale or failing | Keep dependent acceptance open. Re-run the affected check or refresh affected review evidence on the current candidate. |
+
 ### Authorized action
 
 Choose the next authorized action that advances the requested outcome toward
@@ -1010,9 +1174,9 @@ the flow actually needs. Every failure carries its specific step and reason
 
 ## Durable records
 
-For adopted work needing resumability or external operations, persist canonical
-Run state, authenticated typed events, compact evidence
-receipts, and one rolling recovery snapshot. Render status, phase, handoff, and
+Persist lifecycle state and scoped evidence through the existing API. For an
+explicitly adopted Run operation, persist Run state, authenticated typed events,
+compact evidence receipts and one rolling recovery snapshot. Render status, phase, handoff, and
 audit views on demand. Do not create per-agent plans, reports, status files, or
 empty placeholders. Ordinary direct source work needs no qualification Run or
 separate acceptance matrix. Required deployment grants, checkpoints, receipts,
@@ -1021,17 +1185,22 @@ them.
 
 ### Context rotation
 
-Rotate at task boundaries: when a child finishes a REQ or wave, prefer a fresh
-session for the next one. The token backstop is the program board's current
-context (not peak): "context high" at ≥30% of the limit or ≥300k is information
-only; "rotate at next task boundary" at ≥45% (listed in `<board>.rotate.json`).
+When a successor is needed, transfer at a task boundary after reconciling
+ownership and pending effects. Use scoped lifecycle context and the verified
+source identity, not the transcript; preserve phase, holds and failed
+approaches. Host compaction alone does not justify rotation or a push.
+
+For an explicitly selected legacy requirements handoff, the compatibility
+board displays current context (not peak): "context high" at ≥30% of the
+limit or ≥300k is information only; the "rotate at next task boundary" flag
+at ≥45% is listed in `<board>.rotate.json`.
 Published long-context results put reliable use near 25–30% of the advertised
 window (RULER, NoLiMa, Chroma "context rot"); the numbers are a heuristic,
 not tuned for coding. Host compaction is not a failure and is not a trigger.
 
 1. At the boundary, the child commits code and `## Handoff` (Next, Failed
-   approaches, Verify), passes `requirements --handoff`, pushes, reports the SHA
-   and stops writing.
+   approaches, Verify), passes `requirements --handoff`, pushes if authorized,
+   reports the SHA and stops writing.
 2. Move the claim (`--claim <ids> --owner <successor lane>`) and commit it.
 3. Start the successor with `create_session`, workspace `worktree`,
    `base_branch` = that pushed branch, the same role, and a kickoff naming only
@@ -1064,8 +1233,8 @@ Moved from the always-on lead contract; read when the situation applies.
   Read-only roles stay read-only. Verify repository, workspace and intended
   branch before writes. Retire idle children through supported host lifecycle
   controls before replacing them; never duplicate an owned lane.
-- Long programs (more than one repository, more than one day or more than two
-  children) also need: `requirements --claim <ids> --owner <lane>` passing
+- In an explicitly selected legacy requirements program, use
+  `requirements --claim <ids> --owner <lane>` passing
   before each dispatch; it records owner and claimed status; commit that change before dispatch,
   its output (acceptance plus corrections) seeding the
   kickoff; an updated `## Handoff` (Next, Failed approaches, Verify),
@@ -1075,14 +1244,12 @@ Moved from the always-on lead contract; read when the situation applies.
   file (never a second ledger); the predecessor reports the successor once and
   stops relaying. A new session reads Handoff and git log, runs Verify,
   validates current component refs and acceptance evidence, then takes one
-  dependency-ready REQ (see Context above).
-  Rotate a coordinator that has compacted repeatedly or
-  carries an unrelated program into a fresh session seeded from the file, not
-  the transcript. An adopted Run binds tasks to REQ ids and owns claims.
-  Conflicting directives or a broken oracle mark the REQ `blocked` and go to
-  the owner with an objective criterion; never negotiate them away between
-  children. Code and test output outrank notes and ledgers; on conflict fix
-  one and record a correction.
+  dependency-ready REQ (see Context above). A selected legacy dispatch Run
+  binds tasks to REQ IDs and owns those Run claims.
+- Hold the affected criterion when governing sources conflict or the check
+  cannot distinguish success from failure. Record the sourced correction
+  or route a consequential owner decision; do not silently substitute code,
+  test output or an agent's notes for acceptance.
   Map work to code/test owners in the existing task graph; necessary schemas,
   fixtures and evidence belong with the work they serve, not separate phases.
 - With a `components` map, each writer owns one component and pushes only to
@@ -1092,13 +1259,15 @@ Moved from the always-on lead contract; read when the situation applies.
   with one writer session per component and one ledger. Prove a component
   through its `service` check before
   its `ui`/E2E check. Before dispatch, confirm the child can run its commands and
-  read its ledger, else inline the context or report the exact permission once;
+  read its ledger or scoped lifecycle context, else inline the context or
+  report the exact permission once;
   heavy builds and disk floors are shared resources serialized by the
   coordinator. When one thread writes several components or repeats a
-  correction, continue in a fresh session per component, carrying the backlog
-  file rather than the transcript.
-- The same failure fingerprint twice without new evidence stops the lane.
-  A periodic check that observes no REQ change is not progress; stop the
+  correction, a fresh session per component can carry scoped state and evidence
+  rather than the transcript.
+- The same failure fingerprint twice without new evidence stops retries on
+  that lane, not independent work. Preserve any binding Run stop.
+  A periodic check that observes no relevant task change is not progress; stop the
   ticking and act on the lane instead of writing status prose.
   Retire assigned scheduled automation under the Context rules in
   this file, not by deleting its evidence or other work.

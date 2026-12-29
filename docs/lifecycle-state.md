@@ -15,9 +15,11 @@ that source. Mechanical validation cannot prove semantic entailment.
 
 `harness/lifecycle.py` uses a deliberately restricted **YAML 1.2 flow profile:
 JSON-compatible syntax**, with quoted keys/strings and explicit scalar types.
-Block YAML, aliases, tags, implicit scalars, duplicate keys, nonfinite numbers,
-depth over 40 and documents over 4 MiB are rejected. This keeps the existing
-Python standard-library-only installation; it is not a second JSON backend.
+Block YAML, aliases, tags, implicit scalars, duplicate keys, nonfinite numbers
+and depth over 40 are rejected. Untrusted command input is limited to 4 MiB
+whether supplied by file or stdin. The accumulated snapshot is not subject to
+that limit. This keeps the existing Python standard-library-only installation;
+it is not a second JSON backend.
 Do not install a permissive YAML parser or edit snapshots directly.
 
 The existing native `FileLock` covers read, expected-revision check, transition,
@@ -38,12 +40,10 @@ Unknown/forwarded/document provenance cannot become an authorization grant.
 `grant_ref` records the host's claimed existing scope; it grants nothing.
 This API never dispatches, cancels, merges, deploys or authenticates by itself.
 
-History is bounded at 4 MiB and 4096 command receipts. At the bound, mutations
-fail explicitly without pruning. Archive the **entire** state with its originals
-and deduplication records at a closed, reconciled project boundary; continue in
-a separately identified project/workspace. Do not remove live receipts,
-unresolved corrections or the active-store file to regain room. There is no
-automatic rollover or archival daemon.
+There is no fixed snapshot size or receipt count ceiling. The store retains
+originals, corrections and all command receipts, including those needed for
+exact replay after restart. Do not prune live receipts or remove the active
+store to discard history. There is no automatic rollover or archival daemon.
 
 ## Bootstrap and migration
 
@@ -119,6 +119,7 @@ New active intent needs an available reported owner source.
 | Operation | Meaning |
 | --- | --- |
 | `record_source`, `observe_source` | Immutable original reference/excerpt; observe availability without rewriting original meaning |
+| `observe_prerequisite` | Criterion-bound availability observation; retain prior observation in its immutable command receipt, not a new tracker |
 | `record_request`, `add_criterion` | Add bounded intent or task acceptance; no implicit grant |
 | `apply_correction` | Source-backed change to one stable entity; retain before/after, kind and source; no deletion |
 | `record_question`, `resolve_decision`, `supersede_decision` | Consequential alternatives and one owner-sourced scoped answer; explicit supersession retains the old decision, never clears unrelated ones |
@@ -127,7 +128,8 @@ New active intent needs an available reported owner source.
 | `select_output` | Explicitly select an integrated producer attempt and optionally current qualification checks; not inferred from timestamps or insertion order |
 | `request_stop`, `observe_attempt` | Distinguish requested stop, acknowledgement and observed terminal execution |
 | `record_result` | Retain immutable result/artifact and exact reported subject identity, including late/stale candidates |
-| `record_evidence` | Criterion fingerprint, checked subject/attempt, artifact, method, result, observed time and limitations |
+| `record_evidence` | Criterion fingerprint, checked subject/attempt, artifact, method, result, observed time and limitations; optional teardown `finalization` or explicit `carried_from` provenance |
+| `finalize_evidence` | One-time teardown acknowledgement (`completed`/`failed`) for an actual check whose body result was recorded first |
 | `record_operation`, `observe_operation` | Persist external intention before host action; record unknown outcome and target reconciliation |
 | `integrate_candidate` | Record observed integration of an applicable completed result; return recorded-check qualification separately; never runs git |
 | `resolve_import`, `reconcile_location` | Sourced migration resolution or verified closed-owner handoff |
@@ -165,6 +167,11 @@ meaning before issuing a new command. Never blind-overwrite newer state.
 3. Use supported host tools for the actual operation and permissions. Record
    real observations, with their own timestamps/references. Stop requested or
    acknowledged is not stopped. Missing logs remain unknown and retain ownership.
+   Once terminal, a stop on the latest implementation attempt holds automatic
+   routing for that task, including after a criterion correction. Independent
+   eligible tasks remain available. This is not an ownership lock or task
+   cancellation: a new, separately authorized implementation claim is distinct
+   from reopening the stopped attempt. Read-only claims do not clear this hold.
 4. Persist external-operation identity and exact artifact identity before invoking it. A lost reply is
    unknown; inspect the real target before retry. Unknown/intended operations
    hold overlapping work. An uncertain target also blocks a different action on
@@ -187,6 +194,58 @@ meaning before issuing a new command. Never blind-overwrite newer state.
    display-title renames and reordering do not. Update actual outcomes/criteria,
    not only display titles, when interpreting a behavioral correction.
    Resume from current phase, scoped holds and next eligible work.
+
+### Work classification and scoped preflight
+
+Progress remains blank, In progress or Code ready. `classification` and `dispatch`
+separately report `implementation_needed`, `ready_to_qualify`, `unknown_prerequisite`,
+`running`, `integration_review_pending`, `verified_complete`, `blocked` or `held`.
+`running` includes an admitted owner whose execution is still unknown; inspect
+`dispatch.activity` rather than inventing a worker start. `held` preserves authority,
+stop, migration, source and uncertain-effect constraints, not an inferred resource
+failure. A dependency routes to its existing owner, not a new global gate.
+`runnable_actions` lists all independently eligible scoped actions; `next_action`
+chooses one. The claim transaction still checks ownership and current state.
+
+An existing criterion may receive an `observe_prerequisite` payload:
+
+```json
+{
+  "criterion_id": "criterion-local",
+  "status": "unknown",
+  "evidence": "Configured endpoint availability has not been checked",
+  "reference": "host:discovery-observation",
+  "observed_at": "2026-12-27T17:00:00Z",
+  "preflight": {"action": "Read only the configured health endpoint", "grant_ref": "owner-source"}
+}
+```
+
+Statuses are `unknown`, `available`, `unavailable` and `denied`. Every observation
+needs evidence, reference and observed time; unavailable/denied also require
+`owner` and `release_condition`. The existing criterion fingerprint binds it.
+Unknown/unrun is not blocked, but cannot admit protected work. A preflight needs
+its bounded action and an available reported owner source for an **existing**
+inspection grant; neither that source nor this API authenticates permission.
+Host grants remain binding. `claim_task` with `read_only: true, purpose: "preflight"`
+admits only that inspection, without changing progress or enabling operation
+recording. Workers submit `observe_prerequisite` with their `attempt_id`; a current,
+unstopped assigned attempt is required. New observed availability releases only
+that prerequisite. Stale availability becomes unknown; denial survives changed
+criteria and needs coordinator-recorded owner `release_sources` to be released.
+Receipts retain the old observation; no evidence or acceptance is rewritten.
+
+Written but unchecked source routes to qualification, not completion. A
+`purpose: "qualification"` read-only claim freezes the current integrated
+`qualification_subject`. Its worker can record/finalize evidence for that exact
+subject without owning or rewriting the implementation result. Optional `criteria`
+restrict a read-only claim to existing unaffected criteria; a denied check remains
+held and all original acceptance is still required. Unknown effects, owner stops,
+live owners and governance-source holds are never bypassed. Without a known
+integrated subject, `reevaluate` obtains the missing binding, not invented proof.
+Legacy/partial/unfinalized checks stay runnable qualification, not real blockers.
+Verified complete requires current written and integrated source with every
+original criterion qualified by current finalized evidence; it is a read model,
+not permission to close an issue, deploy or skip independent final review.
 
 ### Consumed outputs versus ordering
 
@@ -223,7 +282,17 @@ evidence stays readable: its recorded pass/fail and subject applicability surviv
 but an unreported comparable-check identity cannot become qualified by inference.
 A legacy pass/fail contradiction for the same subject is still shown explicitly.
 
-`integrate_candidate.checks` identifies the reported qualification environments,
+`integrate_candidate.checks` is a **flat list of unique existing evidence IDs**,
+for example `"checks": ["proof-focused-123", "proof-integrated-123"]`, not a
+criterion-to-check map or check display names. Recover actual IDs from
+`state context --tasks <task-id>` (each acceptance entry's `evidence[].id`) or
+`state snapshot`; do not substitute `check.name` or a criterion ID. Each reference
+must bind the exact current attempt/candidate and applicable inputs. Invalid
+list shape, duplicate or unknown IDs retain the `REFERENCE` error; valid IDs
+with stale/wrong-subject bindings still fail their existing binding checks.
+The same list form applies to optional `select_output.checks`.
+
+These IDs identify the reported qualification environments,
 not a passing subset of check names or criteria. All current, unsuperseded checks
 for those environments participate, including omitted failures and unknown legacy
 environments. The command returns `qualification` and retains `integration_checks`.
@@ -257,6 +326,89 @@ unlinked failures remain unresolved. These are reported execution/artifact
 references, not authenticated host proof: the host must retain and verify the
 actual run. For old unbound checks, produce a new fully bound subject rather than
 inventing the old environment. No universal acceptance barrier is introduced.
+
+### Finalized checks and revision-bound reuse
+
+A case body exiting is not a finalized check. A bound check qualifies only after
+its own teardown acknowledgement: `finalization: {"outcome": "completed" |
+"failed", "reference": "...", "observed_at": "..."}`, supplied with
+`record_evidence` when the runner already observed process/module teardown, or
+later through `finalize_evidence` (one-time, identical replay only; a worker may
+finalize only evidence bound to its own attempt). The reference must differ from
+the body artifact. Without it a pass is `unfinalized`; a failed teardown makes
+that check `fail` while the recorded body result stays as observed. Outcome
+`unobserved` with a required `reason` records that the platform could not
+observe teardown: the check stays `unfinalized`, cannot be carried and cannot be
+finalized later. Interrupted or restarted runs keep the unfinalized receipt
+visible; redo only that unfinished scope. Legacy checks recorded before this
+extension (only `name`/`environment`, no finalization) are never inferred
+finalized: they keep their recorded result and report `unfinalized` with a
+legacy reason rather than `held`. Each qualification check lists `reasons` per
+evidence ID explaining any `held` or `unfinalized` status (legacy, partial
+identity, teardown pending, teardown unobserved, carried origin).
+
+A passing check also needs its full identity before it qualifies: `selector`,
+`scope` (`focused` or `integrated`), `relevant_source`, `config` (gate
+config/policy) and `oracle`, beside `name` and `environment`. A pass missing any
+of them is `held` (partial identity), never qualified; failures and failed
+teardown still count as `fail`. To reuse an unaffected result on another candidate, record a new
+evidence row for that attempt/identity with `carried_from: "<actual-run-id>"`.
+Admission requires the origin to be an actual run (not itself a carry), finalized
+`completed`, currently applicable, not superseded and undisputed, with the same
+criterion/inputs, artifact, result and identical full check identity. The carry
+derives its status from the origin: a later unlinked origin failure or a linked
+origin rerun makes the carry `held`, never reclassified; carry the new run and
+link `supersedes` to retire the old carry. Changed criteria still stale it. The
+reported `relevant_source` digest is compared exactly; the API does not compute
+or authenticate it. The gate runner computes it (below).
+
+`gate_runner.py checks` (without `--quick`) and `backend-checks` accept
+`--evidence <file> [--scope focused|integrated]` (default `focused`). On POSIX
+each recipe then runs in its own process group with stdin from `/dev/null`.
+SIGINT, SIGTERM and SIGHUP received by the gate (including a host stopping the
+gate's process group) are forwarded to the recipe group. Only after explicit
+cancellation, the group has a one-second cleanup grace; any members still in
+that gate-created group then receive SIGKILL. The gate reaps its child and waits
+until the group is empty, writes no receipt and exits with the original signal
+status. Later signals are forwarded but do not restart the grace or replace
+that status. This is cancellation cleanup, not a recipe runtime limit or stall
+detector; uncancelled recipes have no elapsed-time cutoff.
+After an uncancelled recipe exits, an empty group is teardown `completed`; any
+remaining member makes the recipe FAIL with teardown `failed` (no processes are killed).
+`completed` observes only the original process group: a descendant that leaves
+it (`setsid`, its own process group or a double fork into another session) is
+not seen, so it can outlive a `completed` receipt or cancellation cleanup. A
+direct SIGKILL of the gate cannot be handled or forwarded. Elsewhere, including
+native Windows, teardown is `unobserved`: the receipt carries a `finalization`
+with outcome `unobserved` and a platform reason, so the check stays `unfinalized`
+there; Windows teardown observation is not implemented or claimed. Each receipt
+row gives `result`, `artifact` (output digest),
+`check` (gate name, selector, environment, scope, config digest of
+`architrave.config.json` plus the gate runner, oracle and `relevant_source`) and
+`finalization`, which map directly to `record_evidence`. The recorder adds the
+criterion, inputs, attempt, candidate identity, method and limitations.
+`relevant_source` is computed by the gate before the recipes run. When
+`architrave.config.json` declares `checkInputs` for that recipe (a map from
+`generate`, `build`, `test`, `backend-build`, `backend-test`, `iac-plan` or
+`iac-policy` to a non-empty list of git glob pathspecs relative to the config),
+it is `git-paths:` the hash of the globs plus the current content of every
+tracked or untracked (not ignored) matching file, with deleted tracked files
+marked, so unrelated changes keep the identity and reuse stays possible.
+Otherwise it is the whole-worktree identity: the HEAD tree when clean, else HEAD
+plus diff and untracked content. Both exclude the receipt and
+`.architrave/state.*`. It is omitted (so the check is `held`) when the config
+is not tracked by an enclosing git repository or the declared globs match no
+file. The declared globs are part of the config digest; declaring too narrow a
+set is the config author's responsibility. A cancelled run writes no receipt. Without
+`--evidence`, the gate behaves as before and its PASS is not finalized evidence.
+
+Statuses are ordered `conflict`, `fail`, `unavailable`, `held`, `unknown`,
+`unfinalized`, `pass`; each check lists per-evidence `proof_status`. Scope is
+part of comparable identity, so a focused check never merges with an integrated
+one. For an `integration` criterion, a passing result without an `integrated`
+check is `unavailable`. No elapsed-time cutoff for uncancelled recipes, check
+skip or second ledger is introduced; resource policy and stored evidence remain
+unchanged.
 
 ### Filesystem-aware ownership
 

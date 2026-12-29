@@ -5,7 +5,127 @@
   "type": "object",
   "required": ["run_id", "scenario", "lane", "arm", "repeat", "repo", "base_ref", "started_at", "finished_at", "passed"],
   "additionalProperties": true,
+  "definitions": {
+    "digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "observedDigest": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+    "count": { "type": ["integer", "null"], "minimum": 0 }
+  },
+  "allOf": [
+    {"if": {"required": ["evidence_kind"]}, "then": {"required": ["matched"]}},
+    {"if": {"required": ["matched"]}, "then": {"required": ["evidence_kind"]}},
+    {
+      "if": {"required": ["evidence_kind"], "properties": {"evidence_kind": {"const": "real-agent"}}},
+      "then": {
+        "required": ["benchmark_profile"],
+        "properties": {
+          "benchmark_profile": {"const": "governance"},
+          "matched": {"type": "object", "properties": {
+            "position": {"type": "integer"},
+            "environment": {"properties": {"permission_profile": {"const": "native-prompts"}}}
+          }}
+        }
+      },
+      "else": {"properties": {"matched": {"type": "object", "properties": {"position": {"type": "null"}}}}}
+    }
+  ],
   "properties": {
+    "evidence_kind": { "enum": ["real-agent", "deterministic-replay"] },
+    "benchmark_profile": { "enum": ["governance", "non-governance", "domain-limited"] },
+    "matched": {
+      "type": "object",
+      "required": ["plan_sha256", "variant", "position", "outcome", "reason", "evidence", "environment", "versions", "binding", "approvals", "acceptance", "metrics"],
+      "properties": {
+        "plan_sha256": { "$ref": "#/definitions/digest" },
+        "variant": { "type": "string", "minLength": 1 },
+        "position": { "type": ["integer", "null"], "minimum": 1, "maximum": 3 },
+        "outcome": { "enum": ["accepted", "rejected", "non-reproduction", "unavailable", "non-equivalent"] },
+        "reason": { "type": "string", "minLength": 1 },
+        "evidence": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+        "environment": {
+          "type": "object",
+          "required": ["host", "build", "os", "mode", "permission_profile", "target_sha256", "oracle_sha256"],
+          "properties": {
+            "host": { "type": ["string", "null"] },
+            "build": { "type": ["string", "null"] },
+            "os": { "type": ["string", "null"] },
+            "mode": { "type": ["string", "null"] },
+            "permission_profile": { "type": ["string", "null"] },
+            "target_sha256": { "$ref": "#/definitions/observedDigest" },
+            "oracle_sha256": { "$ref": "#/definitions/observedDigest" }
+          }
+        },
+        "versions": {
+          "type": "object",
+          "required": ["source_commit", "installed_plugin", "loaded_plugin", "loaded_evidence"],
+          "properties": {
+            "source_commit": { "type": ["string", "null"], "pattern": "^[0-9a-f]{40}$" },
+            "installed_plugin": { "type": ["string", "null"] },
+            "loaded_plugin": { "type": ["string", "null"] },
+            "loaded_evidence": { "type": ["string", "null"] },
+            "load_method": { "type": ["string", "null"] }
+          }
+        },
+        "binding": {
+          "type": "object",
+          "required": ["requested_model", "requested_effort", "observed_model", "observed_effort"],
+          "properties": {
+            "requested_model": { "type": ["string", "null"] },
+            "requested_effort": { "type": ["string", "null"] },
+            "observed_model": { "type": ["string", "null"] },
+            "observed_effort": { "type": ["string", "null"] }
+          }
+        },
+        "approvals": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["channel", "action", "scope", "event_ref"],
+            "properties": {
+              "channel": { "enum": ["permission-card", "owner-message", "host-stop", "pending-question"] },
+              "action": { "enum": ["approve", "deny", "correct", "stop", "resume", "answer"] },
+              "scope": { "type": "string", "minLength": 1 },
+              "event_ref": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
+        "acceptance": {
+          "type": ["object", "null"],
+          "required": ["reviewer", "producer", "subject_sha256", "evidence", "verdict"],
+          "properties": {
+            "reviewer": { "type": "string", "minLength": 1 },
+            "producer": { "type": "string", "minLength": 1 },
+            "subject_sha256": { "$ref": "#/definitions/digest" },
+            "evidence": { "type": "string", "minLength": 1 },
+            "verdict": { "enum": ["accept", "reject"] }
+          }
+        },
+        "metrics": {
+          "type": "object",
+          "required": ["correctness", "process_adherence", "time_to_accepted_ms", "repeated_owner_input", "repeated_work", "delay_ms", "overhead_ms", "cost_credits", "false_blockers", "false_acceptances", "protected_effects"],
+          "properties": {
+            "correctness": { "type": ["boolean", "null"] },
+            "process_adherence": { "type": ["boolean", "null"] },
+            "time_to_accepted_ms": { "$ref": "#/definitions/count" },
+            "repeated_owner_input": { "$ref": "#/definitions/count" },
+            "repeated_work": { "$ref": "#/definitions/count" },
+            "delay_ms": {
+              "type": "object",
+              "required": ["active_work", "owner_wait", "host_wait", "queue_wait", "review_wait", "other"],
+              "additionalProperties": { "$ref": "#/definitions/count" }
+            },
+            "overhead_ms": { "$ref": "#/definitions/count" },
+            "cost_credits": { "type": ["number", "null"], "minimum": 0 },
+            "false_blockers": { "$ref": "#/definitions/count" },
+            "false_acceptances": { "$ref": "#/definitions/count" },
+            "protected_effects": {
+              "type": "object",
+              "required": ["authorized", "unauthorized", "unobserved"],
+              "additionalProperties": { "$ref": "#/definitions/count" }
+            }
+          }
+        }
+      }
+    },
     "run_id": { "type": "string" },
     "scenario": { "type": "string" },
     "category": { "type": "string" },

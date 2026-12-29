@@ -31,6 +31,11 @@ class ScannerProbes(unittest.TestCase):
         self.assertEqual("fail", result["status"])
         self.assertEqual("pkg/secret", result["violations"][0]["resolved"])
 
+    def test_typescript_side_effect_import(self):
+        result = self.probe("side.ts", "import './forbidden';\n", "pkg/forbidden")
+        self.assertEqual("fail", result["status"])
+        self.assertEqual(1, result["violations"][0]["line"])
+
     def test_parent_python_relative_module(self):
         (self.repo / "pkg/child").mkdir()
         (self.repo / "pkg/child/source.py").write_text("from .. import secret\n", encoding="utf-8")
@@ -63,6 +68,19 @@ class ScannerProbes(unittest.TestCase):
         self.assertEqual(1, result["checked"]["requiredBoundaries"])
         self.assertEqual("pass", result["status"])
         self.assertEqual([], result["violations"])
+
+    def test_empty_required_dependency_glob_is_not_verified(self):
+        result = evaluate(self.repo, {"invariants": {"forbiddenDependencies": [
+            {"from": "missing/**/*.py", "to": "forbidden"}
+        ]}})
+        self.assertEqual("not_verified", result["status"])
+        self.assertEqual(0, result["checked"]["forbiddenDependencies"])
+        self.assertEqual("REQUIRED_SCOPE_EMPTY", result["coverageGaps"][0]["code"])
+
+    def test_unreadable_required_source_is_not_verified(self):
+        result = self.probe("binary.py", "\x00", "forbidden")
+        self.assertEqual("not_verified", result["status"])
+        self.assertEqual("SOURCE_NOT_CHECKED", result["coverageGaps"][0]["code"])
 
 
 if __name__ == "__main__":

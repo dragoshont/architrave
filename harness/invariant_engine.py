@@ -18,6 +18,7 @@ from architrave_runtime import RunStore, RuntimeFailure, redact
 
 MAX_SOURCE_BYTES = 2 * 1024 * 1024
 IMPORT_PATTERNS = (
+    re.compile(r"\bimport\s*['\"]([^'\"]+)['\"]"),
     re.compile(r"\bfrom\s+['\"]([^'\"]+)['\"]"),
     re.compile(r"\bimport\s+[^'\";]*?from\s+['\"]([^'\"]+)['\"]"),
     re.compile(r"\brequire\s*\(\s*['\"]([^'\"]+)['\"]\s*\)"),
@@ -119,6 +120,7 @@ def import_matches(import_value: str, target: str) -> bool:
 def evaluate(repository: Path, config: dict[str, Any]) -> dict[str, Any]:
     invariants = config.get("invariants") or {}
     violations: list[dict[str, Any]] = []
+    coverage_gaps: list[dict[str, Any]] = []
     checked = {"requiredFiles": 0, "forbiddenPatterns": 0, "forbiddenDependencies": 0, "requiredBoundaries": 0, "controls": 0}
 
     for pattern in invariants.get("requiredFiles") or []:
@@ -132,9 +134,13 @@ def evaluate(repository: Path, config: dict[str, Any]) -> dict[str, Any]:
         except re.error as exc:
             raise RuntimeFailure("INVARIANT_INVALID", f"invalid forbidden regex {declaration['pattern']!r}: {exc}") from exc
         for path_glob in declaration["paths"]:
-            for path in safe_glob(repository, path_glob):
+            paths = safe_glob(repository, path_glob)
+            if not paths:
+                coverage_gaps.append({"code": "REQUIRED_SCOPE_EMPTY", "kind": "forbiddenPatterns", "pattern": path_glob})
+            for path in paths:
                 text = read_source(path)
                 if text is None:
+                    coverage_gaps.append({"code": "SOURCE_NOT_CHECKED", "path": path.relative_to(repository).as_posix()})
                     continue
                 checked["forbiddenPatterns"] += 1
                 for match in pattern.finditer(text):
@@ -148,9 +154,13 @@ def evaluate(repository: Path, config: dict[str, Any]) -> dict[str, Any]:
                     )
 
     for declaration in invariants.get("forbiddenDependencies") or []:
-        for path in safe_glob(repository, declaration["from"]):
+        paths = safe_glob(repository, declaration["from"])
+        if not paths:
+            coverage_gaps.append({"code": "REQUIRED_SCOPE_EMPTY", "kind": "forbiddenDependencies", "pattern": declaration["from"]})
+        for path in paths:
             text = read_source(path)
             if text is None:
+                coverage_gaps.append({"code": "SOURCE_NOT_CHECKED", "path": path.relative_to(repository).as_posix()})
                 continue
             checked["forbiddenDependencies"] += 1
             for imported, line in extract_imports(text, path):
@@ -169,9 +179,13 @@ def evaluate(repository: Path, config: dict[str, Any]) -> dict[str, Any]:
 
     for declaration in invariants.get("requiredBoundaries") or []:
         allowed = declaration["allowedImports"]
-        for path in safe_glob(repository, declaration["path"]):
+        paths = safe_glob(repository, declaration["path"])
+        if not paths:
+            coverage_gaps.append({"code": "REQUIRED_SCOPE_EMPTY", "kind": "requiredBoundaries", "pattern": declaration["path"]})
+        for path in paths:
             text = read_source(path)
             if text is None:
+                coverage_gaps.append({"code": "SOURCE_NOT_CHECKED", "path": path.relative_to(repository).as_posix()})
                 continue
             checked["requiredBoundaries"] += 1
             for imported, line in extract_imports(text, path):
@@ -212,9 +226,10 @@ def evaluate(repository: Path, config: dict[str, Any]) -> dict[str, Any]:
                         )
 
     return {
-        "status": "pass" if not violations else "fail",
+        "status": "fail" if violations else "not_verified" if coverage_gaps else "pass",
         "checked": checked,
         "violations": violations,
+        "coverageGaps": coverage_gaps,
     }
 
 
@@ -252,11 +267,11 @@ def cli(argv: Sequence[str] | None = None) -> int:
                 gate_id=f"invariants-{args.run_id}",
                 task_id=args.task_id,
                 gate_type="deterministic",
-                status="PASS" if result["status"] == "pass" else "FAIL",
+                status="PASS" if result["status"] == "pass" else "BLOCKED" if result["status"] == "not_verified" else "FAIL",
                 evidence_refs=[f"artifact:{artifact_id}"],
             )
         print(serialized, end="")
-        return 0 if result["status"] == "pass" else 1
+        return 0 if result["status"] == "pass" else 2 if result["status"] == "not_verified" else 1
     except RuntimeFailure as exc:
         print(
             json.dumps({"status": "failed", "error": {"code": exc.code, "message": exc.message}}, indent=2),

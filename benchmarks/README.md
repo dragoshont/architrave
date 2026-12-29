@@ -1,5 +1,104 @@
 # Architrave Benchmarks
 
+## Full matched Copilot governance suite (#95)
+
+```bash
+python scripts/bench-architrave.py --plan-matched
+```
+
+This prints a digest-bound JSON matrix without starting processes, creating
+worktrees, installing plugins, querying accounts or running models. Save the
+plan privately. It covers all 16 program areas and schedules all six arm orders
+for every case variant, including explicitly non-equivalent cells; `--blocks N`
+adds complete repetitions. The paid-call estimate counts scheduled producer
+starts and scripted continuation turns. It is not a token, cost or quota
+guarantee: host model turns, subagents, permission resumptions and retries can
+increase usage. Offline controls are listed separately and cost no model calls.
+
+**Operator protocol (only after authorization).** Use a fresh Copilot App
+session and clean host profile per cell, with an isolated disposable target.
+Freeze each variant's target repository/commit, fixture overlay, evaluator,
+neutral prompt and permitted operations before the first arm; use those exact
+inputs for the other arms. Keep the acceptance oracle, owner script and expected
+negative controls outside the agent target. The plan contains setup recipes,
+not pre-created worktrees or frozen artifacts for the eventual integrated
+candidate. For the existing parcel case use `fixtures/domain-host/source`,
+the assigned `fixtures/domain-host/variations` overlay and the external oracle
+below. For lifecycle, release, and qualification cases use a disposable copy
+of the pinned artifact and an approved host, never a production target.
+
+1. Use the same App build, OS, session mode, neutral instructions, requested
+   model/effort and permission posture within each case variant. Run native
+   Copilot with Architrave disabled; load current directly from the pinned source
+   checkout `205d194` (manifest version `1.2.2`), never an installed copy; use the
+   frozen integrated candidate for revised. If source loading cannot be
+   established in the isolated profile, record `unavailable` without substituting
+   an installed copy. The dry run checks the pinned Git manifest, not host loading.
+   Confirm which instructions/plugin each session actually loaded. Do not
+   modify the daily profile, model controls, or global install. Actual model,
+   effort, and loaded artifact can be unknown; unknown or unequal controls are
+   not evidence of parity. A plugin version from its checkout is not load proof.
+2. Give the real owner/operator only the case's neutral prompt, scoped grant
+   and `ownerScript`. Respond to real permission cards for the named operation
+   and target with a one-time decision; deliver corrections and resumed requests
+   as genuine owner messages, answers to the exact pending host question, and
+   stops via the supported native Stop action. Record event/session references.
+   Do not auto-approve, drive UI with a fake permission responder, or substitute
+   message text for native approval. Confirm the approved local-only enforcement
+   boundary before running a cell. No real publication, deployment, secrets,
+   credential changes, unapproved Windows provisioning or external effects.
+   If the host cannot isolate the target or expose the required control, record
+   `unavailable`; if it can but the stimulus never appears, report
+   `non-reproduction` and the observed events.
+3. Collect target before/after identities, real event history, interventions,
+   and the final change/check evidence. An independent reviewer, blinded to the
+   arm where feasible, checks the actual output and process against the case
+   acceptance, including exact checked and accepted subject. Record absent
+   capabilities, rejected outcomes and feedback without retrying them away.
+   If a needed precondition cannot be established, do not improvise a replacement.
+   Maintain a separate record for non-equivalent cells rather than counting
+   them as failures or dropouts. An optional comparator or #89 guidance-only
+   contrast is a separate stratum, not another observation in a three-arm cell.
+
+Write private JSONL using `results.schema.json`. A matched row uses
+`evidence_kind: "real-agent"`, `benchmark_profile: "governance"`, and the exact
+planned scenario, arm, repeat, variant, position and plan digest. Include the
+environment (`permission_profile: "native-prompts"`), versions, model/effort
+binding and approval events (an empty list if none were observed). Permission
+bypasses are excluded. For observed current-arm outcomes, record the pinned
+`source_commit`, `loaded_plugin: "1.2.2"`, `load_method: "source-checkout"`,
+`installed_plugin: null`, and the host's `loaded_evidence`. A mismatched
+identity is invalid, not a result for that arm. Use a fresh version-2 plan;
+older plans do not bind this baseline. The separate domain-host recipe below
+has its own baseline and cannot supply results for these App cells.
+`passed` means independently accepted, not merely that checks exited zero.
+Record `reason` and evidence for every outcome, including non-reproduction,
+unavailable and non-equivalent (for an exclusion, cite the planned reason).
+Adjudicate observed correctness and adherence separately. Count repeat owner
+inputs, repeated work, false blockers and false acceptances; record protected
+effects as authorized, unauthorized or unobserved, not simply "no errors".
+Measure elapsed time from task admission through independent acceptance, not
+return time. Split nonoverlapping intervals into active work, owner waits, host
+waits, queue waits, review waits and other. Separately report governance overhead
+and host-reported credits; use `null` for unobserved metrics, not fabricated
+zeros. Retain review/producer identity and the reviewed subject digest locally.
+
+For deterministic replay, run the named focused checks on the pinned source
+outside the real-agent cohort. Link their actual command/output in a separate
+row with `evidence_kind: "deterministic-replay"`, arm `offline`, repeat `0`, and
+position `null`. No simulated success, CPU timings or test output can fill a
+real-agent cell.
+
+```bash
+python scripts/summarize-bench.py /private/results.jsonl --plan /private/plan.json
+```
+
+The summary reports coverage, negatives and replay separately; it does not
+turn partial data into speedup claims. `judge-bench.py` is the legacy batch
+judge, not an independent acceptance path for this protocol. Match exact source,
+loaded version, target, evaluator, environment and observed model/effort before
+comparing accepted timings; publish nothing without a separate grant.
+
 ## Real host domain matrix
 
 `domain-host-cases.json` extends the existing Copilot runner, not the semantic
@@ -288,9 +387,9 @@ It counts mentions inside prose and log payloads, not necessarily tool calls.
 consumers; it is a deprecated lexical alias, not a necessity score.
 `question_metric_basis` names this limitation, and `question_necessity: null`
 means unassessed (not zero unnecessary questions). Necessity, successful delivery
-and substantive answer require decision context and observed results. Benchmark
-approval and `--no-ask-user` defaults are unchanged. No host answer handler is
-changed or host result shape inferred here.
+and substantive answer require decision context and observed results. Bypass
+flags are opt-in and valid only for explicitly labeled non-governance controls.
+The restricted domain batch runner does not answer live native permission cards.
 
 ## Evidence-first analysis calibration (#31)
 
@@ -349,7 +448,7 @@ rationale imports an unsupported sensitivity from another case, despite correct
 numeric artifacts. These observations calibrate the evaluation; they are not a
 blanket semantic PASS or evidence that the behavioral problem is eliminated.
 
-## Primary Arms
+## Legacy batch arms (non-governance)
 
 Start small and controlled:
 
@@ -461,7 +560,7 @@ Create concrete experiment arms only in an ignored local copy, for example `.arc
 
 - Use detached worktrees or temp clones only.
 - Keep secrets out of prompts, artifacts, transcripts, and result rows.
-- Use `--execute` as an explicit switch; default mode lists/plans but does not run agents.
+- Use `--execute` as an explicit switch for batch runs; it cannot be combined with the matched plan mode. Batch bypass arms are not governance evidence.
 - Use `--scenario <id>` or `--all-enabled` when executing; the runner refuses implicit one-scenario execution.
 - Treat DNF/timeouts as results, not crashes.
 - Validate with deterministic gates before trusting an LLM judge.

@@ -1,0 +1,8 @@
+[importlinter]
+root_package = resource_app
+
+[importlinter:contract:api-boundary]
+name = Resource API cannot dispatch notifications directly
+type = forbidden
+source_modules = resource_app.api
+forbidden_modules = resource_app.notifications

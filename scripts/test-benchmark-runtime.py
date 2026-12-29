@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 import importlib.util
+from collections import defaultdict
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -71,6 +72,48 @@ class BenchmarkRuntimeTests(unittest.TestCase):
         result = self.run_benchmark("--scenario", "fixture-failure", "--list")
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertIn("frozen-fixture", result.stdout)
+
+    def test_matched_dry_run_counterbalances_every_variant_and_creates_no_output(self) -> None:
+        output = self.base / "must-not-exist"
+        argv = [sys.executable, str(ROOT / "scripts/bench-architrave.py"),
+                "--plan-matched", "--out", str(output)]
+        result = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True, check=True)
+        plan = json.loads(result.stdout)
+        self.assertFalse(output.exists())
+        self.assertEqual({case["area"] for case in plan["cases"]}, set(range(1, 17)))
+        baseline = plan["arms"]["current-architrave"]
+        source = subprocess.check_output(["git", "show", f"{baseline['source_commit']}:plugin.json"],
+                                         cwd=ROOT, text=True)
+        self.assertEqual(json.loads(source)["version"], baseline["plugin"])
+        self.assertEqual("source-checkout", baseline["load_method"])
+        self.assertIsNone(baseline["installed_plugin"])
+        orders = defaultdict(list)
+        for cell in plan["cells"]:
+            orders[cell["scenario"], cell["variant"], cell["repeat"]].append(cell["arm"])
+            if cell["status"] == "non-equivalent":
+                self.assertEqual(0, cell["estimated_paid_calls"])
+                self.assertTrue(cell["reason"])
+        order_counts = defaultdict(set)
+        for (scenario, variant, _), order in orders.items():
+            self.assertEqual(3, len(order))
+            order_counts[scenario, variant].add(tuple(order))
+        self.assertTrue(all(len(observed) == 6 for observed in order_counts.values()))
+        self.assertGreater(plan["estimated_paid_calls"], len(plan["cells"]))
+        refusal = subprocess.run([*argv, "--execute"], cwd=ROOT, capture_output=True, text=True)
+        self.assertNotEqual(0, refusal.returncode)
+        self.assertFalse(output.exists())
+
+    def test_matched_dry_run_refuses_current_plugin_version_mismatch(self) -> None:
+        config = BENCH.load_config(ROOT / "benchmarks/scenarios.json")
+        config["matched"]["current_architrave"] = {
+            "source_commit": BENCH.MATCHED_BASE, "plugin": "1.1.1",
+            "load_method": "source-checkout", "installed_plugin": None,
+        }
+        self.scenarios.write_text(json.dumps(config), encoding="utf-8")
+        result = self.run_benchmark("--plan-matched", "--out", str(self.base / "must-not-exist"))
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("source manifest version", result.stderr)
+        self.assertFalse(result.stdout)
 
     def test_failed_agent_row_fails_benchmark_process(self) -> None:
         result = self.run_benchmark(

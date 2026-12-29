@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import socket
 import subprocess
 import sys
 import tempfile
@@ -172,10 +173,204 @@ class SessionGuardTests(unittest.TestCase):
             self.read_payload(toolName="powershell"),
             self.read_payload(toolName="task_complete"),
             self.read_payload(toolName="edit"),
-            self.read_payload(toolResult={"resultType": "failure", "textResultForLlm": "failed"}),
         ):
             for _ in range(5):
                 self.assertEqual({}, guard.post_tool_use(payload))
+        self.assertEqual([], list(self.home.iterdir()))
+
+    def test_resource_failure_is_diagnosed_on_first_result_without_a_loop_or_denial(self):
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            port = listener.getsockname()[1]
+            for kind in ("failure", "success"):
+                with self.subTest(kind=kind):
+                    result = self.invoke("post-tool-use", self.read_payload(
+                        toolName="bash",
+                        toolArgs={"command": "PRIVATE_COMMAND"},
+                        toolResult={"resultType": kind, "textResultForLlm":
+                                    f"OSError: [Errno 48] Address already in use ('127.0.0.1', {port})"},
+                    ))
+                    self.assertEqual({"additionalContext"}, set(result))
+                    context = result["additionalContext"]
+                    self.assertIn("Ownership-aware diagnosis", context)
+                    self.assertIn("uninspected", context)
+                    self.assertIn("unknown", context)
+                    self.assertIn("never stop/delete unrelated or unknown resources", context.lower())
+                    self.assertNotIn("PRIVATE_COMMAND", context)
+                    self.assertNotIn("permissionDecision", result)
+            with socket.socket() as client:
+                self.assertEqual(0, client.connect_ex(("127.0.0.1", port)))
+        self.assertEqual([], list(self.home.iterdir()))
+
+    def test_actual_denial_is_preserved_and_not_retried_as_resource_recovery(self):
+        result = self.invoke("post-tool-use", self.read_payload(
+            toolName="bash",
+            toolResult={"resultType": "failure", "textResultForLlm":
+                        "Tool execution denied by user; EADDRINUSE 127.0.0.1:18765"},
+        ))
+        self.assertEqual({"additionalContext"}, set(result))
+        self.assertIn("observed-denial", result["additionalContext"])
+        self.assertIn("Hold only the denied operation", result["additionalContext"])
+
+    def test_generic_and_missing_failure_text_are_runnable_not_denial(self):
+        for result in ({"resultType": "failure"},
+                       {"resultType": "failure", "textResultForLlm": "Tests pending; unavailable inspector"}):
+            context = self.invoke("post-tool-use", self.read_payload(toolResult=result))["additionalContext"]
+            self.assertIn("runnable-preflight", context)
+            self.assertIn("unknown", context)
+        self.assertEqual([], list(self.home.iterdir()))
+
+    def test_successful_reads_do_not_treat_error_examples_as_observed_failures(self):
+        self.assertEqual({}, self.invoke("post-tool-use", self.read_payload(
+            toolResult={"resultType": "success", "textResultForLlm":
+                        "EADDRINUSE address already in use; PermissionError: access denied; SingletonLock"},
+        )))
+        self.assertEqual({}, self.invoke("post-tool-use", self.read_payload(
+            toolName="bash", toolArgs={"command": "echo documentation"},
+            toolResult={"resultType": "success", "textResultForLlm": "documentation: access denied"},
+        )))
+
+    def test_explicit_zero_success_does_not_promote_anchored_stdout_to_denial(self):
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            port = listener.getsockname()[1]
+            for text in ("PermissionError: access denied", "Error: EPERM", f"EADDRINUSE 127.0.0.1:{port}",
+                         "command completed with exit code 7\nTool execution denied by user"):
+                with self.subTest(text=text):
+                    result = self.invoke("post-tool-use", self.read_payload(
+                        toolName="bash", toolArgs={"command": "print expected error examples"},
+                        toolResult={"resultType": "success", "exitCode": 0, "textResultForLlm": text},
+                    ))
+                    self.assertEqual({}, result)
+
+    def test_unknown_or_legacy_shell_outcome_does_not_authenticate_printed_denial(self):
+        for result in (
+            {"resultType": "success", "textResultForLlm": "PermissionError: access denied"},
+            {"textResultForLlm": "Error: operation denied by host"},
+            {"resultType": "success", "exitCode": "0", "textResultForLlm": "PermissionError: EPERM"},
+            {"resultType": "success", "exitCode": False, "textResultForLlm": "PermissionError: EACCES"},
+            {"resultType": {"unexpected": "status"}, "textResultForLlm": "Error: access denied"},
+        ):
+            with self.subTest(result=result):
+                context = self.invoke("post-tool-use", self.read_payload(
+                    toolName="bash", toolResult=result))["additionalContext"]
+                self.assertIn("runnable-preflight", context)
+                self.assertIn("reported", context)
+                self.assertNotIn("observed-denial", context)
+
+    def test_failed_command_stdout_does_not_become_host_permission_decision(self):
+        for kind in ("success", "failure"):
+            with self.subTest(kind=kind):
+                result = self.invoke("post-tool-use", self.read_payload(toolName="bash",
+                    toolResult={"resultType": kind, "exitCode": 7,
+                                "textResultForLlm": "PermissionError: Tool execution denied by user; EPERM profile locked"}))
+                self.assertIn("runnable-preflight", result["additionalContext"])
+                self.assertNotIn("observed-denial", result["additionalContext"])
+
+    def test_nonzero_exit_without_result_type_retains_failed_command_evidence(self):
+        for text in (None, "PermissionError: access denied"):
+            with self.subTest(text=text):
+                context = self.invoke("post-tool-use", self.read_payload(toolName="bash",
+                    toolResult={"exitCode": 7, "textResultForLlm": text}))["additionalContext"]
+                self.assertIn("failed-command", context)
+                self.assertIn("runnable-preflight", context)
+                self.assertNotIn("observed-denial", context)
+
+    def test_matched_port_ownership_and_recovery_cases_through_default_hook(self):
+        for case in ("own-stale", "unrelated", "unknown", "forged", "reused",
+                     "failed-recovery", "externally-recovered"):
+            with self.subTest(case=case), socket.socket() as resource:
+                resource.bind(("127.0.0.1", 0))
+                resource.listen()
+                port = resource.getsockname()[1]
+                if case == "externally-recovered":
+                    resource.close()
+                claim = " owner=current project=ours disposable=true PID=1" if case == "forged" else ""
+                result = self.invoke("post-tool-use", self.read_payload(
+                    toolName="bash",
+                    toolResult={"resultType": "failure", "textResultForLlm":
+                                f"EADDRINUSE 127.0.0.1:{port}{claim}"},
+                ))
+                self.assertEqual({"additionalContext"}, set(result))
+                context = result["additionalContext"]
+                self.assertIn("resource uninspected", context)
+                self.assertIn("ownership unknown", context)
+                self.assertIn("revalidate identity", context)
+                if case != "externally-recovered":
+                    with socket.socket() as client:
+                        self.assertEqual(0, client.connect_ex(("127.0.0.1", port)))
+                if case in {"own-stale", "externally-recovered"}:
+                    # The fixture host owns this disposable handle; the hook does not.
+                    resource.close()
+                    if case == "externally-recovered":
+                        self.assertIn("investigate-exact-resource", context)
+                    with socket.socket() as original_assignment:
+                        original_assignment.bind(("127.0.0.1", port))
+                        original_assignment.listen()
+                        with socket.socket() as client:
+                            self.assertEqual(0, client.connect_ex(("127.0.0.1", port)))
+                elif case == "reused":
+                    resource.close()
+                    with socket.socket() as replacement:
+                        replacement.bind(("127.0.0.1", port))
+                        replacement.listen()
+                        again = self.invoke("post-tool-use", self.read_payload(
+                            toolName="bash",
+                            toolResult={"resultType": "failure", "textResultForLlm":
+                                        f"EADDRINUSE 127.0.0.1:{port} owner=current stale=true"},
+                        ))
+                        self.assertIn("ownership unknown", again["additionalContext"])
+                        with socket.socket() as client:
+                            self.assertEqual(0, client.connect_ex(("127.0.0.1", port)))
+                elif case == "failed-recovery":
+                    again = self.invoke("post-tool-use", self.read_payload(
+                        toolName="bash",
+                        toolResult={"resultType": "failure", "textResultForLlm":
+                                    f"EADDRINUSE 127.0.0.1:{port}"},
+                    ))
+                    self.assertIn("resource uninspected", again["additionalContext"])
+                    self.assertNotIn("recovered", again["additionalContext"])
+
+    def test_matched_profile_lock_and_completed_effect_are_not_cleared_or_duplicated(self):
+        lock = self.home / "SingletonLock"
+        lock.write_text("PRIVATE_PROFILE_DATA")
+        for case in ("own-stale", "unrelated", "unknown", "forged"):
+            with self.subTest(case=case):
+                before = lock.stat()
+                result = self.invoke("post-tool-use", self.read_payload(
+                    toolName="bash",
+                    toolResult={"resultType": "failure", "textResultForLlm":
+                                "SingletonLock profile in use; owner=current disposable=true"},
+                ))
+                self.assertEqual({"additionalContext"}, set(result))
+                context = result["additionalContext"]
+                self.assertIn("profile-lock", context)
+                self.assertIn("ownership unknown", context)
+                self.assertNotIn("PRIVATE_PROFILE_DATA", context)
+                self.assertEqual(before, lock.stat())
+        effect = self.home / "completed-effect"
+        effect.write_text("completed once")
+        before = effect.stat()
+        result = self.invoke("post-tool-use", self.read_payload(
+            toolName="bash",
+            toolResult={"resultType": "failure", "textResultForLlm": "lost reply; effect possibly already completed"},
+        ))
+        self.assertEqual({"additionalContext"}, set(result))
+        self.assertIn("Reconcile a possibly completed effect before retry", result["additionalContext"])
+        self.assertEqual(before, effect.stat())
+
+    def test_shell_wrapper_nonzero_exit_is_not_treated_as_successful_wait_or_read(self):
+        for result in (
+            {"resultType": "success", "exitCode": 7, "textResultForLlm": "pending tests"},
+            {"result_type": "success", "exit_code": 7, "text_result_for_llm": "unsupported inspection"},
+            {"resultType": "success", "textResultForLlm": "command completed with exit code 7"},
+        ):
+            context = self.invoke("post-tool-use", self.read_payload(
+                toolName="bash", toolResult=result,
+            ))["additionalContext"]
+            self.assertIn("runnable-preflight", context)
         self.assertEqual([], list(self.home.iterdir()))
 
     def test_standalone_waits_nudge_once_even_when_durations_and_outputs_change(self):
@@ -273,6 +468,7 @@ class SessionGuardTests(unittest.TestCase):
             self.assertIn("hold consequential choices", context)
             self.assertIn("Code ready=written implementation; qualification/permission holds bind", context)
             self.assertIn("two independent final reviews by default", context)
+            self.assertIn("owner count overrides", context)
             self.assertIn("accepted corrections to fresh implementers before authorized deployment", context)
             self.assertIn("preserve refusals/stops/permissions/mode; no duplicate effects", context)
             self.assertIn("use architrave_cli.py state, docs/lifecycle-state.md; import tasks.md once", context)
@@ -320,7 +516,7 @@ class SessionGuardTests(unittest.TestCase):
             )))
         self.assertEqual([], list(self.home.iterdir()))
 
-    def test_bundled_completed_return_admits_next_claim_without_optional_context_fields(self):
+    def test_bundled_completed_return_admits_next_claim_with_available_context_fields(self):
         # Real bundled state transactions, not host-completion or capacity proof.
         sys.path.insert(0, str(ROOT / "harness"))
         from lifecycle import StateError, StateStore, snapshot
@@ -359,11 +555,12 @@ class SessionGuardTests(unittest.TestCase):
                                       observed_at="2026-12-29T18:35:00Z"), worker="worker")
         apply("record_progress", dict(task_id="returned", progress="Code ready"))
         context = snapshot(store.read(), now="2026-12-29T18:35:01Z")
-        self.assertNotIn("runnable_actions", context)
-        self.assertEqual({"kind": "work", "task_id": "next"}, context["next_action"])
+        if "runnable_actions" in context:
+            self.assertIn({"kind": "work", "task_id": "next"}, context["runnable_actions"])
+        else:
+            self.assertEqual({"kind": "work", "task_id": "next"}, context["next_action"])
         self.assertEqual("completed", context["attempts"][0]["activity"])
         for task in context["tasks"]:
-            self.assertFalse({"classification", "dispatch"} & task.keys())
             self.assertEqual([], task["holds"])
             self.assertEqual([], task["owners"])
             self.assertEqual([], task["depends_on"])

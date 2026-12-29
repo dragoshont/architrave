@@ -23,8 +23,17 @@ an audit finding or approval never expands existing operation permissions.
 Prefer the host-native reviewer role where available, using a visible sidebar
 session for independent proposal/implementation review. The existing Judge is
 the rubric source/fallback, not an additional duplicate critic. Final development
-review uses the lead's two independent sidebar sessions after all code is written;
-bounded interim review follows the applicable risk policy. Do not silently
+review uses the lead's two independent sidebar sessions after all code is written,
+one with the intent/real-consumer charge and one with the adversarial
+identity/scope/failure charge (`gates/rubric.md` **Final review charges**); one
+session doing both counts once. Bounded interim review follows the applicable
+risk policy. Bind each review to the exact candidate commit/tree, base, criteria,
+config and checker identities, and pass changed files from
+`git diff --name-status <base> <candidate>`, which also covers a clean checkout.
+The structured `Verdict:` line or machine `verdict` field decides; prose
+cannot upgrade it. Labelled verdict lines that disagree give no ruling;
+re-request the review. Report outcomes as written, verified, accepted, merged,
+deployed or stale/unknown, never one standing in for another. Do not silently
 replace requested visible review with a hidden native subagent.
 Pass the frozen review subject, original owner messages and attached reference assets,
 acceptance criteria, `gates/rubric.md`, and deterministic evidence.

@@ -56,6 +56,11 @@ def main():
         missing = example('sideport')
         del missing['platform']
         expect('legacy-missing-platform', missing, False)
+        expect('check-inputs', dict(knowledge, checkInputs={'build': ['skills/**'], 'backend-test': ['src/*.py', 'tests/**']}), True)
+        for label, value in (('unknown-recipe', {'lint': ['**']}), ('empty-list', {'test': []}),
+                             ('blank-glob', {'test': ['  ']}), ('not-list', {'test': 'src/**'}),
+                             ('not-map', ['src/**'])):
+            expect(f'check-inputs-{label}', dict(knowledge, checkInputs=value), False)
     print('CONFIG-PROFILES: PASS')
     return 0
 

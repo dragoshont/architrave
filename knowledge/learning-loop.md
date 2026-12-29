@@ -38,7 +38,8 @@ API event recording remains intact; artifact/event counts never measure progress
 - Before promotion, validate against the current branch. Stale facts from closed/unmerged branches must not affect behavior unless the codebase still substantiates them.
 - For prose claims that cannot be proven by local link existence alone, run the semantic learning review helper; it writes the prompt only, and the current host runs the adversarial judge (`--execute` refuses with `NATIVE_HOST_REQUIRED`). The review emits JSONL findings for unsupported claims; the deterministic apply helper only marks exact matching learning lines as `UNVALIDATED:` so stale review output cannot mutate changed text.
 - Executable first: record an `Executable Check` (gate/test/lint/acceptance command) or an explicit `prose-justification` column in the candidate lesson row. `harness/improvement.py promote-lesson --lesson <id-or-exact-text> --target docs/guide.md` and `harness/improvement.py promote-lesson-picker --index 1 --target docs/guide.md` refuse prose proposals without one. Dry runs preserve the complete candidate provenance and print an exact `ARCHITRAVE-LEARNING-APPROVAL v1` statement binding operation, proposal, source bytes, target path/current bytes and resulting bytes. `--apply` requires `--session-id` and `--owner-event` resolving to an original owner message containing that exact statement. Broad approval, actor names and self-supplied `--approve`/`--by` cannot authorize a write. Application records the source row, owner event, hashes and exact inverse in the existing improvements register. `--rollback` requires a separate exact owner approval and unchanged applied bytes; it does not overwrite intervening edits. Missing approval leaves a proposal. Traversal, symlink components and protected policy/evidence/permission targets are refused. Failed approaches stay in the requirements `## Handoff`.
-- Propose controls with `python3 harness/improvement.py propose --source-lesson L1 --kind test --target tests/regression.py --summary "Prevent recurrence" --before-command "python3 tests/regression.py" --after-command "python3 tests/regression.py"`. Run `check <id> --phase before`, make the proposed change, then `check <id> --phase after`; only `approve <id> --by <human>` admits a failing or baseline before plus a passing after. Instruction proposals targeting `AGENTS.md`, `agents/*.agent.md`, or `.github/copilot-instructions.md` also require `--owner-approved`. Approval records consent; it does not edit guidance or merge code. Keep the skill library small.
+- Propose controls with `python3 harness/improvement.py propose --source-lesson L1 --kind test --target tests/regression.py --summary "Prevent recurrence" --before-command "python3 tests/regression.py" --after-command "python3 tests/regression.py"`. Run `check <id> --phase before` for a failure or baseline, make the proposed change, then run `check <id> --phase after` and require a pass.
+  `approve <id>` prints the bound `ARCHITRAVE-IMPROVEMENT-APPROVAL v1` statement without recording approval. To record it, use `approve <id> --session-id <session-id> --owner-event <event-id>` naming a direct original owner message whose content exactly matches the printed statement. `--by` and `--owner-approved` cannot authorize approval, including for protected instruction targets. The tool reruns the bound after check against unchanged target bytes before recording consent; it does not edit guidance or merge code. Keep the skill library small.
 - Keep always-loaded instruction files short and scoped. Use path-specific `.github/instructions/*.instructions.md` or docs for local rules instead of stuffing every detail into `AGENTS.md`.
 - Redact secrets. Learning artifacts may say a secret reference exists or a config file is required; they must not contain secret values, tokens, private keys, cookies, or credentials.
 - Keep adaptive evidence concise: semantic intent and selection reason, requested binding, observed model/vendor/effort, fallback/escalation evidence, judge provenance, and available duration/token/tool metrics. Never store hidden reasoning or treat a producer's self-report as host observation.
@@ -50,14 +51,19 @@ object per line in `.architrave/learning/improvements.jsonl`. Rows retain the id
 source lesson ids or `--failure-fingerprint`, kind (`gate|test|lint|skill|instruction|retire`),
 repo-relative target, summary, before/after commands, observed exit codes and short
 redacted output tails, status (`proposed|approved|merged|rejected`), and approver.
-`list` prints the ledger. Each command accepts `--repo DIR` after its subcommand.
+`list` prints the ledger as JSON lines. Historical `approved` and `merged` rows
+without an original owner event reference remain unchanged; `list` reports on
+stderr that they need re-approval. Their status and approver are historical
+evidence, not authority to promote or apply a change. Use a fresh proposal
+and exact original-owner approval for a new change.
+Each command accepts `--repo DIR` after its subcommand.
 Checks execute the recorded shell command in that repo (60-second default timeout,
 `--timeout` up to 3600); run only trusted commands within the caller's authorization.
 A failed check returns 1 but still records evidence; usage or approval errors return 2.
 Rerunning before discards after evidence; changing the target after a passing check
-requires another after check before approval. `--by` is a human-consent attestation,
-not authentication: agents propose, the human reviews the diff/evaluation and approves,
-and the normal human-controlled merge records merged/rejected disposition in the ledger.
+requires another after check before approval. The owner's exact approval event
+is required; `--by` is not authentication. The normal human-controlled merge
+records merged/rejected disposition in the ledger.
 These improvement approval commands do not edit the target or delete a rule.
 The separate, explicitly owner-bound lesson application/rollback path above
 records its provenance in this same register; it is not autonomous learning.
