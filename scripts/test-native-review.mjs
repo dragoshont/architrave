@@ -586,7 +586,7 @@ s.create(run_id='dispatch',goal='Bounded dispatch',outcome='Bounded',criteria=[{
 # #44: only packets that test a lease timeout keep the 3 s lease; the rest get a generous one so preparation
 # under CPU load cannot expire them. t15 tests that cleanup cannot borrow a long lease.
 timed={'t1','t2','t4','t5','t8'}
-for t in ['t1','t2','t3','t4','t5','t6','t7','t8','t9','t10','t11','t12','t13','t14','t15','t16','t17',
+for t in ['t1','t2','t3','t4','t5','t6','t7','t8','t9','t10','t11','t12','t13','t14','t15','t16','t17','t18',
           'admission-abort','admission-one','admission-two','admission-spare']:
     s.add_task('dispatch',{'id':t,'objective':'Read README','acceptanceCriteria':['FIX'],'workerProfile':'native','risk':'R0','pushback':'KEEP:fixture','maxAttempts':2,'workPacket':{'budget':{'timeoutSeconds':120 if t=='t15' else 3 if t in timed else 30,'maxOutputBytes':800,'maxTurns':4}}})
 `, ROOT, repo], { encoding: "utf8" });
@@ -1240,7 +1240,8 @@ print(json.dumps({'status': next(t for t in state['tasks'] if t['id'] == sys.arg
             await sleep(4000);
             return original.remove(args);
         };
-        const value = await dispatch("t17");
+        // #44: #40 already consumed both t17 attempts; this budget scenario needs its own fresh packet.
+        const value = await dispatch("t18");
         await lock?.released;
         ok(value.status === "ok" && value.result?.status === "candidate" && value.hostRemovalConfirmed === true && within(value) &&
             value.elapsed >= 6500, JSON.stringify(value));
