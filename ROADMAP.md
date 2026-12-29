@@ -66,14 +66,17 @@ blocker. Existing #95/#96/#97 work proceeds independently. Local delivery does n
 authorize public release, installation on another target, new paid calls or
 Windows provisioning; those actions retain their actual scoped permission holds.
 
-## Optional architecture integration (#88, unreleased)
+## Optional architecture integration (#88, source released in 1.2.5)
 
-Implementation written: the optional `architrave_cli.py architecture verify`
+Source packaged and released in 1.2.5 (`8bd8af5`): the optional
+`architrave_cli.py architecture verify`
 adapter, restricted pinned Structurizr parsing, explicit bindings, Import Linter
 conformance, declared event compatibility and a synthetic Python fixture, with
 the Java helper bundled and hashed in the native-host kit. Ordinary work without
-an artifact is unchanged. Held: integrated reviews, live Copilot comparisons,
-matched overhead evidence, native Windows and production qualification.
+an artifact is unchanged. Packaging does not by itself satisfy #88. Its remaining
+original worker-conflict, packet-to-host acceptance and same-host/model comparison
+obligations stay tracked in that issue; this release-source note adds no Windows,
+production or review prerequisites to ordinary work.
 
 ## Quantitative domain correction (1.2.2)
 
@@ -199,12 +202,18 @@ only commands that exist and run (REQ-99). Version tooling accepts a prerelease;
 the automatic release workflow stays disabled; publication is explicit
 (REQ-100).
 
-Current unreleased repairs add persisted attempt ownership and recovery through
-the joined host, real abort handling, shared preflight timing and retained
-admission capacity. Empty listings cannot authorize a replacement. Recovery
+Repairs packaged and released as source in 1.2.5 (`8bd8af5`) add persisted attempt
+ownership and recovery through the joined host, real abort handling, shared
+preflight timing and retained admission capacity. Empty listings cannot authorize
+a replacement. Recovery
 binds a uniquely observed owner before cancellation/removal; unknown cleanup
-still blocks. These source changes are not installed or released by updating
-this roadmap. Issue closure is not substituted for current source evidence.
+still blocks. That source release does not establish the original native or
+empirical qualification below, or prove that a running host loaded those bytes.
+Issue closure is not substituted for current source evidence.
+
+The later H1 checker-interruption and Codex smoke-oracle corrections on main
+`9b8164a` remain unreleased and are not in installed 1.2.5. Source integration,
+plugin deployment and original task acceptance remain separate.
 
 Genuine persistence-hang/lost-reply fixture coverage remains incomplete.
 Not demonstrated: a live multi-wave qualification or sustained parallel
