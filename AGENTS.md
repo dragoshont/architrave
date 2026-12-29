@@ -54,6 +54,41 @@ defaults to deny; explicit Run policy may authorize a bounded target and operati
 - **Reproduce, don't reinvent** — extend the existing agent / gate / knowledge structure; don't add a parallel abstraction (the kit practices what it preaches).
 - Keep the README + ROADMAP in sync when structure changes.
 
+## Completion-driven steering
+
+On an actual child return, resume or integration, complete this sequence before
+yielding: the notification invalidates prior observations; it is not proof of
+terminal execution, acceptance or permission.
+1. Read current scoped canonical state and supported host evidence. Match the
+   exact task/attempt, returned source/base/inputs and consumed outputs; verify
+   current applicability, terminal activity and effect scope. Retain stale
+   returns; reconcile unknown receipts, live owners and reservations before any
+   overlapping claim, retry or integration. Never duplicate effects.
+2. Reclassify remaining work using `classification`, `dispatch` and
+   `runnable_actions` when provided; otherwise use bundled `next_action`, task
+   holds, owners, dependencies and acceptance with current host evidence.
+   Missing optional fields are not a hold; the real claim transaction and host
+   capacity decide admission. Use `nextAction` for an explicitly selected Run.
+   Challenge invented dependencies and unexplained idle gaps immediately. Pending checks
+   and unknown inspection are runnable scoped work, not automatic blockers.
+3. Immediately claim and dispatch every eligible independent, nonconflicting
+   packet up to available configured/host capacity. Route known corrections,
+   focused review, functional verification and integration as work with their
+   actual input and authority bindings, not reasons to wait. Record actual
+   request/start receipts separately; claim or queue admission is not execution.
+4. Only then hand back a brief actual ready outcome and the next packet's
+   task/attempt, candidate/input binding and required check. Do not end a turn
+   solely because a worker reported while a known authorized next action exists.
+   When none is eligible, name exact affected holds, current live owners/capacity
+   or a genuine owner choice and its release condition; continue unaffected work.
+
+An outside half-hour check-in is only a supervisory safety net, never the next
+dispatch trigger. Preserve real denials, scoped stops, refusal boundaries,
+unknown effects, exclusive ownership and verification requirements. This sequence
+uses existing host notifications and state APIs; advisory hooks cannot create
+callbacks, grant authority or execute agents. Read-only/trivial answers require
+no execution board or setup.
+
 ## Build / verify
 Interpreter: `python3` on macOS/Linux, `python` on native Windows, where `python3` is
 usually the Microsoft Store stub and exits 49. Examples use `python`; every entrypoint is a

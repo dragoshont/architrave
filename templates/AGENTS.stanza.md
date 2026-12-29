@@ -20,6 +20,21 @@ Do not create SPEC.md, REQ rows or delivery declarations for routine work.
 Open/read one tasks board when available (`docs/program-board.md`).
 Report unavailable/denied canvas without blocking independent authorized work;
 children/reviewers reuse parent scope.
+Before yielding after a child return, resume or integration: treat notifications
+as invalidation, not terminal/permission proof; read current scoped state and host
+evidence, match exact task/attempt/source/base/inputs and effect scope, and
+reconcile unknown receipts/live owners/reservations without duplicate effects.
+Reclassify remaining work; immediately claim/dispatch every eligible independent,
+nonconflicting packet to available configured/host capacity. Route corrections,
+focused review, functional verification and integration as work; distinguish
+request/start receipts from execution. Then hand back the actual ready outcome
+and next packet/input/check binding, not status-only yield with a known authorized
+action. If none is eligible, name exact affected holds/live owners/capacity or
+genuine owner choice and release condition; continue unaffected work.
+Challenge invented dependencies/idle gaps immediately. The outside half-hour
+check-in is a supervisory safety net, not a dispatch trigger. Preserve refusals,
+stops, unknown effects and permissions; no timers, callbacks or agent authority
+are supplied by advisory hooks.
 Build behavior first; show evidence.
 Domain/service/audit: existing Service Architect, `knowledge/backend.md`;
 source-backed meaning before contracts, proportional modeling, audit read-only.

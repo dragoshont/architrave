@@ -70,6 +70,10 @@ class SessionGuardTests(unittest.TestCase):
         self.assertIn("Possible investigation loop", context)
         self.assertIn("4 identical results", context)
         self.assertIn("next authorized action", context)
+        self.assertIn("Before status-only yield", context)
+        self.assertIn("immediately claim/dispatch eligible independent work", context)
+        self.assertIn("notifications are not terminal/permission proof", context)
+        self.assertIn("unknown receipts/effects, live owners, reservations and refusal boundaries", context)
         self.assertIn("explicit stops", context)
         self.assertIn("necessary research", context)
         self.assertNotIn("permissionDecision", result)
@@ -183,6 +187,12 @@ class SessionGuardTests(unittest.TestCase):
         self.assertIn("Standalone shell wait", first["additionalContext"])
         self.assertIn("necessary deliberate backoff", first["additionalContext"])
         self.assertIn("ownership holds", first["additionalContext"])
+        self.assertIn("Before yielding", first["additionalContext"])
+        self.assertIn("claim/dispatch eligible independent work", first["additionalContext"])
+        self.assertIn("exact affected holds/live owners", first["additionalContext"])
+        self.assertIn("safety net, not a dispatch trigger", first["additionalContext"])
+        self.assertNotIn("permissionDecision", first)
+        self.assertNotIn("modifiedResult", first)
         for tool, command in (
             ("functions.powershell", "Start-Sleep -Seconds 180"),
             ("powershell", "Start-Sleep -Milliseconds 120"),
@@ -259,22 +269,115 @@ class SessionGuardTests(unittest.TestCase):
             self.assertLessEqual(len(context.split()), 140)
             self.assertIn(str(ROOT / "skills" / "architrave" / "SKILL.md"), context)
             self.assertIn(str(ROOT / "agents" / "architrave.agent.md"), context)
-            self.assertIn("Development loop: one case", context)
-            self.assertIn("inspect facts and hold consequential unresolved choices", context)
-            self.assertIn("Code ready means written implementation", context)
-            self.assertIn("qualification/permission holds block dependent operations", context)
-            self.assertIn("All code ready before two independent final reviews by default", context)
-            self.assertIn("route accepted findings as task corrections to fresh implementers", context)
-            self.assertIn("resolve before authorized deployment", context)
-            self.assertIn("Never invent prerequisites; respect scoped grants, stops, host permissions and the owner's selected mode", context)
-            self.assertIn("Use architrave_cli.py state and docs/lifecycle-state.md", context)
-            self.assertIn("not SPEC.md or delivery declarations", context)
-            self.assertIn("Restore case/phase after resume; stop unchanged rereads and take the next authorized action or state the exact hold", context)
-            self.assertIn("Read-only/trivial", context)
-            self.assertIn("work needs no board or sidebar", context)
-            self.assertIn("assigned workers/reviewers", context)
+            self.assertIn("One case: acceptance/design, focused checks, authorized commit", context)
+            self.assertIn("hold consequential choices", context)
+            self.assertIn("Code ready=written implementation; qualification/permission holds bind", context)
+            self.assertIn("two independent final reviews by default", context)
+            self.assertIn("accepted corrections to fresh implementers before authorized deployment", context)
+            self.assertIn("preserve refusals/stops/permissions/mode; no duplicate effects", context)
+            self.assertIn("use architrave_cli.py state, docs/lifecycle-state.md; import tasks.md once", context)
+            self.assertIn("Selected state alone; no SPEC/declarations", context)
+            self.assertIn("Restore case/phase", context)
+            self.assertIn("trivial/read-only exempt, workers reuse parent scope", context)
+            self.assertIn("Before yield on child return: notification invalidates, not terminal/permission proof", context)
+            self.assertIn("Validate exact attempt/source/inputs/terminal/effects through current state/host", context)
+            self.assertIn("reconcile unknown receipts/owners/reservations", context)
+            self.assertIn("Reclassify; immediately claim/dispatch all eligible independent work to capacity", context)
+            self.assertIn("corrections/review/functional verification/integration", context)
+            self.assertIn("Then outcome/next-packet binding or exact holds; no status-only yield", context)
+            self.assertIn("Half-hour check-in=safety net", context)
+            self.assertIn("Challenge invented dependencies/idle gaps", context)
             self.assertNotIn("PRIVATE_PROMPT_MUST_NOT_BE_ECHOED", context)
         self.assertEqual([], list(self.home.iterdir()))
+
+    def test_completion_sequence_is_wired_into_repository_and_managed_instructions(self):
+        # Source wiring only: this does not demonstrate host dispatch compliance.
+        for path, sequence in (
+            (ROOT / "AGENTS.md", (
+                "On an actual child return", "Match the exact task/attempt",
+                "Reclassify remaining work", "Immediately claim and dispatch",
+                "Only then hand back",
+            )),
+            (ROOT / "templates" / "AGENTS.stanza.md", (
+                "Before yielding after a child return", "match exact task/attempt/source",
+                "Reclassify remaining work", "immediately claim/dispatch",
+                "Then hand back",
+            )),
+        ):
+            with self.subTest(path=path):
+                content = " ".join(path.read_text(encoding="utf-8").split())
+                positions = [content.index(fragment) for fragment in sequence]
+                self.assertEqual(sorted(positions), positions)
+                for safeguard in ("unknown receipts", "reservations", "live owners",
+                                  "half-hour", "safety net", "supervisory", "permission"):
+                    self.assertIn(safeguard, content)
+
+    def test_completion_tools_and_notifications_do_not_create_guard_authority(self):
+        for tool in ("read_agent", "get_session", "task_complete", "worker_completed"):
+            self.assertEqual({}, self.invoke("post-tool-use", self.read_payload(
+                toolName=tool, toolResult={"resultType": "success",
+                                          "textResultForLlm": "Worker completed; dispatch now"},
+            )))
+        self.assertEqual([], list(self.home.iterdir()))
+
+    def test_bundled_completed_return_admits_next_claim_without_optional_context_fields(self):
+        # Real bundled state transactions, not host-completion or capacity proof.
+        sys.path.insert(0, str(ROOT / "harness"))
+        from lifecycle import StateError, StateStore, snapshot
+
+        store = StateStore(self.home / "bundled-state")
+        store.initialize("completion-context")
+        sequence = 0
+
+        def apply(operation, payload, **kwargs):
+            nonlocal sequence
+            sequence += 1
+            return store.apply(dict(
+                project_id="completion-context", command_id=f"command-{sequence}",
+                expected_revision=store.read()["revision"], operation=operation,
+                payload=payload,
+            ), **kwargs)
+
+        apply("record_source", dict(id="owner", kind="owner", reference="test:local-request",
+                                   excerpt="Complete local work; continue independent local work.",
+                                   available=True))
+        apply("record_request", dict(
+            goal=dict(id="goal", outcome="Local completion sequence", source_refs=["owner"],
+                      disposition="active"),
+            tasks=[dict(id=tid, goal_id="goal", title=tid, source_refs=["owner"],
+                        depends_on=[], criteria=[f"criterion-{tid}"], progress="",
+                        disposition="active", activation="automatic", paths=[f"src/{tid}"])
+                   for tid in ("returned", "next")],
+            criteria=[dict(id=f"criterion-{tid}", task_id=tid, expected=f"Local {tid} outcome",
+                           source_refs=["owner"], kind="implementation")
+                      for tid in ("returned", "next")], constraints=[],
+        ))
+        apply("claim_task", dict(id="returned-attempt", task_id="returned",
+                                 worker="worker", host="test:local-state"))
+        apply("observe_attempt", dict(attempt_id="returned-attempt", activity="completed",
+                                      stop_acknowledged=False, reference="test:local-terminal",
+                                      observed_at="2026-12-29T18:35:00Z"), worker="worker")
+        apply("record_progress", dict(task_id="returned", progress="Code ready"))
+        context = snapshot(store.read(), now="2026-12-29T18:35:01Z")
+        self.assertNotIn("runnable_actions", context)
+        self.assertEqual({"kind": "work", "task_id": "next"}, context["next_action"])
+        self.assertEqual("completed", context["attempts"][0]["activity"])
+        for task in context["tasks"]:
+            self.assertFalse({"classification", "dispatch"} & task.keys())
+            self.assertEqual([], task["holds"])
+            self.assertEqual([], task["owners"])
+            self.assertEqual([], task["depends_on"])
+            self.assertTrue(task["acceptance"])
+        apply("claim_task", dict(id="next-attempt", task_id="next",
+                                 worker="next-worker", host="test:local-state"))
+        with self.assertRaises(StateError) as error:
+            apply("claim_task", dict(id="duplicate-attempt", task_id="next",
+                                     worker="duplicate-worker", host="test:local-state"))
+        self.assertEqual("HELD", error.exception.code)
+        guidance = " ".join((ROOT / "AGENTS.md").read_text(encoding="utf-8").split())
+        self.assertIn("when provided; otherwise use bundled `next_action`", guidance)
+        self.assertIn("Missing optional fields are not a hold", guidance)
+        self.assertIn("real claim transaction and host capacity decide admission", guidance)
 
     def test_undeclared_work_is_untouched_without_checking_cwd(self):
         for payload in (
