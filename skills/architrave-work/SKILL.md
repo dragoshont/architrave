@@ -40,6 +40,15 @@ skill's reported directory (`../..`), not repository cwd or guessed caches.
 - Continue authorized work past intermediate status. Research a narrow unknown
   when it changes the next action; return a real blocker after reasonable
   supported alternatives, not a routine phase-approval request.
+- Apply execution policy's **Active-solving sequence** within the assignment:
+  report the evidence-backed delta, exact next operation/why and whether it closes
+  the original task. If not, name remaining ordered actions, owners, checked
+  prerequisites and closure conditions. Answer targeted missing-fact follow-ups,
+  execute the authorized owned action and observe its actual effect. Known fixes,
+  tests and progressing dependencies are work, not blockers. Preserve real denial,
+  stop, cost, ownership and unknown-effect holds; continue independent work.
+  Routine answers do not create `record_question` approval holds. Source-only work
+  acquires no deployment or packaging gate; unit/launch success is not full closure.
 - Preparation is not implementation. When ownership is held, send readiness once
   and yield for the parent's release; do not keep an idle worker alive with
   shell sleeps, repeated reads or repeated held-status messages. Automatic

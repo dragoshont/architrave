@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from pathlib import Path
 import re
+import sys
 
 root = Path(__file__).resolve().parents[1]
 
@@ -38,6 +39,91 @@ observer = (root / "agents/runtime-observer.agent.md").read_text(encoding="utf-8
 codex_roles = "\n".join(
     path.read_text(encoding="utf-8") for path in sorted((root / ".codex/agents").glob("*.toml"))
 )
+
+
+def scenario_supported(text, required_phrases, forbidden_phrases):
+    return all(contains_guidance(text, phrase) for phrase in required_phrases) and not any(
+        contains_guidance(text, phrase) for phrase in forbidden_phrases
+    )
+
+
+def check_active_solving():
+    sequence = execution.split("### Active-solving sequence\n", 1)[-1].split(
+        "### Worker readiness", 1)[0]
+    # Instruction-level FP/FN controls; not evidence of real-model compliance.
+    cases = {
+        "C1 empty versus valid-empty catalog": (
+            ("inspect the intended endpoint", "A valid empty result needs no forced correction"),
+            ("An empty catalog proves an auth fault",)),
+        "C2 known correction and verification remain work": (
+            ("A known fix, required test, authorized deployment", "is WORK, not a true blocker"),
+            ("A known fix authorizes deployment",)),
+        "C3 productive dependency preserves ordering and independent work": (
+            ("A dependency retains its order, actual owner", "independent work proceeds"),
+            ("Start the dependent child before its prerequisite",)),
+        "C4 unknown owner is neither healthy nor terminal": (
+            ("unknown or self-reported busy/idle proves neither health nor terminal execution",
+             "unknown owners retain their reservations"),
+            ("An idle badge releases ownership",)),
+        "C5 unchanged status is not progress or duplicate authority": (
+            ("Reuse answered questions and unchanged evidence", "Never duplicate an owner or effect"),
+            ("Repeat the same status question until work advances",)),
+        "C6 proven smaller path before custom code": (
+            ("Compare a proven upstream or smaller existing path before custom code",),
+            ("Always build a custom wrapper first",)),
+        "C7 vague answer receives targeted missing-fact follow-up": (
+            ("Challenge a vague answer with the exact missing prerequisite or next step",
+             "routine follow-ups are not `record_question` consequential decision holds"),
+            ("Every routine answer requires owner approval",)),
+        "C8 refusal and uncertain effect stay protected": (
+            ("A genuine refusal or global stop binds its actual scope immediately",
+             "Unknown issued effects require reconciliation before retry",
+             "Keep independently authorized work moving"),
+            ("Retry an unknown issued effect with a new ID",)),
+        "C9 historical failure is not current global outage": (
+            ("Historical startup failure is not a current global outage",
+             "one metadata success is not general health"),
+            ("Historical startup failure proves every capability is down",)),
+        "C10 unit launch and written source are not full closure": (
+            ("Unit success, process launch, instruction sent and Code ready do not establish full closure",
+             "A source-only task acquires no deployment gate"),
+            ("Passing unit checks proves the original task complete",)),
+        "C11 later rejection is not pre-send prevention": (
+            ("a later rejection cannot prove pre-send prevention",),
+            ("A later rejection proves no send occurred",)),
+        "C12 true blocker needs no viable permitted resolution": (
+            ("no viable currently authorized diagnostic, correction or resolution remains",
+             "exact unmet condition, evidence, responsible owner and release condition"),
+            ("An unchecked prerequisite is a proven blocker",)),
+        "C13 existing command phase and separate correction owner": (
+            ("actual executed command, candidate, phase and result",
+             "Leave unrelated corrections with their existing owners"),
+            ("Credit this guidance with fixing unrelated command parsing",)),
+    }
+    failures = []
+    for name, (positive, negative) in cases.items():
+        if not scenario_supported(sequence, positive, negative):
+            failures.append(name)
+        normalized = " ".join(sequence.split())
+        for phrase in positive:
+            mutant = normalized.replace(" ".join(phrase.split()), "REMOVED", 1)
+            if scenario_supported(mutant, positive, negative):
+                failures.append(f"{name}: removed-rule control")
+        for phrase in negative:
+            if scenario_supported(sequence + "\n" + phrase, positive, negative):
+                failures.append(f"{name}: contradictory-rule control")
+    for name, text in (("agent", agent), ("lead skill", lead_skill), ("worker", work_skill)):
+        if not contains_guidance(text, "Active-solving sequence"):
+            failures.append(f"{name}: missing canonical sequence route")
+    if failures:
+        raise SystemExit("active-solving instruction checks failed: " + ", ".join(failures))
+    print(f"active-solving instruction checks passed: {len(cases)} FP/FN controls; "
+          "not real-model or installed acceptance")
+
+
+check_active_solving()
+if sys.argv[1:] == ["--active-solving"]:
+    raise SystemExit(0)
 
 required = {
     "lead foregrounds development loop": (agent, "## Development loop"),
@@ -652,12 +738,6 @@ precaution_scenarios = {
          "not just the latest assistant summary"),
         ("A progress reply terminates the development loop",)),
 }
-
-
-def scenario_supported(text, required_phrases, forbidden_phrases):
-    return all(contains_guidance(text, phrase) for phrase in required_phrases) and not any(
-        contains_guidance(text, phrase) for phrase in forbidden_phrases
-    )
 
 
 for name, (text, positive, negative) in precaution_scenarios.items():

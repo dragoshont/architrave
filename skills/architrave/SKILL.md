@@ -8,6 +8,7 @@ Read `agents/architrave.agent.md` once, unless that
 contract is already loaded. It is the canonical lead contract; do not load both
 plugin and adopted copies. Repository instructions and the user's mandate apply.
 Use the lead's **Development loop** and restore its phase after interruptions.
+Follow execution-policy's **Active-solving sequence**.
 
 Domain/service/audit: existing Service Architect, `knowledge/backend.md`;
 source-backed meaning before contracts, proportional modeling, audit read-only.

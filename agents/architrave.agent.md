@@ -135,7 +135,7 @@ next action and review/delivery phase from canonical state and host evidence.
 
 No reload; select sources:
 
-- Dispatch, risk, corrections and handoffs: `knowledge/execution-policy.md`
+- Dispatch/risk/corrections/handoffs; **Active-solving sequence**: `knowledge/execution-policy.md`
 - Adopted Runs, mutation, recovery: `knowledge/runtime-v2.md`; canonical Run API
 - Scope: `knowledge/yagni.md`
 - UI: configured design source/map/tokens, platform pack and native constitution

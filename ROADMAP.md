@@ -1,5 +1,23 @@
 # Roadmap
 
+## Lean active-solving sequence (#103, unreleased)
+
+Implement the approved existing-policy/agent/skill sequence first: checked delta,
+exact next operation and why, original-task closure challenge, remaining ordered
+actions/owners/prerequisites, targeted follow-up, authorized execution and observed
+effect. Use current lifecycle references and receipts, not another plan authority.
+Known fixes, required checks and progressing dependencies remain work; genuine
+authority, ownership, cost and uncertain-effect holds remain scoped and binding.
+Source readiness is not functional acceptance. Follow the owner's selected
+focused review, functional-test and merge order; packaging/install/release are
+separate, not prerequisites for this source slice.
+
+Defer the observation encoder, automatic DAG projection and UI until a concrete
+missing requirement justifies them. #104 is optional existing-observation work,
+not a delivery dependency. #105 is closed as not planned; no fixed context-reduction
+target or new reduction project is required. Instruction checks do not prove
+real-model compliance or installed behavior.
+
 ## Quantitative domain correction (1.2.2)
 
 PR #91 clarifies the interrupted benchmark's quantity and calculation basis

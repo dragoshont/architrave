@@ -32,6 +32,59 @@ source-backed findings, valid alternatives and unknowns, no automatic fixes or
 compliance score. Architecture tools enforce only declared supported rules;
 they neither determine business truth nor grant mutation authority.
 
+### Active-solving sequence
+
+For unfinished work, use this sequence in the existing task context, not a new
+plan, encoder, stored DAG, scheduler, UI or approval gate:
+
+1. Establish the evidence-backed delta since the last action. Distinguish reported
+   status from checked facts; unknown or self-reported busy/idle proves neither
+   health nor terminal execution. Reuse answered questions and unchanged evidence.
+2. Name the exact next executable operation, source/target, existing owner and why
+   it advances the original task. Check actual prerequisites and current authority.
+   Compare a proven upstream or smaller existing path before custom code.
+3. Ask whether that operation will close the original task. If not, name all
+   remaining known actions in dependency order, their named owners, actually
+   checked prerequisites and observable closure conditions. Mark unknown branches
+   explicitly; a bounded permitted diagnostic need not await a perfect global plan.
+4. Challenge a vague answer with the exact missing prerequisite or next step:
+   "Deploy next" needs the existing recipe, source/target, authorized operator and
+   readback; "Tests pass" needs the checked candidate, original criterion and
+   remaining functional outcome. Ask only the missing fact, not an endless generic
+   status question or fixed question-count ceremony.
+5. Execute the existing authorized operator action through its exclusive owner.
+   A known fix, required test, authorized deployment or legitimate progressing
+   dependency is WORK, not a true blocker. A dependency retains its order, actual
+   owner, expected result and next observable transition; independent work proceeds.
+6. Observe the actual effect against the original closure conditions and identify
+   remaining work. Unit success, process launch, instruction sent and Code ready
+   do not establish full closure. A source-only task acquires no deployment gate.
+   Packaging, installation and release are distinct stages, required only by scope.
+
+A true blocker means no viable currently authorized diagnostic, correction or
+resolution remains for the bounded affected action after this challenge. Name
+the exact unmet condition, evidence, responsible owner and release condition.
+A genuine refusal or global stop binds its actual scope immediately: do not
+probe or reroute the refused objective. Unknown issued effects require
+reconciliation before retry; unknown owners retain their reservations. Never
+duplicate an owner or effect, evade security/cost limits or reinterpret a
+nonanswer as consent. Keep independently authorized work moving.
+
+For an empty catalog, inspect the intended endpoint, provider/configuration,
+auth readiness and filters only within current authority; an empty/filtered
+result alone proves neither an auth fault nor a bug. A valid empty result needs
+no forced correction. Historical startup failure is not a current global outage;
+one metadata success is not general health. Bind checks to the actual executed
+command, candidate, phase and result: a later rejection cannot prove pre-send
+prevention. Leave unrelated corrections with their existing owners.
+
+Use existing source/read/attempt/evidence/operation references and receipts to
+retain factual observations; routine follow-ups are not `record_question`
+consequential decision holds. Recover known references from current task context
+and retained receipts on resume; an unlinked note is not automatically discoverable.
+Only a consequential unresolved owner choice holds its dependent actions.
+No new roadmap certificate, repeated approval or handback cycle is required.
+
 ### Worker readiness and observable handback
 
 Code ready includes written in-scope behavior and its producer/consumer wiring.
