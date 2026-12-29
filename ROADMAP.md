@@ -1,6 +1,15 @@
 # Roadmap
 
-## Lean active-solving sequence (#103, unreleased)
+## Completion-driven steering (1.2.5)
+
+Include main `1583ad3` on the compatible safe baseline: reconcile actual
+completion evidence, classify remaining work, dispatch eligible independent
+packets and then hand back the outcome. Missing optional context fields are not
+a new hold; preserve richer bundled APIs. The owner's review count governs.
+Hooks remain advisory, and a full-app restart is separately coordinated only
+after all affected work and effects are safely checkpointed.
+
+## Lean active-solving sequence (#103)
 
 Implement the approved existing-policy/agent/skill sequence first: checked delta,
 exact next operation and why, original-task closure challenge, remaining ordered

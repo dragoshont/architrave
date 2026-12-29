@@ -163,7 +163,7 @@ required = {
     "policy findings become corrections": (execution, "record each accepted finding that changes expected behavior as a source-linked task correction"),
     "policy fresh implementers fix findings": (execution, "Route accepted fixes to fresh implementer sidebar sessions"),
     "policy scopes repeated fix failures": (execution, "After two fix rounds that leave the same serious finding open without new evidence"),
-    "policy both review verdicts": (execution, "confirm both final verdicts are PASS"),
+    "policy required review verdicts": (execution, "confirm all required final verdicts are PASS"),
     "policy tournament covers held interpretations": (execution, "held specification interpretations that differ on those risks"),
     "tournament compares held interpretations": (tournament_skill, "compare the sidebar research child's technical interpretations"),
     "tournament leaves owner intent to owner": (tournament_skill, "Owner-intent choices go to the owner"),

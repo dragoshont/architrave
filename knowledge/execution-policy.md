@@ -792,7 +792,7 @@ Finish every feature's code before the combined final review; do not make an
 individual review a prerequisite for Code ready. Record the final review as
 `review: <reviewer session UUID> <verdict>` on its REQs or use the declared
 aggregate delivery review. With two final reviewers, record both notes; the gate
-checks only the latest note, so confirm both final verdicts are PASS before
+checks only the latest note, so confirm all required final verdicts are PASS before
 completion. `requirements --done` checks the final review,
 not an intermediate code-progress update; where local session logs
 exist it counts a PASS only when that session's log shows a reviewer kickoff role ending in

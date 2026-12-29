@@ -19,7 +19,24 @@ Releases at or before **v0.8.12** are on the
 - Native dispatch gives host cleanup, Run persistence and bridge close separate
   5 s recovery budgets after lease-bounded admission and observation.
 
-## 1.2.4
+## 1.2.5
+
+### Changed
+
+- Include the completion-driven steering from main `1583ad3`: treat child
+  notifications as invalidation, reconcile current evidence and ownership,
+  dispatch eligible independent work and hand back the actual outcome.
+- Preserve every safe 1.2.4 baseline fix, including Python import resolution
+  and canonical lifecycle task authority. Keep 1.2.4 only as private rollback.
+- Honor the owner's selected review count instead of imposing a default second
+  review. Keep real authority, effect, capacity and risk protections.
+- Check completion handback against whichever optional lifecycle context fields
+  the bundled API provides; do not remove richer API behavior for a test.
+
+Hooks remain advisory. Package/source publication, disk installation, loaded
+context and a coordinated full-app restart are separate observed operations.
+
+## 1.2.4 (private rollback baseline)
 
 ### Changed
 
