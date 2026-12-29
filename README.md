@@ -189,6 +189,10 @@ Permission and qualification holds still block their dependent operations and
 delivery acceptance, not independent source review.
 Review routing and deployment technology come from the task, not a global default.
 
+The following recipe is historical and applies only to explicitly selected
+legacy requirements work. Current tasks use [canonical lifecycle state](docs/lifecycle-state.md);
+do not create SPEC/REQ rows for the current workflow.
+
 1. **Specify.** The request becomes REQ rows in `SPEC.md`: id, requirement,
    testable acceptance, owner, status. A bounded task needs one to three rows;
    read-only questions and one-line edits are exempt.
@@ -242,8 +246,10 @@ instructions or the [optional repo profile](knowledge/learning-loop.md#repo-prof
 ## Delivery authenticity and default-session startup
 
 The Copilot plugin adds a small session-start pointer to Architrave, not a full
-crew of always-loaded instructions. Current work is tracked in tasks.md; the
-tasks board shows its actual progress and is opened when available.
+crew of always-loaded instructions. Current work uses selected
+[canonical lifecycle state](docs/lifecycle-state.md); `tasks.md` is imported once
+at reconciled ownership, then retained as historical input or a read-only view,
+not a competing writer. The tasks board reads that state and is opened when available.
 Read-only questions, trivial edits and assigned child reviewers do not create
 another coordinator or require a declaration.
 Its read/search hook automatically nudges repeated unchanged investigation;

@@ -7,8 +7,11 @@ guidance and advisory read/search loop detection. Retained `pre-tool-use`
 commands return `{}` without reading or changing old declarations, including
 when their requirements file has moved. They do not grant permission or prove
 delivery; normal host permissions, owner stops and truthful verification remain.
-Use `tasks.md` for current work. Do not recreate SPEC.md or repair old evidence
-just to close a turn.
+Use the selected [lifecycle state](lifecycle-state.md) for current work.
+Import `tasks.md` once at a reconciled ownership boundary; after selection it
+is historical input or a read-only generated view, not another writer.
+Malformed selected state never falls back to another task source. Do not
+recreate SPEC.md or repair old declarations just to close a turn.
 
 Architrave does not install or refresh automatic PostToolUse quality commands.
 **Executable logic remains:** profile/config validity, existing configured
@@ -43,8 +46,8 @@ to that installed kit's skill and canonical lead paths. It does not inject the
 whole contract, submit a prompt, start a board, change permissions or write
 state. The default agent loads details on demand.
 
-For non-trivial direct or coordinated work the lead uses tasks.md and opens
-one tasks board when available (`docs/program-board.md`). Read-only/trivial work
+For non-trivial direct or coordinated work the lead uses selected lifecycle
+state and opens one tasks board when available (`docs/program-board.md`). Read-only/trivial work
 and assigned children/reviewers do not start recursive boards. An unavailable
 canvas is reported, not replaced with invented observations or an approval gate.
 

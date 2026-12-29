@@ -79,7 +79,11 @@ def extract_imports(text: str, source: Path | None = None) -> Iterable[tuple[str
                         yield alias.name, node.lineno
                 elif isinstance(node, ast.ImportFrom):
                     module = "." * node.level + (node.module or "")
-                    yield module, node.lineno
+                    if node.module is None:
+                        for alias in node.names:
+                            yield module + alias.name, node.lineno
+                    else:
+                        yield module, node.lineno
             return
     for pattern in IMPORT_PATTERNS:
         for match in pattern.finditer(text):
@@ -89,6 +93,13 @@ def extract_imports(text: str, source: Path | None = None) -> Iterable[tuple[str
 def resolve_import(source: Path, import_value: str, repository: Path) -> str:
     normalized = import_value.replace("\\", "/")
     if normalized.startswith("."):
+        if source.suffix == ".py":
+            level = len(normalized) - len(normalized.lstrip("."))
+            parts = source.parent.relative_to(repository).parts
+            if level > len(parts):
+                return normalized
+            base = parts[:len(parts) - level + 1]
+            return "/".join((*base, normalized[level:].replace(".", "/")))
         source_parent = source.parent.relative_to(repository).as_posix()
         resolved = os.path.normpath(f"{source_parent}/{normalized}").replace("\\", "/")
         if resolved == ".." or resolved.startswith("../"):
