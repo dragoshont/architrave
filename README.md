@@ -772,7 +772,15 @@ unsupported. Installation, source presence or a passing fixture is never **Q**.
    readback](https://github.com/dragoshont/architrave/commit/fdf35cdb7fe71359dff755f10d9758f6cf7dfa66)
    and optional [project roles](.codex/config.toml) via `--codex`; role, skill
    and MCP wiring has [disposable-home tests](scripts/test-codex-runtime.py).
-   The provider-backed `--live` path is not implied.
+   The default isolated CLI double checks the manifest-declared skill tree
+   (including vendored skills), installed source contents, root `AGENTS.md`
+   prompt input, and an executed existing quick gate with its command/result
+   event. Gate argv must match directly or through an exact supported
+   three-argument shell wrapper; compound/trailing argv is not unwrapped.
+   Missing/extra/incorrect skills and misleading observations are rejected.
+   This is structural/unit evidence only: the provider-backed
+   `--live` skill/child/MCP and native gate paths remain opt-in and unqualified
+   unless separately executed under their original authority.
 3. Desktop [installation was observed without execution](docs/orchestration-audit.md#publication-and-accepted-desktop-fallback);
    ChatGPT loading is unobserved.
 4. Copilot command-hook format, advisory and never blocking; subprocess tests

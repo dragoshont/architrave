@@ -22,6 +22,7 @@ from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import shutil
+import signal
 import sys
 import tempfile
 import uuid
@@ -4713,7 +4714,20 @@ class RunStore:
             if ci_observation.get("status") != "completed":
                 raise RuntimeFailure("CI_PENDING", "CI is still running; no result has been registered", exit_code=2)
             passed = ci_observation.get("status") == "completed" and ci_observation.get("conclusion") == "success"
-        gate_status = "BLOCKED" if result["timedOut"] else "PASS" if passed else "FAIL"
+        interrupted = (signal.Signals(-result["exitCode"])
+                       if os.name == "posix" and result["exitCode"] in {
+                           -signal.SIGHUP, -signal.SIGINT, -signal.SIGTERM, -signal.SIGKILL
+                       } else None)
+        gate_status = "BLOCKED" if result["timedOut"] or interrupted else "PASS" if passed else "FAIL"
+        hold = None
+        if result["timedOut"]:
+            hold = {"code": "CHECKER_BUDGET_EXHAUSTED", "taskId": task_id, "recipe": recipe,
+                    "budgetSeconds": task["workPacket"]["budget"]["timeoutSeconds"],
+                    "nextAction": "Resolve the checker condition and rerun only this required check; do not replay effects"}
+        elif interrupted:
+            hold = {"code": "CHECKER_INTERRUPTED", "taskId": task_id, "recipe": recipe,
+                    "signal": interrupted.name, "exitCode": result["exitCode"],
+                    "nextAction": "Inspect the checker interruption and rerun only this required check; do not replay effects"}
         gate_id = f"gate-{recipe}-{uuid.uuid4().hex}"
         receipt = {
             "schema": "architrave.deterministic-observation.v1",
@@ -4723,6 +4737,7 @@ class RunStore:
             "command": command, "cwd": str(gate_cwd), "recipe": recipe, "status": gate_status.lower(),
             "observedAt": utc_now(), **redact(result),
             "ci": ci_observation,
+            **({"hold": hold} if hold is not None else {}),
         }
         path = self.run_dir(run_id) / "deterministic" / f"{gate_id}.json"
         self._atomic_write(path, receipt)
@@ -4740,10 +4755,7 @@ class RunStore:
         return {"gateRef": f"gate:{gate_id}", "artifactRef": artifact_ref,
                 "status": gate_status, "exitCode": result["exitCode"], "timedOut": result["timedOut"],
                 "source": receipt["source"], "observedAt": receipt["observedAt"],
-                **({"hold": {"code": "CHECKER_BUDGET_EXHAUSTED", "taskId": task_id, "recipe": recipe,
-                    "budgetSeconds": task["workPacket"]["budget"]["timeoutSeconds"],
-                    "nextAction": "Resolve the checker condition and rerun only this required check; do not replay effects"}}
-                   if gate_status == "BLOCKED" else {})}
+                **({"hold": hold} if hold is not None else {})}
 
     def assert_gate_sources_current(self, state: dict[str, Any], references: Sequence[str]) -> None:
         from worker_adapters import workspace_fingerprint

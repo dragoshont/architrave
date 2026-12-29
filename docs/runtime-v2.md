@@ -154,8 +154,17 @@ prevent unrelated eligible work from starting. Functional failures still fail
 the Run; permission, provider, resource, dependency and cancellation restrictions
 remain unchanged.
 
+On POSIX, the command runner's directly observed negative return code for
+`SIGHUP`, `SIGINT`, `SIGTERM` or `SIGKILL` also records `BLOCKED`, with
+`CHECKER_INTERRUPTED` naming the signal and raw exit code. This is unfinished
+verification, not a budget timeout or evidence of who sent the signal. The
+receipt preserves `timedOut: false`; positive shell exit codes such as 137/143
+are not inferred to be signals. Other fatal signals (including crash/violation
+signals) and functional nonzero exits remain failures. No Windows termination
+mapping is inferred from a POSIX convention.
+
 After a completed external effect, preserve its original confirmed receipt and
-one-effect guard. A checker timeout does not reopen or replay that effect.
+one-effect guard. A checker timeout or interruption does not reopen or replay that effect.
 `CHECKER_BUDGET_EXHAUSTED` identifies the checked task, recipe and unchanged
 budget. Resolve the concrete checker/environment condition and rerun only that
 required check through the existing gate API, or retain the true hold. There is

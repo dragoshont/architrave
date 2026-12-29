@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -40,16 +41,26 @@ RunStore.add_task = lambda self, run_id, task, actor="coordinator": _fixture_add
 
 
 class RuntimeV2Tests(unittest.TestCase):
-    def checker_recurrence(self, gate_method=None, *, recover=True, functional_failure=False):
+    def checker_recurrence(self, gate_method=None, *, recover=True, functional_failure=False,
+                           functional_exit=1, termination_signal=None):
         state = self.create(risk="R0", allow=[{"scope": "tracker:fixture", "operations": ["update"]}])
         run_id = state["runId"]
         self.add_task(run_id, "tracker", risk="R0",
                       side_effect={"operation": "update", "target": "tracker:fixture"})
-        code = ('raise SystemExit(1)' if functional_failure else
+        code = (f'raise SystemExit({functional_exit})' if functional_failure else
                 'from pathlib import Path; import time; '
                 'assert Path(".architrave/tracker.log").read_text() == "effect-one\\n"; '
                 'time.sleep(2) if not Path(".architrave/checker-ready").exists() else None; '
                 'print("verified original tracker effect")')
+        if termination_signal is not None:
+            disposition = (f'signal.signal({int(termination_signal)}, signal.SIG_DFL); '
+                           if termination_signal != signal.SIGKILL else '')
+            code = ('from pathlib import Path; import os, signal; '
+                    'assert Path(".architrave/tracker.log").read_text() == "effect-one\\n"; '
+                    f'{disposition}'
+                    f'os.kill(os.getpid(), {int(termination_signal)}) '
+                    'if not Path(".architrave/checker-ready").exists() else None; '
+                    'print("verified original tracker effect")')
         self.store.add_task(run_id, {"id": "checker", "objective": "Verify the original effect",
             "workerProfile": "shell", "risk": "R0", "acceptanceCriteria": ["OUTCOME-001"],
             "workPacket": {"execution": {"command": [sys.executable, "-c", code]},
@@ -108,6 +119,8 @@ class RuntimeV2Tests(unittest.TestCase):
             task = next(t for t in self.store.load(run_id)["tasks"] if t["id"] == "checker")
             self.assertEqual(1, task["workPacket"]["budget"]["timeoutSeconds"])
         return {"runId": run_id, "gateStatus": gate["status"], "timedOut": json.loads(initial_gate_bytes)["timedOut"],
+            "exitCode": json.loads(initial_gate_bytes)["exitCode"], "hold": gate.get("hold"),
+            "gateReceipt": json.loads(initial_gate_bytes),
             "runStatusAfterChecker": checked["status"], "independent": independent,
             "independentResult": independent_result["status"] if independent_result else None,
             "effectCount": len(effect.read_text(encoding="utf-8").splitlines()), "originalReceiptPreserved": True,
@@ -148,6 +161,50 @@ class RuntimeV2Tests(unittest.TestCase):
         row = self.checker_recurrence(recover=False, functional_failure=True)
         self.assertEqual(("FAIL", False, "FAILED", "RUN_TERMINAL"),
             (row["gateStatus"], row["timedOut"], row["runStatusAfterChecker"], row["independent"]))
+
+    @unittest.skipUnless(os.name == "posix", "requires observed POSIX signal termination")
+    def test_checker_signal_interruption_retains_receipt_and_runs_independent_case(self):
+        row = self.checker_recurrence(termination_signal=signal.SIGTERM)
+        self.assertEqual(("BLOCKED", False, -signal.SIGTERM),
+                         (row["gateStatus"], row["timedOut"], row["exitCode"]))
+        self.assertEqual(("ran", "candidate", "PASS"),
+                         (row["independent"], row["independentResult"], row["recovery"]))
+        self.assertEqual("CHECKER_INTERRUPTED", row["hold"]["code"])
+        self.assertEqual("SIGTERM", row["hold"]["signal"])
+        self.assertEqual(row["hold"], row["gateReceipt"]["hold"])
+        self.assertNotEqual("FAILED", row["runStatusAfterChecker"])
+
+    @unittest.skipUnless(os.name == "posix", "requires observed POSIX signal termination")
+    def test_checker_killed_check_preserves_dependency_permission_and_cancel_holds(self):
+        row = self.checker_recurrence(recover=False, termination_signal=signal.SIGKILL)
+        self.assertEqual(("BLOCKED", False, -signal.SIGKILL),
+                         (row["gateStatus"], row["timedOut"], row["exitCode"]))
+        self.assertEqual(("ran", "candidate"), (row["independent"], row["independentResult"]))
+        self.assertEqual("CHECKER_INTERRUPTED", row["hold"]["code"])
+        run_id = row["runId"]
+        with self.assertRaises(RuntimeFailure) as dependent:
+            self.store.start_task(run_id, "dependent", worker_id="dependent-owner")
+        self.assertEqual("TASK_NOT_READY", dependent.exception.code)
+        self.add_task(run_id, "denied", mutable=True, risk="R0")
+        with self.assertRaises(RuntimeFailure) as denied:
+            self.store.start_task(run_id, "denied", worker_id="denied-owner")
+        self.assertEqual("MUTATION_DENIED", denied.exception.code)
+        self.add_task(run_id, "cancelled", risk="R0")
+        self.store.handoff_task(run_id, "cancelled", cancel=True)
+        with self.assertRaises(RuntimeFailure):
+            self.store.start_task(run_id, "cancelled", worker_id="cancelled-owner")
+        with self.assertRaises(RuntimeFailure):
+            self.store.complete_task(run_id, "checker", evidence_refs=[])
+
+    @unittest.skipUnless(os.name == "posix", "requires observed POSIX signal termination")
+    def test_checker_other_fatal_signal_and_positive_shell_codes_remain_failures(self):
+        for termination, code in ((signal.SIGPIPE, None), (None, 137), (None, 143)):
+            with self.subTest(signal=termination, exit_code=code):
+                row = self.checker_recurrence(recover=False, termination_signal=termination,
+                    functional_failure=code is not None, functional_exit=code or 1)
+                self.assertEqual(("FAIL", False, "FAILED", "RUN_TERMINAL"),
+                    (row["gateStatus"], row["timedOut"], row["runStatusAfterChecker"], row["independent"]))
+                self.assertEqual(-termination if termination is not None else code, row["exitCode"])
 
     def test_checker_timeout_native_consumer_surfaces_blocked(self):
         source = (ROOT / "extensions/architrave-native/bridge.mjs").read_text(encoding="utf-8")

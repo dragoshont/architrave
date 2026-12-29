@@ -8,10 +8,12 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
 import tomllib
+from collections.abc import Callable
 from pathlib import Path
 
 
@@ -170,6 +172,66 @@ def init_repo(path: Path) -> None:
     subprocess.run(["git", "init", "-q"], cwd=path, check=True)
 
 
+def declared_skill_inventory() -> tuple[Path, dict[str, str]]:
+    manifest = json.loads((ROOT / ".codex-plugin/plugin.json").read_text(encoding="utf-8"))
+    declared = manifest.get("skills")
+    if not isinstance(declared, str):
+        raise RuntimeError("Codex skill distribution must declare its source directory")
+    relative = Path(declared)
+    source = (ROOT / relative).resolve()
+    if relative.is_absolute() or not source.is_relative_to(ROOT.resolve()) or not source.is_dir():
+        raise RuntimeError("Codex skill distribution must be an existing directory inside the kit")
+    inventory = {path.relative_to(source).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+                 for path in source.rglob("SKILL.md") if path.is_file()}
+    if not inventory:
+        raise RuntimeError("Codex skill distribution is empty")
+    return relative, inventory
+
+
+def verify_skill_inventory(installed: Path, relative: Path, expected: dict[str, str]) -> None:
+    directory = (installed / relative).resolve()
+    if not directory.is_relative_to(installed.resolve()):
+        raise RuntimeError("installed skill distribution escapes the plugin")
+    observed = {path.relative_to(directory).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+                for path in directory.rglob("SKILL.md") if path.is_file()}
+    missing, extra = sorted(expected.keys() - observed.keys()), sorted(observed.keys() - expected.keys())
+    incorrect = sorted(name for name in expected.keys() & observed.keys() if expected[name] != observed[name])
+    if missing or extra or incorrect:
+        raise RuntimeError(f"installed skill inventory differs: missing={missing}, extra={extra}, incorrect={incorrect}")
+
+
+def rejects(check: Callable[[], None], label: str) -> None:
+    try:
+        check()
+    except RuntimeError:
+        print(f"ok    rejected {label}")
+        return
+    raise RuntimeError(f"smoke oracle accepted {label}")
+
+
+def inventory_negatives(installed: Path, relative: Path, expected: dict[str, str]) -> None:
+    target = installed / relative / sorted(expected)[-1]
+    original = target.read_bytes()
+    try:
+        target.unlink()
+        rejects(lambda: verify_skill_inventory(installed, relative, expected),
+                f"missing installed skill {target.parent.name}")
+        target.write_bytes(original + b"\nIncorrect isolated fixture content\n")
+        rejects(lambda: verify_skill_inventory(installed, relative, expected),
+                f"incorrect installed skill content {target.parent.name}")
+    finally:
+        target.write_bytes(original)
+    extra = installed / relative / "unexpected-smoke-skill" / "SKILL.md"
+    extra.parent.mkdir()
+    try:
+        extra.write_text("Unexpected isolated skill\n", encoding="utf-8")
+        rejects(lambda: verify_skill_inventory(installed, relative, expected), "extra installed skill")
+    finally:
+        extra.unlink()
+        extra.parent.rmdir()
+    verify_skill_inventory(installed, relative, expected)
+
+
 def plugin_checks(base: Path, live: bool) -> None:
     home, repo = base / "plugin-home", base / "plugin-repo"
     init_repo(repo)
@@ -179,31 +241,37 @@ def plugin_checks(base: Path, live: bool) -> None:
     require(installed, '"pluginId": "architrave@architrave"', "plugin install")
     payload = json.loads(installed.stdout)
     installed_path = Path(payload["installedPath"])
-    skills = sorted(path.parent.name for path in (installed_path / "skills").glob("*/SKILL.md"))
-    if skills != [
-        "architrave",
-        "architrave-agent-authoring",
-        "architrave-cto",
-        "architrave-mcp-integration",
-        "architrave-review",
-        "architrave-skill-authoring",
-        "architrave-tournament",
-        "architrave-work",
-    ]:
-        raise RuntimeError(f"installed plugin skills differ: {skills}")
+    if not installed_path.resolve().is_relative_to(home.resolve()):
+        raise RuntimeError("plugin install escaped its disposable home")
+    relative, expected = declared_skill_inventory()
+    verify_skill_inventory(installed_path, relative, expected)
+    if not live:
+        inventory_negatives(installed_path, relative, expected)
     if (repo / ".agents/skills").exists():
         raise RuntimeError("plugin check unexpectedly created project skills")
+    agents = f"# Root smoke instructions\n\nROOT_AGENTS_NONCE={os.urandom(16).hex()}\n"
+    (repo / "AGENTS.md").write_text(agents, encoding="utf-8")
     prompt = run(["codex", "-C", str(repo), "debug", "prompt-input", "x"], home=home)
     require(prompt, "architrave:architrave", "lead skill discovery")
+    require(prompt, agents, "root AGENTS prompt-input consumption")
+    if not live:
+        missing_agents = subprocess.CompletedProcess(prompt.args, 0,
+            stdout=prompt.stdout.replace(agents, "AGENTS.md was read"), stderr="")
+        rejects(lambda: require(missing_agents, agents, "root AGENTS prompt-input consumption"),
+                "missing root AGENTS content")
     if prompt.stdout.count("architrave:architrave:") != 1 or "duplicate" in prompt.stderr.lower():
         raise RuntimeError("lead skill discovery was not exact-once")
     if live:
         cases = {
-            "architrave:architrave": ("architrave/SKILL.md", "Run the repository's Architrave workflow"),
-            "architrave:architrave-review": ("architrave-review/SKILL.md", "Prefer the host-native reviewer"),
-            "architrave:architrave-tournament": ("architrave-tournament/SKILL.md", "Request `architrave_tournament`"),
+            "architrave:architrave": "architrave/SKILL.md",
+            "architrave:architrave-review": "architrave-review/SKILL.md",
+            "architrave:architrave-tournament": "architrave-tournament/SKILL.md",
         }
-        for skill, (relative_skill_path, expected_instruction) in cases.items():
+        for skill, relative_skill_path in cases.items():
+            skill_path = installed_path / relative / relative_skill_path
+            text = skill_path.read_text(encoding="utf-8")
+            body = text.split("\n---\n", 1)[1] if text.startswith("---\n") else text
+            expected_instruction = body.strip().split("\n\n", 1)[0]
             process = run(
                 [
                     "codex",
@@ -215,13 +283,14 @@ def plugin_checks(base: Path, live: bool) -> None:
                     "never",
                     "exec",
                     "--json",
-                    f"Use ${skill}. Follow that skill for a minimal read-only inspection of plugin.json.",
+                    f"Use ${skill}. Read its installed SKILL.md without truncation, then follow that "
+                    "skill for a minimal read-only inspection of plugin.json.",
                 ],
                 home=home,
             )
             if process.returncode != 0:
                 raise RuntimeError(f"explicit skill {skill} exited {process.returncode}")
-            expected_path = str(installed_path / "skills" / relative_skill_path)
+            expected_path = str(skill_path)
             executions = completed_items(process, "command_execution")
             if not any(
                 expected_path in str(item.get("command", ""))
@@ -229,7 +298,68 @@ def plugin_checks(base: Path, live: bool) -> None:
                 for item in executions
             ):
                 raise RuntimeError(f"no completed installed-skill read event for {skill}")
-    print("ok    disposable plugin and plugin-only skill discovery")
+    print(f"ok    declared distribution: {len(expected)} installed skills with matching source content")
+    print("ok    disposable plugin discovery and root AGENTS prompt-input consumption")
+
+
+def observed_gate(process: subprocess.CompletedProcess[str], command: list[str]) -> None:
+    for item in completed_items(process, "command_execution"):
+        observed_command = item.get("command")
+        if not isinstance(observed_command, str):
+            continue
+        try:
+            argv = shlex.split(observed_command)
+            if len(argv) == 3 and (
+                Path(argv[0]).name in {"sh", "bash", "zsh"} and argv[1] in {"-c", "-lc"}
+                or Path(argv[0]).name == "cmd.exe" and argv[1] == "/c"
+                or Path(argv[0]).name in {"powershell.exe", "pwsh"} and argv[1] == "-Command"
+            ):
+                argv = shlex.split(argv[2])
+        except ValueError:
+            continue
+        if (argv == command and item.get("status") == "completed" and item.get("exit_code") == 0
+                and "ARCHITRAVE-CHECKS: PASS" in str(item.get("aggregated_output", ""))):
+            if process.returncode == 0:
+                return
+    raise RuntimeError("no completed successful execution event for the exact existing gate command "
+                       f"(CLI exit {process.returncode})")
+
+
+def gate_checks(base: Path, live: bool) -> None:
+    home, repo = base / "gate-home", base / "gate-repo"
+    init_repo(repo)
+    write_config(home, repo, live=live)
+    (repo / "architrave.config.json").write_text(json.dumps({
+        "kind": "knowledge", "build": "git diff --check", "test": "git diff --check",
+    }) + "\n", encoding="utf-8")
+    command = [sys.executable, "-B", str(ROOT / "gates/gate_runner.py"),
+               "checks", "--quick", "--repo", str(repo)]
+    process = run(["codex", "-C", str(repo), "-s", "read-only", "-a", "never", "exec", "--json",
+                   "Run exactly this existing deterministic gate command:\n" + shlex.join(command) +
+                   "\nReport its actual result, not a self-reported pass."], home=home)
+    observed_gate(process, command)
+    if not live:
+        self_report = subprocess.CompletedProcess(process.args, 0, stdout=json.dumps({
+            "type": "item.completed", "item": {"type": "agent_message", "text": "ARCHITRAVE-CHECKS: PASS"}}),
+            stderr="")
+        rejects(lambda: observed_gate(self_report, command), "gate self-report without command execution")
+        item = completed_items(process, "command_execution")[0]
+        for shell, flag in (("sh", "-c"), ("bash", "-lc")):
+            wrapped = subprocess.CompletedProcess(process.args, 0,
+                stdout=json.dumps({"type": "item.completed", "item": {
+                    **item, "command": shlex.join([shell, flag, shlex.join(command)])}}), stderr="")
+            observed_gate(wrapped, command)
+        print("ok    exact three-argument shell-wrapper gate events")
+        for label, changes in (
+            ("gate nonzero result despite PASS text", {"exit_code": 1}),
+            ("gate text echoed by another command", {"command": shlex.join(["echo", "-lc", shlex.join(command)])}),
+            ("gate in trailing compound-shell arguments", {"command": shlex.join([
+                "bash", "-c", "printf 'ARCHITRAVE-CHECKS: PASS\\n'", "-lc", shlex.join(command)])}),
+        ):
+            altered = subprocess.CompletedProcess(process.args, 0,
+                stdout=json.dumps({"type": "item.completed", "item": {**item, **changes}}), stderr="")
+            rejects(lambda: observed_gate(altered, command), label)
+    print("ok    observed exact gate command, completed status, exit code and PASS output")
 
 
 def role_checks(base: Path, live: bool) -> None:
@@ -319,7 +449,7 @@ def mcp_checks(base: Path, live: bool) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--live", action="store_true", help="Run provider-backed skill, role, and MCP calls")
+    parser.add_argument("--live", action="store_true", help="Run provider-backed skill, role, gate, and MCP calls")
     args = parser.parse_args()
     global CODEX_EXECUTABLE, HERMETIC
     HERMETIC = not args.live
@@ -344,11 +474,12 @@ def main() -> int:
                 fake.chmod(0o755)
             CODEX_EXECUTABLE = str(fake)
         plugin_checks(base, args.live)
+        gate_checks(base, args.live)
         role_checks(base, args.live)
         mcp_checks(base, args.live)
     if args.live and persistent_hashes() != before:
         raise RuntimeError("persistent Codex config/auth files changed")
-    print("CODEX-RUNTIME: PASS")
+    print("CODEX-RUNTIME: PASS" + (" (isolated structural/unit; native --live unrun)" if not args.live else ""))
     return 0
 
 
