@@ -156,7 +156,7 @@ next action and review/delivery phase from canonical state and host evidence.
 
 Select sources:
 
-- Dispatch/transport, lanes, risk, corrections and handoffs: `knowledge/execution-policy.md`
+- Dispatch/transport/lanes/risk/corrections/handoffs; **Active-solving sequence**: `knowledge/execution-policy.md`
 - Adopted Runs, mutation, recovery: `knowledge/runtime-v2.md`
 - Scope: `knowledge/yagni.md`
 - UI: configured design source/map/tokens, platform pack and native constitution

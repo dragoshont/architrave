@@ -19,6 +19,21 @@ Releases at or before **v0.8.12** are on the
 - Native dispatch gives host cleanup, Run persistence and bridge close separate
   5 s recovery budgets after lease-bounded admission and observation.
 
+## 1.2.4
+
+### Changed
+
+- Preserve the safe delivered private 1.2.3 baseline and its ownership,
+  correction, evidence and recovery guards without importing later held work.
+- Add the approved lean #103 active-solving policy/agent/skill sequence:
+  checked delta, exact next action, closure challenge, targeted follow-up,
+  authorized execution and observed outcome.
+- Use a unique synchronized package version instead of changing cached 1.2.3
+  contents. Encoder, automatic DAG and UI work remain deferred.
+
+Package preparation is not disk installation, loaded-context adoption or public
+release. Existing sessions are not restarted or implicitly refreshed.
+
 ## 1.2.2 (2026-11-12)
 
 ### Fixed

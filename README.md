@@ -10,6 +10,13 @@ is the primary host. Claude Code and Codex have separate packages; OpenCode has
 an optional worker adapter, not a plugin. See [host boundaries](#host-boundaries)
 for what each integration does and what has actually been observed.
 
+**1.2.4 corrected baseline.** Retain the safe private 1.2.3 guards and
+add the approved lean active-solving sequence through the existing policy,
+agent and skills. This is a new package identity, not a rewrite of cached 1.2.3
+contents. Source, package, disk installation, fresh-session loading and public
+release remain separate observations; preparation does not refresh running
+sessions or claim a completed release.
+
 Current structured work lives in **`.architrave/state.yaml`**, through
 `python harness/architrave_cli.py state`. The [lifecycle API](docs/lifecycle-state.md)
 maintains stable tasks, original sources, scoped corrections/decisions, attempt
@@ -513,7 +520,7 @@ With **GitHub Copilot CLI**, use the marketplace entry rather than a direct
 path/repository install:
 
 ```bash
-copilot plugin marketplace add dragoshont/architrave#v1.2.2
+copilot plugin marketplace add dragoshont/architrave#v1.2.4
 copilot plugin install architrave@architrave
 ```
 
@@ -527,7 +534,7 @@ claude plugin install architrave@architrave
 With **Codex CLI**, pinned to the public release:
 
 ```bash
-codex plugin marketplace add dragoshont/architrave --ref v1.2.2
+codex plugin marketplace add dragoshont/architrave --ref v1.2.4
 codex plugin add architrave@architrave
 ```
 
