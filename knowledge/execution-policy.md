@@ -1170,6 +1170,35 @@ When the owner accepts proceeding without an optional fresh VM snapshot,
 continue the authorized install and state the recovery limitation once.
 Required Run checkpoints, host controls and legal consent remain mandatory.
 
+Separate the protected obligation from its incidental enforcement predicate.
+Before blocking on a locally chosen default, identify its introducer, source,
+kind and affected predicate. An internal numeric cap or multiplier alone is not
+an owner/provider mandate or provider refusal. Before changing the mechanism,
+establish an already-authorized supported equivalent that preserves the actual
+protection; otherwise retain that exact protection hold. Missing provenance stays
+unknown, never a waiver of real financial/security/provider/owner limits.
+Use existing source/decision/evidence records, not a new gate registry or a fresh
+signature/spec approval for already-authorized ordinary work.
+
+Before requesting a fresh finite quote/grant, finish allowed immutable input,
+source/build and handoff preparation under existing authority. Do not spend a
+valid quote on an invented parent ACK or external release-file wait; genuine
+release/permission controls still bind. Consume current inputs without another
+coordinator round-trip when existing authority permits. Revalidate relevant
+consumed input/account/operation identity at the actual effect; static preparation
+can become stale. A fresh quote never supplies missing owner authority.
+
+Validate owner authority and exact consumed quote freshness independently at
+the actual effect. Do not silently shorten the owner's finite authority to the
+first metadata quote's expiry or derive either lifetime from a stale other clock.
+A refreshed quote does not renew or widen a grant; a still-valid grant does not
+revive an expired quote. Any erroneous clock coupling is corrected only through
+the existing source-bound grant path, not by overriding an expired record.
+This guidance does not authorize extending, reissuing or renewing an original
+owner grant, re-quoting to bypass expiry, or releasing UNKNOWN/resend authority
+by inference. Expired grant, expired quote, real refusal and unknown effect each
+retain their own independent hold/refusal; no automatic retry or re-quote.
+
 Creating an authorized checkpoint cannot require evidence that it already exists.
 Record the actual pre-action state in the required Run checkpoint, execute the
 authorized operation, then verify its result. A Run recovery record, screenshot

@@ -157,7 +157,7 @@ def check_integration_wave_scope():
 check_integration_wave_scope()
 
 
-def check_ordinary_milestones(lead_text=agent, policy_text=execution):
+def check_ordinary_milestones(lead_text=agent, policy_text=execution, worker_text=work_skill):
     # Source-contract controls only, not proof of installed or model adherence.
     cases = []
     for name, text, boundary in (
@@ -282,6 +282,60 @@ def check_ordinary_milestones(lead_text=agent, policy_text=execution):
             "Required checks and higher review floors remain mandatory",
         ), ("Decommission optional SDD/Run",)),
     ])
+    worker_route = worker_text.partition("## Development\n")[2].split(
+        "\n\nFor a multi-case assignment", 1)[0].lower()
+    policy_lower = policy_text.lower()
+    gate_start = policy_lower.find("separate the protected obligation from its incidental enforcement predicate")
+    gate = policy_lower[gate_start:].split("\n\n", 1)[0] if gate_start >= 0 else ""
+    prep_start = policy_lower.find("before requesting a fresh finite quote/grant")
+    preparation = policy_lower[prep_start:].split("\n\n", 1)[0] if prep_start >= 0 else ""
+    clock_start = policy_lower.find("validate owner authority and exact consumed quote freshness independently")
+    clocks = policy_lower[clock_start:].split("\n\n", 1)[0] if clock_start >= 0 else ""
+    cases.extend([
+        ("worker: canonical route precedence", worker_route, (
+            "canonical route selection/ordering from `agents/architrave.agent.md`",
+            "`knowledge/execution-policy.md` before the legacy sequence",
+            "ordinary code ready-first and authorized isolated experiment-first precedence",
+            "real execution controls, owner-required review, refusals",
+            "unknown/no-resend and required review before production still bind",
+            "explicitly selected sdd/run retains its contract",
+        ), ("the legacy case sequence overrides canonical ordinary ordering",
+            "isolated experiment precedence waives real execution controls")),
+        ("policy: protected obligation versus chosen predicate", gate, (
+            "protected obligation from its incidental enforcement predicate",
+            "identify its introducer, source, kind and affected predicate",
+            "internal numeric cap or multiplier alone is not an owner/provider mandate or provider refusal",
+            "already-authorized supported equivalent that preserves the actual protection",
+            "otherwise retain that exact protection hold",
+            "missing provenance stays unknown, never a waiver",
+            "real financial/security/provider/owner limits",
+        ), ("an internal 128 limit is always a provider mandate",
+            "a numeric zero multiplier failure is necessarily a provider refusal",
+            "replace a hard financial protection with an unenforced soft budget",
+            "unknown provenance permits bypassing the gate",
+            "changing the mechanism needs no supported equivalent")),
+        ("policy: preparation before finite window", preparation, (
+            "before requesting a fresh finite quote/grant, finish allowed immutable input, source/build and handoff preparation under existing authority",
+            "do not spend a valid quote on an invented parent ack or external release-file wait",
+            "genuine release/permission controls still bind",
+            "revalidate relevant consumed input/account/operation identity at the actual effect",
+            "a fresh quote never supplies missing owner authority",
+        ), ("wait for a parent ack inside every valid quote window",
+            "a fresh quote grants missing owner authority")),
+        ("policy: independent owner and quote lifetimes", clocks, (
+            "validate owner authority and exact consumed quote freshness independently at the actual effect",
+            "do not silently shorten the owner's finite authority to the first metadata quote's expiry",
+            "a refreshed quote does not renew or widen a grant",
+            "a still-valid grant does not revive an expired quote",
+            "existing source-bound grant path, not by overriding an expired record",
+            "expired grant, expired quote, real refusal and unknown effect each retain their own independent hold/refusal",
+            "no automatic retry or re-quote",
+        ), ("a valid quote revives an expired owner grant",
+            "a valid owner grant revives an expired quote",
+            "derive the owner grant expiry from the first quote",
+            "requote to bypass an expired grant",
+            "resend an unknown operation after refreshing the quote")),
+    ])
     for name, text, positive, negative in cases:
         if not scenario_supported(text, positive, negative):
             raise SystemExit(f"ordinary milestone source contract failed: {name}")
@@ -302,7 +356,8 @@ if sys.argv[1:2] == ["--ordinary-work"]:
             return subprocess.check_output(
                 ["git", "-C", str(root), "show", f"{sys.argv[3]}:{path}"], text=True)
         check_ordinary_milestones(baseline_text("agents/architrave.agent.md"),
-                                 baseline_text("knowledge/execution-policy.md"))
+                                 baseline_text("knowledge/execution-policy.md"),
+                                 baseline_text("skills/architrave-work/SKILL.md"))
     elif len(sys.argv) == 2:
         check_ordinary_milestones()
     else:

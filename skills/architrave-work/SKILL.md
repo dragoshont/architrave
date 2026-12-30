@@ -132,6 +132,13 @@ skill's reported directory (`../..`), not repository cwd or guessed caches.
 
 ## Development
 
+Apply canonical route selection/ordering from `agents/architrave.agent.md`
+(Development loop) and `knowledge/execution-policy.md` before the legacy sequence
+below, including ordinary Code ready-first and authorized isolated experiment-first
+precedence. Real execution controls, owner-required review, refusals,
+UNKNOWN/no-resend and required review before production still bind;
+explicitly selected SDD/Run retains its contract.
+
 For a multi-case assignment, follow the parent's development loop one case at
 a time: acceptance/design, implementation, focused checks, then an authorized
 scoped commit. Return unclear specifications to the parent with the affected
