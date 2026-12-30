@@ -1680,7 +1680,7 @@ class NativeHostTests(unittest.TestCase):
             input=json.dumps(request) + "\n", capture_output=True, text=True, check=True)
         status = json.loads(observed.stdout)["result"]
         candidate = status["execution"]["finishedCandidates"][0]
-        self.assertEqual(("produce-artifacts", "implementation_needed"),
+        self.assertEqual(("integrate-candidate", "integration_review_pending"),
                          (candidate["disposition"], candidate["classification"]))
         self.assertTrue(any(a["kind"] == "dispatch-ready" for a in status["execution"]["runnableActions"]))
         code, frames = self.native_dispatch(run_id, "spare-d", "Independent useful fixture result")
@@ -1875,7 +1875,8 @@ class NativeHostTests(unittest.TestCase):
         # Its own failed routed attempt leaves the retry to the coordinator: never auto-admitted by a transition.
         state = self.store.load(run_id)
         self.assertEqual({"actionableRoutes": [], "heldRoutes": [
-            {"fingerprint": fingerprint, "route": "dispatch-owner", "holdReason": "routed-attempt-failed"}]},
+            {"fingerprint": fingerprint, "route": "dispatch-owner", "holdReason": "routed-attempt-failed"}],
+            "preflightRoutes": []},
             actionable_routes(state, blocker_routes(self.store, state)))
         # Conflicting acknowledgements from the admitted attempt are held for the coordinator.
         code, frames = self.native_dispatch(run_id, "component-a", "\n".join([
@@ -2289,11 +2290,16 @@ class NativeHostTests(unittest.TestCase):
                                 '"data:text/javascript,export const joinSession=globalThis.joinSession;"')
         entry = root / "extension.mjs"
         entry.write_text(source + "\nexport { observeTask };\n", encoding="utf-8")
+        # Materialize and register the pool helper exactly where the installer packages it.
+        pool = root / "extensions/architrave-native/pool_replenishment.mjs"
+        pool.parent.mkdir(parents=True)
+        shutil.copyfile(ROOT / "extensions/architrave-native/pool_replenishment.mjs", pool)
         python = Path(sys.executable).resolve()
         (root / "installation.json").write_text(json.dumps({
             "root": str(root), "python": str(python),
             "pythonSha256": hashlib.sha256(python.read_bytes()).hexdigest(),
-            "extensionSha256": hashlib.sha256(entry.read_bytes()).hexdigest(), "files": {},
+            "extensionSha256": hashlib.sha256(entry.read_bytes()).hexdigest(),
+            "files": {str(pool): hashlib.sha256(pool.read_bytes()).hexdigest()},
         }), encoding="utf-8")
         script = r'''
 import assert from "node:assert/strict";
@@ -2414,8 +2420,9 @@ console.log("SDK event/hookless/admission fixture: PASS (not native evidence)");
         self.store.add_task(run_id, {"id": "spare", "objective": "Read README", "workerProfile": "native",
                                      "acceptanceCriteria": ["FIX"], "risk": "R0", "maxAttempts": 2,
                                      "workPacket": {"execution": None}})
-        self.store.start_task(run_id, "deploy", worker_id="deploy-attempt")
-        self.store.resume(run_id)  # The attempt's outcome was never observed.
+        self.store.start_task(run_id, "deploy", worker_id="deploy-attempt", lease_seconds=1)
+        time.sleep(1.1)  # Resume refuses a live lease; only an expired one models a never-observed outcome.
+        self.store.resume(run_id)
 
         def held():
             current = self.store.load(run_id)
