@@ -90,6 +90,40 @@ and retained receipts on resume; an unlinked note is not automatically discovera
 Only a consequential unresolved owner choice holds its dependent actions.
 No new roadmap certificate, repeated approval or handback cycle is required.
 
+On a superseding owner correction, replace stale LOCAL constraints and route
+assumptions before the next yield through existing source-bound corrections.
+Use the normal supported ordinary/provider route only where genuinely permitted;
+do not make its replacement a secondary proof/paper/approval gate. Real financial,
+security and provider controls, refusals, stops and UNKNOWN/no-resend still bind;
+this is not permission to retry a refused objective.
+
+At existing return/completion/idle events, verify the actual next assigned worker
+consumed the exact current input and took its first useful action, not merely an
+assignment or queue receipt. Otherwise name the precise affected hold/owner/input
+and human decision only when genuinely required; continue independent lanes.
+Use supported existing-event observations, not polling or a new handoff barrier.
+Reuse known outcomes instead of repeating unchanged status.
+
+For an existing scheduled steering scope, retain observed due -> actual send ->
+consume -> answer -> action -> receipt or explicit MISS in existing notes.
+Unobserved links remain UNKNOWN; send does not prove consumption. Separate an
+external monitor delivery miss from native messages being ignored; an
+owner-reported duration is not independently verified native latency.
+Add no timer, schema, ledger, scheduler or automatic restart.
+
+Before consumer rebind or delivery, verify the actual target project/sidebar/session,
+activity, version and destination; repository/subsession equivalence is not a
+target binding. Preserve owners, UNKNOWNs and no duplicates. For a requested
+artifact, verify content, tone and literal acceptance, not submission alone.
+
+Keep the first useful sanitized failure stage/cause and actual resolution or
+still-unresolved result in existing notes, with producer, repair initiator and
+resolver. Attribute local/provider/tool/system causes only from evidence.
+Distinguish measured from approximate waiting and retain unresolved counterfactuals.
+For expensive repeated zero-outcome loops, select the smallest NEW-information
+or plan correction rather than unchanged retries or invented gates. Never invent
+hard deadlines, dollar savings or causal improvements, or use a refusal workaround.
+
 ### Worker readiness and observable handback
 
 Unknown/unrun is not blocked. Lifecycle `classification` separates implementation

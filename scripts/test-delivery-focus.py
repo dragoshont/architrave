@@ -291,7 +291,64 @@ def check_ordinary_milestones(lead_text=agent, policy_text=execution, worker_tex
     preparation = policy_lower[prep_start:].split("\n\n", 1)[0] if prep_start >= 0 else ""
     clock_start = policy_lower.find("validate owner authority and exact consumed quote freshness independently")
     clocks = policy_lower[clock_start:].split("\n\n", 1)[0] if clock_start >= 0 else ""
+    steering = {}
+    for key, marker in (
+        ("correction", "on a superseding owner correction"),
+        ("consumption", "at existing return/completion/idle events, verify"),
+        ("monitor", "for an existing scheduled steering scope"),
+        ("target", "before consumer rebind or delivery, verify"),
+        ("failure", "keep the first useful sanitized failure stage/cause"),
+    ):
+        start = policy_lower.find(marker)
+        steering[key] = policy_lower[start:].split("\n\n", 1)[0] if start >= 0 else ""
     cases.extend([
+        ("policy: current owner correction replaces local assumptions", steering["correction"], (
+            "replace stale local constraints and route assumptions before the next yield",
+            "existing source-bound corrections",
+            "normal supported ordinary/provider route only where genuinely permitted",
+            "do not make its replacement a secondary proof/paper/approval gate",
+            "real financial, security and provider controls, refusals, stops and unknown/no-resend still bind",
+        ), ("a local assumption overrides a superseding owner correction",
+            "an owner correction authorizes retrying a real provider refusal")),
+        ("policy: actual successor consumption", steering["consumption"], (
+            "actual next assigned worker consumed the exact current input and took its first useful action",
+            "not merely an assignment or queue receipt",
+            "precise affected hold/owner/input",
+            "human decision only when genuinely required; continue independent lanes",
+            "not polling or a new handoff barrier",
+            "instead of repeating unchanged status",
+        ), ("assignment acceptance proves the worker consumed its input",
+            "repeat unchanged status instead of starting the next eligible action")),
+        ("policy: external monitoring trace is not native attribution", steering["monitor"], (
+            "for an existing scheduled steering scope",
+            "observed due -> actual send -> consume -> answer -> action -> receipt or explicit miss in existing notes",
+            "unobserved links remain unknown; send does not prove consumption",
+            "separate an external monitor delivery miss from native messages being ignored",
+            "owner-reported duration is not independently verified native latency",
+            "add no timer, schema, ledger, scheduler or automatic restart",
+        ), ("an external monitor miss proves a native agent ignored a message",
+            "create a new timer to prove steering delivery")),
+        ("policy: exact consumer and requested artifact", steering["target"], (
+            "actual target project/sidebar/session, activity, version and destination",
+            "repository/subsession equivalence is not a target binding",
+            "preserve owners, unknowns and no duplicates",
+            "verify content, tone and literal acceptance, not submission alone",
+        ), ("the same repository proves the requested session is correct",
+            "artifact submission alone satisfies its requested content and tone")),
+        ("policy: useful sanitized failure and resolution provenance", steering["failure"], (
+            "first useful sanitized failure stage/cause and actual resolution or still-unresolved result in existing notes",
+            "producer, repair initiator and resolver",
+            "local/provider/tool/system causes only from evidence",
+            "measured from approximate waiting and retain unresolved counterfactuals",
+        ), ("a local error is automatically a provider failure",
+            "an unresolved counterfactual proves measured time savings")),
+        ("policy: zero-outcome loop changes information", steering["failure"], (
+            "expensive repeated zero-outcome loops",
+            "smallest new-information or plan correction rather than unchanged retries or invented gates",
+            "never invent hard deadlines, dollar savings or causal improvements",
+            "or use a refusal workaround",
+        ), ("repeat the same expensive zero-outcome action without new information",
+            "invent a deadline to override a real refusal")),
         ("worker: canonical route precedence", worker_route, (
             "canonical route selection/ordering from `agents/architrave.agent.md`",
             "`knowledge/execution-policy.md` before the legacy sequence",
