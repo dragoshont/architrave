@@ -84,7 +84,7 @@
     "forbiddenPatterns": [
       {
         "pattern": "href=\\\"#\\\"",
-        "paths": ["web/**"]
+        "paths": ["web/**/*"]
       }
     ]
   },
