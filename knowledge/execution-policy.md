@@ -267,6 +267,19 @@ All other legacy capabilities and explicitly selected SDD/design/Run contracts
 remain intact. The following existing loop remains applicable outside this
 ordinary already-authorized path.
 
+For an ordinary already-authorized isolated reversible local experiment, when genuine
+owner/host/security/service/provider/risk execution controls permit, implement,
+run and validate the minimum idea first. A procedural pre-review gate is not a
+prerequisite for that isolated experiment; actual execution controls requiring
+review still bind. On success, obtain the required focused independent review
+before production merge/delivery; never deploy unreviewed code. Failed or
+inconclusive results remain failed or inconclusive, not closure. Code ready is
+written source, not an executed experiment or validated outcome; experiment
+success is not review or delivery acceptance. This route never authorizes
+retrying, rephrasing, rerouting or disguising a real external refusal as a local
+experiment, including by changing model/account/provider/tool/path. Preserve
+UNKNOWN reservations/no-resend and the existing 2-4 outcome milestones.
+
 1. Select one implementation case at a time unless the owner requested parallel
    implementation. Read its full acceptance and relevant architecture/design
    contracts (high- and low-level designs when present), change the code, and

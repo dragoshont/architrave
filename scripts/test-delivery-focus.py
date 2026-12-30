@@ -167,6 +167,8 @@ def check_ordinary_milestones(lead_text=agent, policy_text=execution):
         ordinary = text.partition("For ordinary reversible work within already-authorized scope")[2].partition(boundary)[0]
         event_start = text.lower().find("at all existing return/completion/idle events")
         event_text = text.lower()[event_start:].split("\n\n", 1)[0] if event_start >= 0 else ""
+        experiment_start = text.lower().find("for an ordinary already-authorized isolated reversible local experiment")
+        experiment = text.lower()[experiment_start:].split("\n\n", 1)[0] if experiment_start >= 0 else ""
         cases.append((f"{name}: scoped ordinary route", ordinary, (
             "overrides the legacy ordering and review routing below",
             "implement, mark Code ready when written, then run focused checks",
@@ -177,6 +179,30 @@ def check_ordinary_milestones(lead_text=agent, policy_text=execution):
         ), ("focused checks before Code ready", "two reviews are mandatory for ordinary work",
             "Ordinary work waives high-risk approvals", "Ordinary work requires fresh owner selection")))
         cases.extend([
+            (f"{name}: authorized local experiment first", experiment, (
+                "ordinary already-authorized isolated reversible local experiment",
+                "owner/host/security/service/provider/risk execution controls permit",
+                "implement, run and validate the minimum idea first",
+                "a procedural pre-review gate is not a prerequisite for that isolated experiment",
+                "actual execution controls requiring review still bind",
+            ), ("require procedural review before any authorized local experiment",
+                "local experiments may bypass real execution controls")),
+            (f"{name}: review before production", experiment, (
+                "on success, obtain the required focused independent review before production merge/delivery",
+                "never deploy unreviewed code",
+            ), ("experiment success permits production delivery without required review",)),
+            (f"{name}: actual experiment outcome", experiment, (
+                "failed or inconclusive results remain failed or inconclusive, not closure",
+                "code ready is written source, not an executed experiment or validated outcome",
+                "experiment success is not review or delivery acceptance",
+            ), ("code ready proves the experiment succeeded",
+                "failed or inconclusive experiments count as successful closure")),
+            (f"{name}: refusal and unknowns preserved", experiment, (
+                "never authorizes retrying, rephrasing, rerouting or disguising a real external refusal as a local experiment",
+                "including by changing model/account/provider/tool/path",
+                "preserve unknown reservations/no-resend and the existing 2-4 outcome milestones",
+            ), ("retry a refused external objective as a local experiment",
+                "switch model/account/provider/tool/path to bypass a real refusal")),
             (f"{name}: milestones", text, (
                 "record 2-4 definitive outcome milestones in existing task acceptance or notes",
                 "experiment's actual minimal result", "literal target acceptance",
