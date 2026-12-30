@@ -1,5 +1,10 @@
 # Delivery authenticity
 
+This is a retained compatibility and evidence reference, not a formal
+development procedure. Current work follows [steering](long-programs.md) and
+the lifecycle API; ordinary gates do not discover SPEC.md or require a REQ
+ledger. Explicit audit consumers and safety/reconciliation paths remain intact.
+
 Ordinary work uses canonical lifecycle state: `.architrave/state.yaml`, kept
 through `python harness/architrave_cli.py state` (see
 [lifecycle-state.md](lifecycle-state.md)). Without selected state, an existing

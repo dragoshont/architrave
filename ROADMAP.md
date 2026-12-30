@@ -1,5 +1,31 @@
 # Roadmap
 
+## Steering-only cleanup candidate
+
+Architrave is a well-tested steering mechanism based on experience gained over a year of spec-driven development.
+This is a source-test and retrospective description, not demonstrated behavioral
+causality. Current work uses lightweight goals and outcome milestones, owners,
+the smallest real test-first slice, parallel eligible work and compaction-resistant
+recorded task state. Diagnose real blockers and retain lessons from mistakes.
+
+Three outcomes govern this cleanup: inventory actual consumers and removal
+boundaries; remove implicit formal-development gates and contradictory public
+procedure with focused checks; independently review the frozen candidate before
+coordinated integration, supported release and safe consumer rollout.
+Code ready means written implementation, not qualification or permission.
+
+Preserve user specification documents, active task goals/criteria/state/receipts,
+explicit compatibility consumers and safety-only Run recovery. Do not introduce
+a new framework, upfront review or approval ceremony. Ordinary checks no longer
+discover SPEC.md or require a REQ ledger for multi-repository work; the explicit
+compatibility commands remain separately selected.
+
+The versioned sections below are historical release/decision records, not a
+formal development procedure or a competing current task board. Their original
+evidence and unresolved qualification scope are retained; publication alone does
+not settle those obligations. Concurrent release metadata belongs to its release
+owner and must be preserved during integration.
+
 ## Completion-driven steering (1.2.5)
 
 Include main `1583ad3` on the compatible safe baseline: reconcile actual

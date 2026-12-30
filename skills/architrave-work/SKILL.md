@@ -137,7 +137,10 @@ Apply canonical route selection/ordering from `agents/architrave.agent.md`
 below, including ordinary Code ready-first and authorized isolated experiment-first
 precedence. Real execution controls, owner-required review, refusals,
 UNKNOWN/no-resend and required review before production still bind;
-explicitly selected SDD/Run retains its contract.
+explicitly selected compatibility or safety-only Run retains its contract.
+Ordinary work follows the owner's goal, outcome milestones and smallest real
+test-first slice, not a formal SDD procedure. Preserve user specification docs,
+recorded task criteria, receipts and active consumer contracts.
 
 For a multi-case assignment, follow the parent's development loop one case at
 a time: acceptance/design, implementation, focused checks, then an authorized

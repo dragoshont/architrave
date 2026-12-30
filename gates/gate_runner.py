@@ -1234,26 +1234,6 @@ def requirements_path(root: Path, value: object) -> tuple[Path | None, str | Non
     return path, None
 
 
-def check_requirements(root: Path, value: object, count: int) -> bool:
-    """A multi-component program needs one repo-resident requirements file that survives sessions."""
-    if not value:
-        if count < 2:
-            return True
-        print("FAIL  requirements: several components are mapped but no `requirements` file is configured; "
-              "add a repository requirements file (REQ ids, acceptance, owner, status) before dispatching children")
-        return False
-    path, error = requirements_path(root, value)
-    if error:
-        print(f"FAIL  requirements: {error}")
-        return False
-    _, _, errors = parse_requirements(path.read_text(encoding="utf-8-sig"))
-    for item in errors:
-        print(f"FAIL  requirements: {item}")
-    if not errors:
-        print(f"ok    requirements: {value}")
-    return not errors
-
-
 SDD_LEDGERS = ".superpowers/sdd/*/progress.md"
 
 
@@ -1528,7 +1508,7 @@ def components(root: Path, run_tests: bool) -> int:
         print(f"FAIL  {error}")
     if errors:
         return 1
-    success = check_requirements(root, configured_requirements(root, config), len(items))
+    success = True
     for item in items:
         ok, path = check_component(root, item)
         success = ok and success
@@ -1628,9 +1608,6 @@ def checks(root: Path, quick: bool, evidence: Path | None = None, scope: str = "
         if not check_json_reference(root, config.get("tokens"), "tokens"):
             return 1
     if not check_product_copy(root, config):
-        return 1
-    spec = configured_requirements(root, config)
-    if spec and not check_requirements(root, spec, 0):
         return 1
     if quick:
         print("ARCHITRAVE-CHECKS: PASS")

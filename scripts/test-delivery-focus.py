@@ -43,6 +43,25 @@ codex_roles = "\n".join(
     path.read_text(encoding="utf-8") for path in sorted((root / ".codex/agents").glob("*.toml"))
 )
 
+for label, text, required, forbidden in (
+    ("public steering", readme,
+     ("a well-tested steering mechanism based on experience gained over a year of spec-driven development",
+      "Source tests and retrospective observation", "2-4 lightweight",
+      "smallest real test-first", "ordinary user specification documents"),
+     ("## Spec-driven workflow", "components` fails a multi-component program without one")),
+    ("CTO task-state oversight", cto_agent,
+     ("selected task state", "Read scoped `architrave_cli.py state context`",
+      "owner-required independent review"),
+     ("**SDD compliance.**", "requirements --repo", "committed REQ Evidence/Handoff")),
+    ("long-running steering", long_programs,
+     ("source tests", "retrospective observations", "restore scoped state", "smallest real test-first"),
+     ("this is the default for every non-trivial task", "### One requirements file")),
+):
+    if not all(contains_guidance(text.lower(), phrase.lower()) for phrase in required):
+        raise SystemExit(f"{label}: missing steering source contract")
+    if any(contains_guidance(text, phrase) for phrase in forbidden):
+        raise SystemExit(f"{label}: obsolete formal-development procedure returned")
+
 
 def scenario_supported(text, required_phrases, forbidden_phrases):
     return all(contains_guidance(text, phrase) for phrase in required_phrases) and not any(
@@ -269,14 +288,14 @@ def check_ordinary_milestones(lead_text=agent, policy_text=execution, worker_tex
             ), ("Always repeat the full status template",)),
         ])
     cases.extend([
-        ("lead: legacy remains available", lead_text, (
-            "Optional explicitly selected SDD/design/Run",
+        ("lead: compatibility remains available", lead_text, (
+            "Existing explicitly selected compatibility/design/Run",
             "Otherwise retain the existing development loop",
             "run two independent final sidebar reviews by default",
             "route accepted findings as task corrections to fresh implementers",
         ), ("Decommission optional SDD/Run",)),
-        ("policy: legacy remains available", policy_text, (
-            "All other legacy capabilities and explicitly selected SDD/design/Run contracts remain intact",
+        ("policy: compatibility remains available", policy_text, (
+            "Existing explicitly selected compatibility/design/Run contracts remain intact",
             "run two independent read-only sidebar reviews",
             "Route accepted fixes to fresh implementer sidebar sessions",
             "Required checks and higher review floors remain mandatory",
@@ -355,7 +374,7 @@ def check_ordinary_milestones(lead_text=agent, policy_text=execution, worker_tex
             "ordinary code ready-first and authorized isolated experiment-first precedence",
             "real execution controls, owner-required review, refusals",
             "unknown/no-resend and required review before production still bind",
-            "explicitly selected sdd/run retains its contract",
+            "explicitly selected compatibility or safety-only run retains its contract",
         ), ("the legacy case sequence overrides canonical ordinary ordering",
             "isolated experiment precedence waives real execution controls")),
         ("policy: protected obligation versus chosen predicate", gate, (
@@ -567,7 +586,7 @@ required = {
     "cto duplicate signing gates": (cto_agent, "Remove duplicate signing approval gates"),
     "cto skill signing reuse": (cto_skill, "Reuse existing scoped signing grants"),
     "rubric signing reuse": (rubric, "Repeated signing approval for a current matching owner grant"),
-    "cto active edits are not handoff": (cto_agent, "A dirty ledger during active editing is not by itself broken coordination"),
+    "cto active edits are not handoff": (cto_agent, "A dirty state during active editing is not by itself broken coordination"),
     "cto hold resolution": (cto_agent, "Resolved holds stay resolved"),
     "lead hold resolution": (execution, "Superseded Handoff/Verify text must not resurrect a resolved blocker"),
     "backend one scope boundary": (implementer, "DO NOT implement beyond the mandate-covered scope or contract"),
@@ -600,31 +619,31 @@ required = {
     "worker proportionality": (work_skill, "Do not invent backup, snapshot or phase-approval prerequisites"),
     "runtime checkpoint distinction": (runtime_pack, "A Run checkpoint is not a VM snapshot"),
     "rubric overprecaution": (rubric, "Invented precaution gates"),
-    "claim persists before dispatch": (execution, "records owner and claimed status; commit that change before dispatch"),
-    "successor pins predecessor": (execution, "`--handoff --expect <predecessor-sha>`"),
-    "execution pins predecessor": (execution, "`--handoff --expect <predecessor-sha>`"),
+    "claim persists before dispatch": (execution, "Ordinary dispatch uses bounded lifecycle claims"),
+    "successor checks current inputs": (execution, "preserve failed approaches, current inputs, receipts and phase in scoped state"),
+    "handoff is not a formal gate": (execution, "is not a trigger for a push, new ledger or formal handoff gate"),
     "SDD cache authority": (sdd_skill, "cache subordinate to the committed requirements Handoff"),
     "SDD recovery authority": (sdd_skill, "Rebuild it from that Handoff and git log, never create a second source of truth"),
-    "CTO current coordinator": (cto_agent, "Identify the current coordinator and its committed ledger"),
+    "CTO current coordinator": (cto_agent, "Identify the current coordinator and its selected task state"),
     "CTO predecessor reports stale": (cto_agent, "never steer from old or predecessor coordinator reports"),
     "CTO source-bound evidence": (cto_agent, "accepted evidence must reference the current source or commit and the primary criterion"),
     "CTO counts not proof": (cto_agent, "Growth in the accepted count is not proof"),
-    "CTO same pass action": (cto_agent, "Act on obvious loops and idle owners with dependency-ready unclaimed REQs in the same pass"),
+    "CTO same pass action": (cto_agent, "Act on obvious loops and idle owners with dependency-ready unclaimed tasks in the same pass"),
     "CTO stall timing limited": (cto_agent, "The three-pass rule applies only to criterion stalls"),
     "CTO mandate dispatch comparison": (cto_agent, "Compare the latest verbatim owner objective and holds with what was actually dispatched"),
     "CTO corrections require change": (cto_agent, "Send a correction only with new evidence or a different concrete action"),
     "host automation reset warning": (long_programs, "Saving or replacing a session automation prompt resets its next run time; edit the schedule rarely"),
     "fresh refs before resuming": (execution, "validates current component refs and acceptance evidence"),
-    "commit-based rotation": (execution, "committed with `requirements --handoff` passing, before rotation or hand-off"),
-    "scratch is not the ledger": (execution, "Worktree-local scratch such as SDD `progress.md` is a cache, never the ledger"),
+    "state-based rotation": (execution, "Use scoped lifecycle context and the verified source identity"),
+    "scratch is not the ledger": (execution, "scratch is not another task authority"),
     "predecessor stops relaying": (execution, "stops relaying"),
-    "state lives in committed file": (execution, "committed requirements file on the coordinator's branch"),
-    "no second ledger": (execution, "never start a second ledger"),
-    "document handoff gate": (long_programs, "python gates/gate_runner.py requirements --handoff"),
-    "bootstrap from durable corrections": (execution, "requirements, correction rows and Handoff"),
+    "state lives in selected snapshot": (execution, "canonical lifecycle API and `.architrave/state.yaml`"),
+    "no second ledger": (execution, "Never start a second ledger"),
+    "document handoff continuity": (long_programs, "restore scoped state, original sources, phase"),
+    "bootstrap from durable corrections": (execution, "Restore scoped lifecycle state and verify current component refs"),
     "history is not runtime proof": (execution, "Historical source refs and old audit claims are not fresh runtime evidence"),
     "component role and refs": (execution, "execution role (which side/process runs it), working branch/base when non-default"),
-    "reuse component map": (execution, "existing `components` map and requirements/Handoff"),
+    "reuse component map": (execution, "existing `components` map for component identity"),
     "effective write target": (execution, "effective push remote and every push URL"),
     "no default-branch rescue assumption": (execution, "Do not assume the default branch contains rescued work"),
     "redirect identity before destruction": (execution, "Resolve rename redirects and confirm the current canonical repository identity before destructive GitHub operations"),
@@ -677,9 +696,9 @@ required = {
     "cto agent routes": (cto_agent, "never implements"),
     "cto skill outcome": (cto_skill, "Outcome over ceremony"),
     "cto oversight on request": (cto_agent, "Only when the owner explicitly asks you to watch programs across sessions"),
-    "cto oversight goal first": (cto_agent, "Commits, audits,\n   SPEC-only edits and status messages are activity, not progress"),
-    "cto oversight ledger gate": (cto_agent, "--handoff` (one committed ledger"),
-    "cto oversight review per task": (cto_agent, "one independent review and a committed REQ Evidence/Handoff"),
+    "cto oversight goal first": (cto_agent, "Commits, audits,\n   document-only edits and status messages are activity, not progress"),
+    "cto oversight scoped state": (cto_agent, "Read scoped `architrave_cli.py state context`"),
+    "cto oversight review per task": (cto_agent, "its owner-required independent review and source-bound evidence"),
     "cto oversight owner-only": (cto_agent, "Never decide owner-only items"),
     "cto oversight no implement": (cto_agent, "Steer, don't implement"),
     "cto oversight host schedule": (cto_agent, "add an Architrave scheduler or daemon"),
@@ -739,7 +758,7 @@ required = {
     "stall is not an idle timer": (execution, "is not an idle timer"),
     "README describes automatic criterion stall": (readme, "An adopted Run can flag a primary product criterion as stalled"),
     "installed product focus": (stanza, "Build behavior first; show evidence."),
-    "README product-first guidance": (readme, "focused on one outcome"),
+    "README product-first guidance": (readme, "stay aimed at the owner's goal"),
     "default child bounds": (agent, "default three, owner-approved up\n  to twenty (lower host limits win); depth: one"),
     "repeat-failure stop is lane-local": (agent, "twice without new evidence stops lane retries, not independent work"),
     "progressive disclosure": (lead_skill, "Do not preload every pack"),
@@ -783,8 +802,8 @@ required = {
     "policy inline unreachable context": (execution, "inline the needed acceptance and rules in the kickoff"),
     "policy shared build slot": (execution, "Heavy builds share one coordinator-owned slot"),
     "policy disk floor": (execution, "stop starting new work below the floor"),
-    "policy one committed ledger": (execution, "keeps one committed requirements ledger in its coordination repository"),
-    "policy ledger dependency order": (execution, "cross-repository order comes from that ledger's REQ dependencies"),
+    "policy sole task authority": (execution, "one coordinator owns the selected state"),
+    "policy task dependency order": (execution, "Cross-repository order comes from current task dependencies and explicit consumed inputs"),
     "policy branch push remote": (execution, "branch.<name>.pushRemote"),
     "policy no private push via origin": (execution, "never push private work by naming `origin`"),
     "policy no respawn or bypass": (execution, "do not respawn the same lane or route around the denial"),
@@ -1162,7 +1181,7 @@ for name, text in (("skill", lead_skill), ("stanza", stanza)):
         missing.append(f"{name} embeds the complete canonical lead contract")
 if agent.find("## Development loop") > agent.find("## Core contract"):
     missing.append("development loop is buried after the core contract")
-loop_contract = execution.split("## Development loop", 1)[-1].split("## Specifications", 1)[0]
+loop_contract = execution.split("## Development loop", 1)[-1].split("## Goals and observable criteria", 1)[0]
 for task_specific in ("Fusion", "Docker", "PostgreSQL"):
     if task_specific in loop_contract:
         missing.append(f"development loop hard-codes task-specific {task_specific}")

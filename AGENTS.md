@@ -1,13 +1,18 @@
 # AGENTS.md — Architrave
 
-Architrave is a **spec-driven, cross-platform, judge-gated durable software-build control plane**.
+Architrave is **a well-tested steering mechanism based on experience gained over a year of spec-driven development**.
+That description reflects source tests and retrospective observation, not proven
+behavioral causality. Start with the owner's goal, 2-4 outcome milestones and the
+smallest real test-first slice; keep eligible independent work moving.
 The canonical lifecycle source is `.architrave/state.yaml`, maintained through
 `python harness/architrave_cli.py state`; see `docs/lifecycle-state.md`.
 Existing `tasks.md` is a migration input or generated read-only view, never a
 competing authority once state is selected. Progress stays blank, In progress
 or Code ready, separate from disposition and acceptance. Preserve owner corrections and verify actual behavior; do not create
 SPEC/REQ declarations or use the retired completion barrier. Legacy Run and
-requirements commands remain explicit opt-in operations. It covers
+requirements commands remain compatibility interfaces for existing consumers,
+not a formal development procedure or a default prerequisite. Preserve ordinary
+user specification documents. It covers
 knowledge/automation, UI, backend, full-stack, plan-only infrastructure, optional
 runtime observation/verification, adaptive execution intent, and durable
 learning/audit artifacts. It is distributed as a Copilot / Claude / Codex /

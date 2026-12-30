@@ -4,6 +4,9 @@
 For non-trivial work use the `architrave` skill or adopted
 `.github/agents/architrave.agent.md`, not both copies.
 That lead contract owns delegation, verification and stop rules.
+Steer from the owner's goal, 2-4 outcome milestones, owners and the smallest real
+test-first slice. Learn from observed mistakes, not assumed behavioral causality.
+Preserve user specification documents; do not introduce a formal SDD procedure.
 If copied alone, follow repository instructions without claiming adoption.
 Read-only questions and trivial edits need no board or sidebar.
 

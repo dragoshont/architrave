@@ -54,7 +54,7 @@ action. Oversight mode returns the oversight table instead.
   Install only on authorized hosts. Plain owner status, not opaque IDs.
 
 - **Oversight (owner-requested only):** across sessions, judge each program by
-  its primary criterion delta, the `requirements --handoff` gate, claims and
+  its primary criterion delta, scoped lifecycle state, claims and
   per-task review; steer once per session per pass on a host-owned schedule;
   queue owner-only decisions. Procedure: the CTO agent's oversight section.
 

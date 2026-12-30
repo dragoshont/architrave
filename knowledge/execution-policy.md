@@ -2,6 +2,12 @@
 
 ## Current task workflow
 
+Steer from the owner's goal, 2-4 lightweight outcome milestones, owners and the
+smallest real test-first slice. Learn from actual mistakes and recover from
+compaction through recorded task state, not a formal development framework.
+Source tests and retrospective observation do not prove behavioral causality.
+Preserve ordinary user specification documents and actual safety consumers.
+
 The current default uses the canonical lifecycle API and `.architrave/state.yaml`
 (`docs/lifecycle-state.md`), with blank, In progress and Code ready progress.
 Existing tasks.md is imported once at a reconciled ownership boundary; after
@@ -19,9 +25,10 @@ Copilot's SPEC/REQ completion barrier is retired. Retained pre-tool-use commands
 are compatibility no-ops; never delete or rewrite historical evidence to get
 a turn to close. Startup guidance and advisory loop detection remain.
 
-Legacy requirements, delivery-audit and Run instructions apply only to those
-explicitly selected operations. They do not reintroduce mandatory SPEC/REQ
-tracking or completion checks into the current task workflow. A selected
+Legacy requirements, delivery-audit and Run interfaces remain for existing
+explicitly selected compatibility consumers, not a formal development procedure.
+Ordinary checks and component validation never discover or require a SPEC/REQ
+ledger. A selected
 safety-only Run retains its scoped protections, not task or dispatch authority.
 
 Domain/service reasoning stays in the existing Service Architect and
@@ -252,6 +259,8 @@ refresh only affected findings and paths; retain unchanged review evidence.
 Do not replace a reviewer result with a worker claim, passing tests or matching
 file hashes, and do not add full reviews after every task or harmless merge.
 Unavailable review remains a review hold, not permission to invent a PASS.
+Before delivery, confirm all required final verdicts are PASS and accepted
+corrections are rechecked on the exact candidate; retain the owner's review count.
 
 For an authorized publication, carry the actual candidate repository, branch and
 commit/tree, intended target, feature path set and PR identity in the existing
@@ -281,7 +290,7 @@ Use scoped canonical lifecycle context, never a second loop ledger.
 At assignment, record 2-4 definitive outcome milestones in existing task
 acceptance or notes, not a new schema, ledger or stage. Match the deliverable:
 an experiment's actual minimal result, written implementation, source delivery,
-or literal target acceptance. Keep optional explicitly selected SDD/design/Run
+or literal target acceptance. Keep existing explicitly selected compatibility/design/Run
 contracts and meaningful architecture/ADR use; settled ordinary work acquires
 no fresh specification, design approval or pre-code review ceremony.
 Challenge consequential architecture choices proportionally and prove the
@@ -316,8 +325,8 @@ the same independent reviewer rechecks affected findings and paths only.
 No mandatory fresh role or phase-by-phase approval/claim ceremony; retain current
 bounded ownership and change it only when actual scope or owner changes.
 Owner-required review counts, high-risk approvals and higher review floors bind.
-All other legacy capabilities and explicitly selected SDD/design/Run contracts
-remain intact. The following existing loop remains applicable outside this
+Existing explicitly selected compatibility/design/Run contracts remain intact,
+not a default formal SDD procedure. The following existing loop remains applicable outside this
 ordinary already-authorized path.
 
 For an ordinary already-authorized isolated reversible local experiment, when genuine
@@ -448,7 +457,7 @@ not just matching prose ([Google's behavioral-evaluation guidance](https://devel
 No new progress file or harness follows from these examples; the two-review
 default comes from the owner's direction, not from these sources.
 
-## Specifications
+## Goals and observable criteria
 
 Canonical task criteria form a contract for the owner's requested outcomes,
 not an execution diary. Reconcile the original request, relevant corrections and reference
@@ -817,24 +826,13 @@ Commit or transfer source only as authorized, independently of state recovery.
 
 ### Legacy requirements handoff and Run context (explicit opt-in)
 
-For legacy requirements handoffs, shared state lives in the
-committed requirements file on the coordinator's branch, not in git-ignored,
-worktree-local scratch (SDD `progress.md`, canvases, session notes). Before
-rotating, commit Handoff and pass `python gates/gate_runner.py requirements
---handoff`; it fails on uncommitted requirements or newer progress stranded in
-this checkout's SDD ledger and warns about one in a sibling worktree. Start the
-successor from that commit, have it run `--handoff --expect <predecessor-sha>` first and fold any warned
-ledger into the same file; never start a second ledger. The predecessor names
-the successor, commit and open REQs once, then stops relaying; that hand-off is
-not a completion claim.
-
-For a fresh multi-repo session, bootstrap from the repository requirements,
-correction rows and Handoff, not the old kickoff transcript. Verify current
-refs and acceptance evidence before dispatching dependency-ready bounded work
-under the existing claim/ownership rules. Historical source refs and old audit
-claims are not fresh runtime evidence; retain them as provenance and reobserve
-the actual target when current runtime acceptance is required. This grants no
-new runtime permissions.
+The retained `requirements --handoff`/`--expect` validator serves existing
+compatibility callers; it is not a rotation or dispatch prerequisite for ordinary
+work. Restore scoped lifecycle state and verify current component refs and
+acceptance evidence, not the old kickoff transcript. Historical source refs and
+old audit claims are not fresh runtime evidence; retain provenance and reobserve
+the actual target when required. Never start a second ledger or treat a handoff
+as acceptance. The predecessor reports the actual handoff once and stops relaying.
 
 Explicit legacy operations select their Run/session artifacts by identity, not the newest
 scratch directory or every historical correction. A pure comma-separated REQ
@@ -860,8 +858,7 @@ See `knowledge/learning-loop.md` for existing missing-link and reviewed-finding
 tools. No new config or indiscriminate history loading is required.
 
 Use the existing `components` map for component identity, not a parallel
-inventory. For an explicit legacy requirements program, use the existing
-`components` map and requirements/Handoff together. Alongside the canonical
+inventory or mandatory requirements/Handoff file. Alongside the canonical
 `repo`, record its execution role (which side/process runs it), working
 branch/base when non-default, and safe write remote. Verify these against the checkout, including its
 effective push remote and every push URL, using the existing components gate
@@ -873,54 +870,26 @@ remotes. Preserve dirty work and other owners' branches.
 
 For lifecycle-coordinated work across repositories, one coordinator owns the
 selected state and binds each assignment to its verified destination, inputs
-and exclusive mutable paths. Children use that scope without creating another
+and exclusive mutable paths, with one isolated writer session per component repository.
+Cross-repository order comes from current task dependencies and explicit consumed
+inputs, not a mandatory requirements file. Children use that scope without creating another
 task store. Native batch dispatch, Run claims and mutable-path conflict checks
 are single-repository within the Run bridge.
 
 ### Legacy cross-repository requirements lanes (explicit opt-in)
 
-An explicitly selected legacy requirements program keeps one committed
-requirements ledger in its coordination repository and runs one isolated writer
-session per component repository. Its machine-readable `## GHC
-Scheduler` lane table is the one cross-repository source for REQ ownership,
-dependencies, session/assignment IDs, state and owner-only decisions;
-cross-repository order comes from that ledger's REQ dependencies. In the
-Copilot app, the coordinator drives
-ready lanes through `create_session` and `send_session_message`, enforcing
-duplicate REQ claims, mutable-path ownership, `workers.maxParallel`, child
-preflight and the single heavy-build slot. Commit host-issued session and
-assignment IDs and state to the ledger. After restart, reconcile against
-`get_sessions_status` and use `get_session` to inspect idle, missing or unknown
-sessions; those states never trigger automatic respawn or completion. Record
-the exact permission denial and report it once; never retry unchanged or bypass
-host permissions. Honor the owner's selected mode; keep unattended work in
-autopilot when chosen. Do not switch to interactive merely to keep work moving.
-When the host cannot show a permission prompt for a turn started by
-`send_session_message`, report the actual denied operation and continue other
-authorized work rather than inventing permission or bypassing the host.
-If `create_session` rejects a project because its origin no longer matches
-the saved repository, use a registration whose repository matches the clone's
-current origin; never edit remotes to satisfy the host. A superseded lane is not resurrected, and its mutable paths
-remain owned until its session is verified stopped. Lane states are `ready`,
-`running`, `blocked`, `idle`, `superseded`, `stopped` and `done`; only
-`stopped` and `done` release ownership. These are execution-ownership states,
-not the three visible task-progress states: Not started, Started and Code ready.
-Finish every feature's code before the combined final review; do not make an
-individual review a prerequisite for Code ready. Record the final review as
-`review: <reviewer session UUID> <verdict>` on its REQs or use the declared
-aggregate delivery review. With two final reviewers, record both notes; the gate
-checks only the latest note, so confirm all required final verdicts are PASS before
-completion. `requirements --done` checks the final review,
-not an intermediate code-progress update; where local session logs
-exist it counts a PASS only when that session's log shows a reviewer kickoff role ending in
-that verdict. Start the reviewer's report with a `Verdict:` line and use a fresh reviewer session for each
-delivery. A done lane names the session that did the work; where local session logs exist that
-session must be logged on this machine (hidden subagents have no session UUID, so a lane is always a
-visible session or the coordinator's own direct work; the gate cannot see hidden subagents a named
-session used internally). Run `--done` on the machine that hosted the lane sessions. This catches
-mistakes, not deliberate forgery.
-`python gates/gate_runner.py requirements` enforces this table. This is explicit lead behavior, not a daemon
-or polling loop.
+The explicit requirements parser still understands historical `## GHC
+Scheduler` lane tables for existing callers. This is a compatibility data
+contract, not the ordinary cross-repository development procedure. Current
+coordination uses selected lifecycle task/attempt ownership and host session
+identity. Reconcile idle/missing/unknown sessions with actual host observations;
+never infer stopped ownership, respawn, permission or acceptance from a label.
+Preserve host mode, reported denials and original scope. A repository identity
+mismatch holds that action; never change remotes to satisfy session registration.
+Read-only compatibility inspection does not select a legacy dispatch Run.
+Honor the owner's selected mode; keep unattended work in autopilot when chosen.
+Do not switch to interactive merely to keep work moving. If the host denies an
+operation, report the actual denied operation and continue other authorized work.
 
 Run `python gates/gate_runner.py components` before each dispatch and resolve
 the branch's effective push target before the first write: when `origin` is a
@@ -1336,39 +1305,13 @@ ownership and pending effects. Use scoped lifecycle context and the verified
 source identity, not the transcript; preserve phase, holds and failed
 approaches. Host compaction alone does not justify rotation or a push.
 
-For an explicitly selected legacy requirements handoff, the compatibility
-board displays current context (not peak): "context high" at ≥30% of the
-limit or ≥300k is information only; the "rotate at next task boundary" flag
-at ≥45% is listed in `<board>.rotate.json`.
-Published long-context results put reliable use near 25–30% of the advertised
-window (RULER, NoLiMa, Chroma "context rot"); the numbers are a heuristic,
-not tuned for coding. Host compaction is not a failure and is not a trigger.
-
-1. At the boundary, the child commits code and `## Handoff` (Next, Failed
-   approaches, Verify), passes `requirements --handoff`, pushes if authorized,
-   reports the SHA and stops writing.
-2. Move the claim (`--claim <ids> --owner <successor lane>`) and commit it.
-3. Start the successor with `create_session`, workspace `worktree`,
-   `base_branch` = that pushed branch, the same role, and a kickoff naming only
-   REQ ids, the SHA and "run `requirements --handoff --expect <sha>`, read
-   Handoff and git log, run Verify". No transcript; uncommitted work does not
-   move.
-4. Archive the predecessor only after `--expect` passes.
-
-Re-check a flagged child with `get_session` before acting; the board is a
-snapshot. Never rotate a child mid-task or while it waits on a permission
-prompt; if it has not reached a boundary an hour after the flag (`since` in
-`rotate.json`), tell the owner. For a
-mid-REQ rotation, an independent reviewer (a different model family when the
-host offers one; `review.crossFamily`) checks that the Handoff carries the
-predecessor's failed approaches.
-
-The coordinator rotates itself only between waves, with no children running:
-commit its Handoff and lane table, then `create_session` in the ledger's
-project with `detached: true`, kickoff `agent: "architrave:architrave"` and the
-same short kickoff. A detached successor has no creator link to the old
-coordinator or its children: it tells each open (idle, not mid-task) child to report to it, starts
-its own program board, and the owner archives the old coordinator.
+Compatibility board context flags remain advisory snapshots, not authority to
+rotate, archive or restart. Verify current host activity before changing owners;
+preserve failed approaches, current inputs, receipts and phase in scoped state.
+Transfer only at a reconciled task boundary within the actual host grant.
+An archive or detached successor changes coordination links; never infer that
+old owners or unknown effects disappeared. Host compaction is not a failure and
+is not a trigger for a push, new ledger or formal handoff gate.
 
 ## Lead detail (on demand)
 
@@ -1379,19 +1322,11 @@ Moved from the always-on lead contract; read when the situation applies.
   Read-only roles stay read-only. Verify repository, workspace and intended
   branch before writes. Retire idle children through supported host lifecycle
   controls before replacing them; never duplicate an owned lane.
-- In an explicitly selected legacy requirements program, use
-  `requirements --claim <ids> --owner <lane>` passing
-  before each dispatch; it records owner and claimed status; commit that change before dispatch,
-  its output (acceptance plus corrections) seeding the
-  kickoff; an updated `## Handoff` (Next, Failed approaches, Verify),
-  committed with `requirements --handoff` passing, before rotation or hand-off.
-  Worktree-local scratch such as SDD `progress.md` is a cache, never the ledger.
-  The successor starts from that commit, runs `--handoff --expect <predecessor-sha>`, continues the same
-  file (never a second ledger); the predecessor reports the successor once and
-  stops relaying. A new session reads Handoff and git log, runs Verify,
-  validates current component refs and acceptance evidence, then takes one
-  dependency-ready REQ (see Context above). A selected legacy dispatch Run
-  binds tasks to REQ IDs and owns those Run claims.
+- Existing requirements/Run callers retain their explicit compatibility
+  contracts. Ordinary dispatch uses bounded lifecycle claims, source-bound
+  observations and actual host authority, never a mandatory REQ/Handoff gate.
+  A successor validates current component refs and acceptance evidence before
+  taking the next owned slice; scratch is not another task authority.
 - Hold the affected criterion when governing sources conflict or the check
   cannot distinguish success from failure. Record the sourced correction
   or route a consequential owner decision; do not silently substitute code,

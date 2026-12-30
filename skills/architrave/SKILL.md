@@ -4,6 +4,11 @@ description: "Task-driven repository development, bounded delegation and risk-sc
 ---
 
 Resolve plugin root from this skill (`../..`), not cwd or caches.
+Steer from the owner's goal and 2-4 outcome milestones, owners and the smallest
+real test-first slice. Keep recorded task state across compaction, diagnose real
+blockers and learn from observed mistakes; do not start a formal specification
+procedure. Source tests and retrospective observation do not prove behavioral
+causality.
 Read `agents/architrave.agent.md` once, unless that
 contract is already loaded. It is the canonical lead contract; do not load both
 plugin and adopted copies. Repository instructions and the user's mandate apply.
@@ -17,8 +22,8 @@ Track requests, corrections and progress through the canonical state API
 (`docs/lifecycle-state.md`). Import tasks.md once after ownership reconciliation;
 selected state never falls back to tasks/SPEC. Statuses are blank,
 `In progress`, or `Code ready`. Do not create SPEC.md, REQ rows or delivery
-declarations. Legacy requirements/Run operations are explicit opt-in, not
-completion prerequisites.
+declarations. Retained requirements/Run interfaces serve existing compatibility
+and safety consumers, not a default development procedure or completion prerequisite.
 
 Open and read one tasks board when available (`docs/program-board.md`), including
 direct work; unavailable boards are not approval gates. Assigned

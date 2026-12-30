@@ -117,26 +117,26 @@ class ComponentGate(unittest.TestCase):
         self.assertIn("FAIL  bridge: main pushes to origin=https://github.com/me/old-name.git (expected me/new-name)", out)
         self.assertIn("FAIL  fork: main pushes to origin=", out)
 
-    def test_multi_component_program_requires_repo_requirements_file(self):
+    def test_multi_component_program_does_not_require_formal_ledger(self):
         checkout(self.base / "engine", "git@github.com:me/engine.git")
         checkout(self.base / "app", "git@github.com:me/app.git")
         pair = [{"name": "engine", "repo": "me/engine", "path": "../engine"},
                 {"name": "app", "repo": "me/app", "path": "../app"}]
         code, out = self.run_gate(pair, requirements=None)
-        self.assertEqual(code, 1, out)
-        self.assertIn("FAIL  requirements: several components are mapped", out)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("requirements:", out)
         code, out = self.run_gate(pair, requirements="MISSING.md")
-        self.assertEqual(code, 1, out)
-        self.assertIn("FAIL  requirements: MISSING.md is missing or empty", out)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("requirements:", out)
         scratch = self.base / ".copilot" / "session-state" / "x" / "files"
         scratch.mkdir(parents=True)
         (scratch / "ledger.md").write_text("REQ-01")
         code, out = self.run_gate(pair, requirements=str(scratch / "ledger.md"))
-        self.assertEqual(code, 1, out)
-        self.assertIn("is agent session scratch", out)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("requirements:", out)
         code, out = self.run_gate(pair)
         self.assertEqual(code, 0, out)
-        self.assertIn("ok    requirements: SPEC.md", out)
+        self.assertNotIn("requirements:", out)
 
     def requirements(self, text, *flags):
         (self.hub / "SPEC.md").write_text(text, encoding="utf-8")
@@ -418,7 +418,7 @@ Verify: `make e2e`
                                           + lane.replace("| - | - | done |", f"| {lane_session} | - | done |"), "--done")
             self.assertEqual("is not logged on this machine" in out, expected, out)
 
-    def test_spec_md_is_the_default_requirements_file_and_checks_validate_it(self):
+    def test_only_explicit_requirements_operation_reads_spec_md(self):
         (self.hub / "architrave.config.json").write_text(json.dumps(
             {"kind": "knowledge", "build": "true", "test": "true"}))
 
@@ -439,9 +439,17 @@ Verify: `make e2e`
         self.assertIn("no requirements table", gate("requirements")[1])
         (self.hub / "SPEC.md").write_text("| ID | Requirement | Status |\n|---|---|---|\n| REQ-01 | x | bogus |\n")
         code, out = gate("checks", "--quick")
-        self.assertEqual(code, 1, out)
+        self.assertEqual(code, 0, out)
         code, out = gate("quality-gate")
-        self.assertEqual(code, 2, out)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(gate("requirements")[0], 1)
+        original = (self.hub / "SPEC.md").read_bytes()
+        (self.hub / "architrave.config.json").write_text(json.dumps(
+            {"kind": "knowledge", "build": "true", "test": "true", "requirements": "SPEC.md"}))
+        self.assertEqual(gate("checks", "--quick")[0], 0)
+        self.assertEqual(gate("quality-gate")[0], 0)
+        self.assertEqual(gate("requirements")[0], 1)
+        self.assertEqual((self.hub / "SPEC.md").read_bytes(), original)
 
     def test_claim_records_ownership_and_second_lane_cannot_claim(self):
         example = EXAMPLE.read_text(encoding="utf-8")

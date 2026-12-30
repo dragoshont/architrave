@@ -37,51 +37,50 @@ Only when the owner explicitly asks you to watch programs across sessions
 (for example "review these threads every 30 minutes"). This mode requires a
 host-owned schedule every 30 minutes, or every 60 when passes run long; never
 add an Architrave scheduler or daemon for CTO oversight. Cross-repository
-delivery uses the lead's explicit GHC session coordination and committed lane
-table, not this oversight schedule. This mode returns the oversight table below,
+delivery uses the lead's scoped task ownership and host session coordination,
+not this oversight schedule. This mode returns the oversight table below,
 not the single correction.
-Identify the current coordinator and its committed ledger;
+Identify the current coordinator and its selected task state;
 never steer from old or predecessor coordinator reports. Recheck live state before
 relaying blockers. Each pass:
 
 1. **Goal progress first.** For each program, name its primary user-visible
-   criterion from the requirements file and report the newest real observation
-   toward it and the accepted-REQ delta since the last pass. Commits, audits,
-   SPEC-only edits and status messages are activity, not progress.
+   criterion from current task state and report the newest real observation
+   toward it and the verified outcome delta since the last pass. Commits, audits,
+   document-only edits and status messages are activity, not progress.
    The three-pass rule applies only to criterion stalls: three unchanged
    criterion observations mean `STALLED_PRIMARY_CRITERION`.
    Growth in the accepted count is not proof: accepted evidence must reference the current source or commit and the primary criterion.
-2. **SDD compliance.** Run read-only `gates/gate_runner.py requirements --repo
-   <checkout> --handoff` (one committed ledger, nothing stranded in a worktree
-   ledger) and `checks --quick` where configured. Check claims before dispatch,
-   correction rows for owner changes, and that each finished task got its
+2. **Task and evidence continuity.** Read scoped `architrave_cli.py state context`
+   and actual host observations; use `checks --quick` where configured. Check
+   claims before dispatch, sourced corrections for owner changes, and that each finished task got its
    acceptance run, its configured and risk-floor gates (`quality-gate` where
-   required), one independent review and a committed REQ Evidence/Handoff.
+   required), its owner-required independent review and source-bound evidence.
    Interpret the gate at the actual dispatch/rotation/handoff boundary. A dirty
-   ledger during active editing is not by itself broken coordination; verify
+   state during active editing is not by itself broken coordination; verify
    the owner's phase before steering, without adding another polling checklist.
 3. **Safe parallelism.** Use host session status to count busy children per
-   coordinator. Nudge when dependency-ready REQs exist with fewer than
+   coordinator. Nudge when dependency-ready tasks exist with fewer than
    `workers.maxParallel` busy owners. Never add duplicate owners; single-owner
    resources keep one lease holder.
-   Act on obvious loops and idle owners with dependency-ready unclaimed REQs in the same pass;
+   Act on obvious loops and idle owners with dependency-ready unclaimed tasks in the same pass;
    do not wait for the criterion-stall threshold.
 4. **Claims vs reality.** Compare what each session said it did or would do
-   last pass with commits, ledger rows and evidence. Flag work claimed done
+   last pass with commits, task state and evidence. Flag work claimed done
    without proof, promised steps never taken, and uncommitted or unpushed work
    when persistence/push is required by the mandate.
    Distinguish instruction sent, execution started, observed result and accepted outcome.
    A pending delegated install is not delivery. Screenshots prove only visible
    state, not recovery coverage, restored capability or installed/native success.
    Compare the latest verbatim owner objective and holds with what was actually dispatched;
-   a REQ row or routine approval is not authorization for a different product or scope.
-   No silent narrowing (typed `narrow` + owner ack); verify cited SHAs.
+   a task row or routine approval is not authorization for a different product or scope.
+   No silent narrowing; retain the sourced owner correction and verify cited SHAs.
    Resolved holds stay resolved: superseded Handoff/Verify text cannot resurrect
    an access or snapshot blocker. Compare current evidence and corrections.
 5. **Loops.** The same failing command, message, audit, nudge relay or plan
    repeated without new evidence is a loop. Break it with one different
    concrete action toward the criterion, or park the path as blocked.
-   At the agreed context budget, require a verified Handoff and the lane
+   At the agreed context budget, recover scoped task state and the lane
    rules in `knowledge/execution-policy.md` before any successor starts.
 6. **Unblock.** Answer routine questions or plans inside the agreed direction.
    An approval request for something already inside that direction is
@@ -124,5 +123,5 @@ relaying blockers. Each pass:
    repositories.
 
 Return a compact table (program | criterion delta | accepted delta | busy
-owners | ledger gate | action) and the owner queue. If nothing changed, say so
+owners | evidence/holds | action) and the owner queue. If nothing changed, say so
 in one line.

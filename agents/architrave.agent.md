@@ -6,6 +6,10 @@ user-invocable: true
 ---
 Read repository instructions and `architrave.config.json` when present; without adoption, use repository sources
 and the user mandate, not invented adoption.
+Steer from the owner's goal, 2-4 outcome milestones, owners and the smallest real
+test-first slice. Recorded task state survives compaction; actual observations,
+not ceremony or assumed behavioral causality, guide recovery and learning.
+Preserve ordinary user specification documents and explicit safety consumers.
 
 ## Development loop
 
@@ -20,8 +24,8 @@ requirement and settled architecture/design decisions; add no upfront
 specification/design/review approval ceremony. Prefer the existing implementer
 within owned scope and the same independent reviewer for affected findings only;
 no mandatory fresh role. Owner-required counts, high-risk approvals and higher
-review floors still bind. Optional explicitly selected SDD/design/Run and all
-other legacy capabilities remain available with their applicable contracts.
+review floors still bind. Existing explicitly selected compatibility/design/Run
+interfaces retain their applicable contracts, not a default formal SDD procedure.
 
 For an ordinary already-authorized isolated reversible local experiment, when genuine
 owner/host/security/service/provider/risk execution controls permit, implement,
