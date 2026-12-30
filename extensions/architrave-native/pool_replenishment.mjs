@@ -108,7 +108,31 @@ export function createPoolReplenishment({ binding, taskIds, inspect, dispatch, r
 
   function fail(error) {
     if (error && !isLocalDispatchRefusal(error)) {
-      if (recoverableAppFailure(error) && terminals.some(proof => proof.attemptId === error.attemptId)) return;
+      if (app && error.code === "APP_QUEUE_OUTCOME_UNKNOWN") {
+        const terminal = terminals.find(proof => proof.attemptId === error.attemptId &&
+          proof.taskId === error.taskId && proof.rootClientId === scope.rootClientId);
+        const entry = active.get(error.taskId);
+        const issued = entry?.outcome || entry || (terminal && {
+          ...terminal, ownerSessionId: terminal.appOwnerId, requestMade: true,
+        });
+        const transport = error.details?.transportError, route = transport?.route;
+        const quarantined = typeof error.attemptId === "string" && error.attemptId &&
+          issued?.attemptId === error.attemptId && issued?.requestMade === true &&
+          typeof issued.ownerSessionId === "string" && issued.ownerSessionId &&
+          typeof issued.inputs === "string" && issued.inputs &&
+          transport?.code === "APP_TOOL_EXECUTION_FAILED" &&
+          route?.method === "session.rpc.tools.execute" &&
+          route.requestedName === "send_session_message" && route.caller === scope.owner &&
+          route.toolExecution === "unknown" &&
+          typeof route.toolCallId === "string" && route.toolCallId &&
+          route.cause?.code === null && route.cause.message === "[SDK detail redacted]";
+        if (quarantined) {
+          if (!terminal) failures.set(error.attemptId, error);
+          return;
+        }
+        unscopedFailure = true;
+      } else if (recoverableAppFailure(error) &&
+          terminals.some(proof => proof.attemptId === error.attemptId)) return;
       if (!stopped || recoverableAppFailure(stopped) && !recoverableAppFailure(error)) stopped = error;
       if (app && error.attemptId) failures.set(error.attemptId, error);
       else if (app) unscopedFailure = true;

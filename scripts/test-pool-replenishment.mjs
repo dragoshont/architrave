@@ -985,10 +985,11 @@ st.apply({'project_id':s['project_id'],'expected_revision':s['revision'],'comman
           return { correction, requests: 0, claims: 1, unknownReservationRetained: true };
         }
         if (delayedQueue) {
+          const quarantined = correction === "queue-delayed-transport";
           await observe(async () => observationPending);
           assert.equal(canonical().attempts.length, 2, "both packets already claimed");
           releasePreRequest.resolve();
-          await observe(async () => messages.length === 2 ||
+          if (!quarantined) await observe(async () =>
             (await call("status")).outcomes.some(row => row.taskId === "t3"));
           const pending = await call("status"), requestsBeforeObservation = messages.length;
           releaseObservation.resolve();
@@ -999,15 +1000,16 @@ st.apply({'project_id':s['project_id'],'expected_revision':s['revision'],'comman
             heldBeforeObservation: Boolean(pending.error), unknownReservationsRetained: state.unconfirmedTaskIds.length,
             outcomes: state.outcomes, claims: canonical().attempts.length };
           console.error(JSON.stringify(finding));
-          assert.equal(requestsBeforeObservation, 1, "known queue failure fences B before A observation settles");
-          assert.equal(messages.length, 1);
-          assert.ok(pending.error, "shared failure fence is already visible");
+          assert.equal(requestsBeforeObservation, 1,
+            "pending canonical observation retains the existing shared claim lock");
+          assert.equal(messages.length, quarantined ? 2 : 1);
+          assert.equal(Boolean(pending.error), !quarantined, "shared failure fence is already visible");
           assert.equal(state.unconfirmedTaskIds.length, 2);
           assert.equal(canonical().attempts.length, 2);
           const first = state.outcomes.find(row => row.taskId === "t2").outcome;
           const second = state.outcomes.find(row => row.taskId === "t3").outcome;
           assert.equal(first.disposition, "unknown"); assert.equal(first.requestMade, true);
-          assert.equal(second.disposition, "unknown"); assert.equal(second.requestMade, false);
+          assert.equal(second.disposition, "unknown"); assert.equal(second.requestMade, quarantined);
           if (correction === "queue-delayed-transport") {
             const transport = first.nativeQueueReceipt.transportError;
             assert.equal(transport.code, "APP_TOOL_EXECUTION_FAILED");
@@ -1028,10 +1030,11 @@ st.apply({'project_id':s['project_id'],'expected_revision':s['revision'],'comman
           });
           const state = await call("status");
           const local = correction === "queue-local", success = correction === "queue-success";
-          assert.equal(messages.length, local || success ? 2 : 1, `${correction}: failure latch`);
+          const quarantined = correction === "queue-transport";
+          assert.equal(messages.length, local || success || quarantined ? 2 : 1, `${correction}: failure latch`);
           assert.equal(canonical().attempts.length, messages.length);
           assert.equal(state.unconfirmedTaskIds.length, messages.length);
-          if (!local && !success) {
+          if (!local && !success && !quarantined) {
             assert.ok(state.error);
             assert.equal(state.outcomes[0].outcome.disposition, "unknown");
             if (correction !== "queue-transport")
@@ -1782,16 +1785,131 @@ async function reservedOwnerControl() {
   } finally { pool.disarm(); }
 }
 
+async function taskLocalUnknownControls() {
+  const scope = { provider: "app-lifecycle", owner: "joined", rootClientId: "root",
+    repo: "/controlled/repo", projectId: "project" };
+  const receipt = () => ({ transportError: { code: "APP_TOOL_EXECUTION_FAILED",
+    route: { method: "session.rpc.tools.execute", requestedName: "send_session_message",
+      caller: "joined", toolCallId: "tool-unknown", toolExecution: "unknown",
+      cause: { code: null, message: "[SDK detail redacted]" } } } });
+  const controls = [];
+  for (const variant of ["issued", "recovered", "unscoped", "wrong-attempt", "missing-attempt", "missing-inputs",
+    "missing-owner", "not-requested", "wrong-caller", "wrong-tool", "wrong-method", "missing-route",
+    "observation-unknown", "permission-message", "global",
+    429, 403, "QUOTA_EXCEEDED", "RATE_LIMITED", "RESOURCE_EXHAUSTED", "PERMISSION_DENIED",
+    "DENIED", "GLOBAL_STOP", "UNCLASSIFIED_SHARED_FAILURE"]) {
+    const nativeQueueReceipt = receipt();
+    const issued = { taskId: "unknown", attemptId: "attempt-unknown", ownerSessionId: "owner-unknown",
+      inputs: "inputs-unknown", requestMade: true, requestSourceId: "source-unknown",
+      nativeQueueReceipt };
+    const route = nativeQueueReceipt.transportError.route;
+    if (variant === "missing-attempt") delete issued.attemptId;
+    if (variant === "missing-inputs") delete issued.inputs;
+    if (variant === "missing-owner") delete issued.ownerSessionId;
+    if (variant === "not-requested") issued.requestMade = false;
+    if (variant === "wrong-caller") route.caller = "foreign";
+    if (variant === "wrong-tool") route.requestedName = "another-tool";
+    if (variant === "wrong-method") route.method = "session.rpc.tools.getCurrentMetadata";
+    if (variant === "missing-route") delete nativeQueueReceipt.transportError.route;
+    if (variant === "permission-message") route.cause.message = "Permission denied";
+    if (typeof variant === "number" || /^[A-Z_]+$/.test(variant)) route.cause.code = variant;
+    const requests = [], proofs = [];
+    const positive = ["issued", "recovered"].includes(variant);
+    let inspected = 0, pool;
+    pool = createPoolReplenishment({
+      binding: scope, taskIds: ["unknown", "independent", "third", "overlap"],
+      ...(variant === "recovered" ? { reservations: [issued] } : {}),
+      inspect: async (ids, binding, progress) => {
+        assert.ok(progress.activeTaskIds.length <= 2, "unknown retains its configured slot");
+        const eligible = ids.filter(id => id !== "overlap");
+        return { slots: Math.max(0, 2 - progress.activeTaskIds.length),
+          ready: (inspected++ ? eligible : eligible.slice(0, 1)).map(taskId => ({
+            taskId, ownerSessionId: `owner-${taskId}` })),
+          held: [{ taskId: "overlap", code: "RESOURCE_CONFLICT" }] };
+      },
+      dispatch: packet => {
+        requests.push(packet.taskId);
+        const outcome = packet.taskId === "unknown" ? issued : {
+          taskId: packet.taskId, attemptId: `attempt-${packet.taskId}`,
+          ownerSessionId: packet.ownerSessionId, inputs: `inputs-${packet.taskId}`, requestMade: true,
+          nativeQueueReceipt: { resultType: "success", textResultForLlm: "queued" } };
+        Object.assign(packet, outcome);
+        if (variant === "missing-owner") delete packet.ownerSessionId;
+        if (packet.taskId === "unknown") {
+          let error = poolHelpers.appQueueError(nativeQueueReceipt);
+          if (variant === "observation-unknown") error = { code: "APP_REQUEST_OBSERVATION_UNKNOWN" };
+          if (variant === "global") error = { code: "GLOBAL_STOP" };
+          pool.fail({ ...error, taskId: variant === "unscoped" ? undefined : packet.taskId,
+            attemptId: variant === "wrong-attempt" ? "foreign" : packet.attemptId });
+          return { ...outcome, status: "failed", disposition: "unknown", error };
+        }
+        return { ...outcome, status: "requested", disposition: "unknown" };
+      },
+      reconcile: async () => ({ settled: [...proofs], held: [] }),
+    });
+    try {
+      await pool.wake();
+      await ticks(); await pool.wake("duplicate"); await ticks();
+      if (!positive) {
+        assert.ok(pool.snapshot().error, `${variant}: preserve shared or unbound stop`);
+        assert.deepEqual(requests, ["unknown"]);
+        assert.deepEqual(pool.snapshot().activeTaskIds, ["unknown"]);
+      } else {
+        assert.equal(pool.snapshot().error, undefined, "task-bound unknown must not stop unrelated work");
+        assert.deepEqual(requests, variant === "recovered" ? ["independent"] : ["unknown", "independent"]);
+        assert.deepEqual(pool.snapshot().activeTaskIds, ["unknown", "independent"]);
+        const reservation = pool.snapshot().reservations.find(row => row.taskId === "unknown");
+        for (const key of ["attemptId", "ownerSessionId", "inputs", "requestMade"])
+          assert.equal(reservation[key], issued[key], `${key}: preserve original unknown binding`);
+        if (variant === "issued")
+          assert.deepEqual(pool.snapshot().outcomes[0].outcome.nativeQueueReceipt, nativeQueueReceipt);
+        assert.ok(pool.snapshot().held.some(row => row.taskId === "overlap"));
+        const terminal = taskId => ({ verified: true, taskId, attemptId: `attempt-${taskId}`,
+          appOwnerId: `owner-${taskId}`, rootClientId: "root", inputs: `inputs-${taskId}`,
+          terminalEventId: `terminal-${taskId}` });
+        proofs.push({ ...terminal("unknown"), rootClientId: "foreign" });
+        await pool.wake("wrong-terminal"); await ticks();
+        assert.deepEqual(pool.snapshot().activeTaskIds, ["unknown", "independent"]);
+        proofs.length = 0; proofs.push(terminal("independent"));
+        await pool.wake("peer-terminal"); await ticks(); await pool.wake("duplicate-peer");
+        assert.deepEqual(pool.snapshot().activeTaskIds, ["unknown", "third"]);
+        assert.equal(requests.filter(id => id === "unknown").length, variant === "recovered" ? 0 : 1);
+        assert.ok(!requests.includes("overlap"));
+        proofs.length = 0; proofs.push(terminal("unknown"));
+        await pool.wake("exact-terminal"); await ticks(); await pool.wake("duplicate-terminal");
+        assert.deepEqual(pool.snapshot().activeTaskIds, ["third"]);
+        assert.equal(pool.snapshot().terminalReconciliations.length, 2);
+        const late = { ...poolHelpers.appQueueError(nativeQueueReceipt), taskId: "unknown",
+          attemptId: "attempt-unknown" };
+        pool.fail(late);
+        assert.equal(pool.snapshot().error, undefined, "late same-request ACK loss cannot undo exact terminal");
+        const denied = structuredClone(late);
+        denied.details.transportError.route.cause.code = "DENIED";
+        pool.fail(denied);
+        assert.equal(pool.snapshot().error.code, "APP_QUEUE_OUTCOME_UNKNOWN",
+          "known shared denial cannot be suppressed by an earlier terminal");
+      }
+      const state = pool.snapshot();
+      controls.push({ variant, requests: [...requests], active: state.activeTaskIds,
+        error: state.error?.code ?? null, verifiedTerminals: state.terminalReconciliations.length });
+      pool.disarm(); await pool.wake("after-disarm");
+      assert.deepEqual(pool.snapshot().activeTaskIds, state.activeTaskIds);
+    } finally { pool.disarm(); }
+  }
+  return { evidence: "Existing controlled pool callbacks, not live App/model/effect qualification", controls };
+}
+
 if (process.argv.includes("--consumer-corrections")) {
   const selected = process.argv.includes("--case") ? process.argv[process.argv.indexOf("--case") + 1] : "all";
   const cases = ["disarm-binding", "disarm-issued", "terminal-replacement",
     "terminal-idle-observed-runtime", "terminal-idle-missing-runtime",
-    "core-independent", "core-early-refill", "terminal-peer-pending", "reserved-owner-local"];
+    "core-independent", "core-early-refill", "terminal-peer-pending", "reserved-owner-local", "task-local-unknown"];
   assert.ok(["all", "early-stop", "terminal-refill", ...cases].includes(selected));
   const results = [];
   for (const name of selected === "all" ? cases : [selected]) results.push(name === "core-independent" ?
     await pendingPeerControl() : name === "core-early-refill" ? await pendingPeerControl(true) :
       name === "reserved-owner-local" ? await reservedOwnerControl() :
+      name === "task-local-unknown" ? await taskLocalUnknownControls() :
       name === "early-stop" ? await joinedRpcCase(true, true) : await joinedRpcCase(true, false, name));
   console.log(JSON.stringify({ evidence: "Focused source contracts, not live App", results }, null, 2));
 } else if (process.argv.includes("--app-terminal")) {
