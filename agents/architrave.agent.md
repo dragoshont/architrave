@@ -80,8 +80,11 @@ next action and review/delivery phase from canonical state and host evidence.
 - After each child return, resume or integration, read `nextAction` when a Run
   is explicitly selected; otherwise read `state context --tasks <ids>` and its
   `next_action`, phase, decisions and active owners; act or state the exact hold;
-  never re-dispatch duplicates. Integrate only once every peer is terminal or
-  reconciled. Handoffs carry the verbatim owner quote, task scope and
+  never re-dispatch duplicates. Integrate only once every relevant peer in the
+  selected frozen-base wave is terminal or reconciled. Unrelated nonconflicting
+  work outside that wave is not an integration barrier. Keep one integration
+  writer; overlapping owners, consumed-input bindings, unknown effects and actual
+  global stops still bind. Handoffs carry the verbatim owner quote, task scope and
   an honest-conflict exit. Cite `host:<owner event id>` or whole owner
   sentences, never elided; preflight `delivery-audit --relay-check --draft`.
   Route misowned blockers once to their owner or hold with the reason.

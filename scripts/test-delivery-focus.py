@@ -127,6 +127,34 @@ check_active_solving()
 if sys.argv[1:] == ["--active-solving"]:
     raise SystemExit(0)
 
+
+def check_integration_wave_scope():
+    # Source-contract regression, not evidence that a model obeyed the rule.
+    positive = (
+        "every relevant peer in the selected frozen-base wave is terminal or reconciled",
+        "Unrelated nonconflicting work outside that wave is not an integration barrier",
+        "Keep one integration writer",
+        "overlapping owners, consumed-input bindings, unknown effects and actual global stops still bind",
+    )
+    negative = (
+        "Integrate only once every peer is terminal or reconciled",
+        "Ignore overlapping owners outside the selected wave",
+        "A completed wave clears a global stop",
+    )
+    if not scenario_supported(agent, positive, negative):
+        raise SystemExit("integration-wave scope contract is missing or contradictory")
+    normalized = " ".join(agent.split())
+    for phrase in positive:
+        if scenario_supported(normalized.replace(phrase, "REMOVED", 1), positive, negative):
+            raise SystemExit(f"integration-wave scope accepted a missing rule: {phrase}")
+    for phrase in negative:
+        if scenario_supported(agent + "\n" + phrase, positive, negative):
+            raise SystemExit(f"integration-wave scope accepted a contradictory rule: {phrase}")
+    print("integration-wave scope checks passed: 7 source FP/FN controls; not live-host acceptance")
+
+
+check_integration_wave_scope()
+
 required = {
     "lead unknown is not blocked": (agent, "Unknown/unrun is not blocked"),
     "lead uses classification and runnable actions": (agent, "Read each task's `classification`, `dispatch` and `runnable_actions`"),
@@ -501,7 +529,7 @@ required = {
     "lead shared resources": (execution, "heavy builds and disk floors are shared resources"),
     "lead continues from canonical state": (agent, "otherwise read `state context --tasks <ids>`"),
     "lead never re-dispatches duplicates": (agent, "never re-dispatch duplicates"),
-    "lead integrates after every peer": (agent, "Integrate only once every peer is terminal or reconciled"),
+    "lead integrates after its selected-wave peers": (agent, "every relevant peer in the selected frozen-base wave is terminal or reconciled"),
     "lead goal-preserving handoff": (agent, "Handoffs carry the verbatim owner quote, task scope and an honest-conflict exit"),
     "policy names transport": (execution, "Name the active transport (visible sidebar sessions or the native bridge)"),
     "policy deliberate integration wave": (execution, "integrate only after every peer in the wave is terminal or reconciled, including a rejected dispatch"),
