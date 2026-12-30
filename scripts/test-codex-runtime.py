@@ -19,7 +19,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PERSISTENT_HOME = Path.home() / ".codex"
-CODEX_EXECUTABLE = "codex"
+CODEX_COMMAND = ["codex"]
 HERMETIC = False
 
 
@@ -132,7 +132,7 @@ def write_config(
 def run(arguments: list[str], *, home: Path, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
     command = list(arguments)
     if command and command[0] == "codex":
-        command[0] = CODEX_EXECUTABLE
+        command = [*CODEX_COMMAND, *command[1:]]
     env = {**os.environ, "CODEX_HOME": str(home), "ARCHITRAVE_ROOT": str(ROOT)}
     if HERMETIC:
         env["HOME"] = str(home.parent)
@@ -451,28 +451,23 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--live", action="store_true", help="Run provider-backed skill, role, gate, and MCP calls")
     args = parser.parse_args()
-    global CODEX_EXECUTABLE, HERMETIC
+    global CODEX_COMMAND, HERMETIC
     HERMETIC = not args.live
     before = persistent_hashes() if args.live else {}
     with tempfile.TemporaryDirectory(prefix="architrave-codex-runtime-") as temporary:
         base = Path(temporary)
         if not args.live:
+            fixture = base / "codex_fake.py"
+            fixture.write_text(
+                (ROOT / "scripts/fixtures/codex_fake.py").read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
             if os.name == "nt":
-                fixture = base / "codex_fake.py"
-                fixture.write_text(
-                    (ROOT / "scripts/fixtures/codex_fake.py").read_text(encoding="utf-8"),
-                    encoding="utf-8",
-                )
                 fake = base / "codex.cmd"
                 fake.write_text(f'@echo off\n"{sys.executable}" "{fixture}" %*\n', encoding="utf-8")
+                CODEX_COMMAND = [str(fake)]
             else:
-                fake = base / "codex"
-                fake.write_text(
-                    (ROOT / "scripts/fixtures/codex_fake.py").read_text(encoding="utf-8"),
-                    encoding="utf-8",
-                )
-                fake.chmod(0o755)
-            CODEX_EXECUTABLE = str(fake)
+                CODEX_COMMAND = [sys.executable, str(fixture)]
         plugin_checks(base, args.live)
         gate_checks(base, args.live)
         role_checks(base, args.live)
