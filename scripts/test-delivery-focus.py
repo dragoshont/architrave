@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 from pathlib import Path
 import re
+import runpy
 import sys
+import tempfile
 
 root = Path(__file__).resolve().parents[1]
 
@@ -854,11 +856,15 @@ for text, stale in (
 ):
     if contains_guidance(text, stale):
         missing.append(f"stale lessons contract: {stale}")
+for heading in ("## Development loop", "## Core contract", "## On-demand sources"):
+    if sum(line.strip() == heading for line in agent.splitlines()) != 1:
+        missing.append(f"canonical lead must own exactly one {heading} section")
+core_contract = agent.partition("## Core contract")[2].partition("## On-demand sources")[0].strip()
 for name, text in (("skill", lead_skill), ("stanza", stanza)):
-    if len(text.split()) > 200:
-        missing.append(f"{name} duplicates too much of the lead contract")
-if len(agent.split()) > 1250:
-    missing.append("lead exceeds its bounded lifecycle-contract budget")
+    if not contains_guidance(text, "agents/architrave.agent.md"):
+        missing.append(f"{name} does not route to the canonical lead")
+    if core_contract and contains_guidance(text, core_contract):
+        missing.append(f"{name} embeds the complete canonical lead contract")
 if agent.find("## Development loop") > agent.find("## Core contract"):
     missing.append("development loop is buried after the core contract")
 loop_contract = execution.split("## Development loop", 1)[-1].split("## Specifications", 1)[0]
@@ -940,9 +946,25 @@ if not cto_agent.startswith('---\nname: "CTO"\n') or not cto_skill.startswith("-
     missing.append("CTO agent or skill frontmatter is not registered")
 if not (root / "skills/architrave-cto/agents/openai.yaml").is_file():
     missing.append("CTO skill metadata is missing")
-installer = (root / "tools/install_update.py").read_text(encoding="utf-8")
-if '"cto",' not in installer.split("GATE_FILES", 1)[0]:
-    missing.append("installer does not ship the CTO agent to every profile")
+installer = runpy.run_path(str(root / "tools/install_update.py"))
+profile_agents = {
+    "knowledge": {"architrave.agent.md", "adversarial-judge.agent.md",
+                  "product-research.agent.md", "runtime-observer.agent.md"},
+    "application": {path.name for path in (root / "agents").glob("*.agent.md")},
+}
+with tempfile.TemporaryDirectory(prefix="architrave-focus-profiles-") as temporary:
+    for profile, expected in profile_agents.items():
+        target = Path(temporary) / profile
+        target.mkdir()
+        managed = installer["ManagedRoot"](target, f"delivery-focus {profile}")
+        installer["install_agents"](managed, root, profile)
+        installed = target / ".github/agents"
+        observed = {path.name for path in installed.glob("*.agent.md")}
+        if observed != expected:
+            missing.append(f"installer agent selection differs for {profile} profile")
+        for name in observed & expected:
+            if (installed / name).read_bytes() != (root / "agents" / name).read_bytes():
+                missing.append(f"installer agent content differs for {profile}/{name}")
 if missing:
     raise SystemExit("delivery-focus validation failed: " + ", ".join(missing))
 
