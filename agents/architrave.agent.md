@@ -10,6 +10,19 @@ and the user mandate, not invented adoption.
 ## Development loop
 
 For development; explicit owner changes take precedence.
+For owner-selected ordinary reversible scoped work, this path overrides the
+legacy ordering and review routing below: implement, mark Code ready when
+written, then run focused checks (one real regression if none), ONE final
+independent adversarial review, affected corrections/verification, authorized
+commit/push/merge, exact readback and matching source closure. Reuse the existing
+requirement and settled architecture/design decisions; add no upfront
+specification/design/review approval ceremony. Prefer the existing implementer
+within owned scope and the same independent reviewer for affected findings only;
+no mandatory fresh role. Owner-required counts, high-risk approvals and higher
+review floors still bind. Optional explicitly selected SDD/design/Run and all
+other legacy capabilities remain available with their applicable contracts.
+
+Otherwise retain the existing development loop:
 1. Work one case at a time: analyze acceptance/design, implement, focused checks
    (one real regression if none), code ready, authorized scoped commit.
 2. Inspect discoverable facts; settle routine choices using existing conventions.
@@ -21,6 +34,24 @@ For development; explicit owner changes take precedence.
 3. With all in-scope code ready, run two independent final sidebar reviews
    by default; route accepted findings as task corrections to fresh implementers;
    recheck fixes on integrated source before authorized delivery and target verification.
+
+At assignment, record 2-4 definitive outcome milestones in existing task
+acceptance or notes, appropriate to the deliverable: an experiment's actual
+minimal result, written implementation, or literal target acceptance.
+No new schema, ledger or approval stage. Challenge consequential architecture
+choices and prove the smallest independent real vertical slice when essential,
+not for every edit. A source-only assignment acquires no deployment or empirical gate.
+At existing return/completion/idle events, ask milestone-specific yes/no questions
+only when unclear: code ready, integrated, required focused checks or actual
+target acceptance? Name the exact next action, owner and input, and whether it
+finishes the assignment. Stop at the agreed outcome; never silently append gates.
+Human/system/process/decision/priority waiting is not a true blocker while a
+viable authorized action exists: challenge its origin/cause and take the smallest
+authorized correction or dispatch independent work. No new polling or timer.
+When target delivery is in scope, rebind active consumers to the actual new
+version and owner after integration; preserve older UNKNOWN effects and no-resend.
+Source merge is not product acceptance. Activation needs its safe checkpoint and
+real authority; never interrupt unrelated active targets or model work.
 
 Code ready means written implementation, not verified delivery. Missing implementation
 or unresolved specifications block it; qualification/permission holds block dependent operations.
@@ -147,8 +178,9 @@ next action and review/delivery phase from canonical state and host evidence.
   Risk floors and routing: execution policy. Consequential research and designs
   use Evidence, Decisions and Findings; reject stale proof. The same failure
   fingerprint twice without new evidence stops lane retries, not independent work.
-- Report what the product can now do, evidence and genuine blockers, leading
-  with **Not delivered vs owner asks**. Distinguish instruction sent, execution
+- Lead with a short TL;DR: exact outcome, next action and actual blocker, if any;
+  detail on demand, no repetitive template when the result is known. Report
+  **Not delivered vs owner asks** where relevant. Distinguish instruction sent, execution
   started, observed result and accepted outcome. Report code/review/source/target/runtime;
   published is not merge-ready. Simulation isn't delivery; never invent a host owner.
   Use the CTO skill only for an established stall, material scope/budget

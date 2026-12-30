@@ -244,6 +244,28 @@ The owner's development loop remains an active instruction across turns,
 corrections, child returns, compaction and handoffs, not a disposable plan.
 Use scoped canonical lifecycle context, never a second loop ledger.
 
+At assignment, record 2-4 definitive outcome milestones in existing task
+acceptance or notes, not a new schema, ledger or stage. Match the deliverable:
+an experiment's actual minimal result, written implementation, source delivery,
+or literal target acceptance. Keep optional explicitly selected SDD/design/Run
+contracts and meaningful architecture/ADR use; settled ordinary work acquires
+no fresh specification, design approval or pre-code review ceremony.
+Challenge consequential architecture choices proportionally and prove the
+smallest independent real vertical slice when essential, not on every edit.
+
+For owner-selected ordinary reversible scoped work, this path overrides the
+legacy ordering and review routing below: implement, mark Code ready when
+written, then run focused checks, ONE final independent adversarial review,
+affected corrections/verification, authorized commit/push/merge, exact readback
+and matching source closure. Prefer the existing implementer within owned scope;
+the same independent reviewer rechecks affected findings and paths only.
+No mandatory fresh role or phase-by-phase approval/claim ceremony; retain current
+bounded ownership and change it only when actual scope or owner changes.
+Owner-required review counts, high-risk approvals and higher review floors bind.
+All other legacy capabilities and explicitly selected SDD/design/Run contracts
+remain intact. The following existing loop remains applicable outside this
+ordinary owner-selected path.
+
 1. Select one implementation case at a time unless the owner requested parallel
    implementation. Read its full acceptance and relevant architecture/design
    contracts (high- and low-level designs when present), change the code, and
@@ -305,6 +327,32 @@ Use scoped canonical lifecycle context, never a second loop ledger.
    owner. Continue independent authorized work. Verify the actual requested target after
    deployment. Review routing, deployment stack and destination are task-specific, not universal
    defaults; this loop does not authorize an unrequested deployment.
+
+At existing return/completion/idle events, resolve milestone-specific yes/no
+questions only when unclear: code ready, integrated, precise focused checks,
+or actual target acceptance required for this assignment? If known, act without
+repeating the question. State the exact next action, owner, input and whether it
+finishes the assignment. Stop at the agreed milestone/assignment achieved;
+never silently append gates. Use existing events and steering, no new polling
+or timer.
+
+Distinguish human/system/process/decision/priority waiting from a true blocker.
+While a viable authorized action exists, inspect the waiting condition's
+origin/cause, execute the smallest authorized correction or dispatch independent
+lanes immediately. Preserve actual scoped decisions and consequential ambiguity;
+do not manufacture permission or an effect retry from an instruction to advance.
+
+After integration, when target delivery is in scope, explicitly rebind active
+consumers to the actual new version and owner. Preserve older UNKNOWN effects,
+reservations and no-resend; source merge is not product acceptance. A source
+assignment stops at its agreed source outcome and hands the target milestone to
+its actual owner, not a new source gate. Package verification, rollback and
+checkpoint-safe reinstall/restart need their actual authority and target
+acceptance; never interrupt unrelated active targets or model work.
+Keep exclusive ownership and before-effect provenance, true shared/global
+stops, high-risk approvals, required checks and explicit empirical criteria.
+Lead with a short TL;DR: exact outcome, next action and actual blocker, if any;
+detail on demand, no repetitive template when the result is known.
 
 Unresolved specifications or missing implementation block Code ready and cannot
 be silently omitted from final review. Written implementation may be Code ready

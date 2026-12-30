@@ -2,6 +2,7 @@
 from pathlib import Path
 import re
 import runpy
+import subprocess
 import sys
 import tempfile
 
@@ -154,6 +155,93 @@ def check_integration_wave_scope():
 
 
 check_integration_wave_scope()
+
+
+def check_ordinary_milestones(lead_text=agent, policy_text=execution):
+    # Source-contract controls only, not proof of installed or model adherence.
+    cases = []
+    for name, text, boundary in (
+        ("lead", lead_text, "Otherwise retain the existing development loop:"),
+        ("policy", policy_text, "The following existing loop remains applicable"),
+    ):
+        ordinary = text.partition("For owner-selected ordinary reversible scoped work")[2].partition(boundary)[0]
+        event_start = text.lower().find("at existing return/completion/idle events")
+        event_text = text.lower()[event_start:].split("\n\n", 1)[0] if event_start >= 0 else ""
+        cases.append((f"{name}: scoped ordinary route", ordinary, (
+            "overrides the legacy ordering and review routing below",
+            "implement, mark Code ready when written, then run focused checks",
+            "ONE final independent adversarial review",
+            "existing implementer within owned scope",
+            "high-risk approvals and higher review floors",
+        ), ("focused checks before Code ready", "two reviews are mandatory for ordinary work",
+            "Ordinary work waives high-risk approvals")))
+        cases.extend([
+            (f"{name}: milestones", text, (
+                "record 2-4 definitive outcome milestones in existing task acceptance or notes",
+                "experiment's actual minimal result", "literal target acceptance",
+                "schema, ledger or", "consequential architecture choices", "real vertical slice when essential",
+            ), ("Create a new milestone ledger",)),
+            (f"{name}: event-driven clarification", event_text, (
+                "at existing return/completion/idle events", "only when unclear",
+                "exact next action, owner", "input", "finishes the assignment",
+                "never silently append gates",
+            ), ("ask the milestone questions after every event even when known",)),
+            (f"{name}: actionable waiting", text.lower(), (
+                "viable authorized action exists", "origin/cause",
+                "smallest authorized correction", "dispatch independent",
+                "human/system/process/decision/priority waiting",
+            ), ("waiting always blocks independent work",)),
+            (f"{name}: literal consumer milestone", text.lower(), (
+                "rebind active consumers to the actual new version and owner",
+                "older unknown effects", "no-resend", "source merge is not product acceptance",
+                "never interrupt unrelated active targets or model work",
+            ), ("source merge proves the new version is loaded",)),
+            (f"{name}: concise report", text, (
+                "short TL;DR: exact outcome, next action and actual blocker",
+                "detail on demand, no repetitive template when the result is known",
+            ), ("Always repeat the full status template",)),
+        ])
+    cases.extend([
+        ("lead: legacy remains available", lead_text, (
+            "Optional explicitly selected SDD/design/Run",
+            "Otherwise retain the existing development loop",
+            "run two independent final sidebar reviews by default",
+            "route accepted findings as task corrections to fresh implementers",
+        ), ("Decommission optional SDD/Run",)),
+        ("policy: legacy remains available", policy_text, (
+            "All other legacy capabilities and explicitly selected SDD/design/Run contracts remain intact",
+            "run two independent read-only sidebar reviews",
+            "Route accepted fixes to fresh implementer sidebar sessions",
+            "Required checks and higher review floors remain mandatory",
+        ), ("Decommission optional SDD/Run",)),
+    ])
+    for name, text, positive, negative in cases:
+        if not scenario_supported(text, positive, negative):
+            raise SystemExit(f"ordinary milestone source contract failed: {name}")
+        normalized = " ".join(text.split())
+        for phrase in positive:
+            if scenario_supported(normalized.replace(" ".join(phrase.split()), "REMOVED"), positive, negative):
+                raise SystemExit(f"ordinary milestone missing-rule control failed: {name}")
+        for phrase in negative:
+            if scenario_supported(text + "\n" + phrase, positive, negative):
+                raise SystemExit(f"ordinary milestone contradiction control failed: {name}")
+    print(f"ordinary milestone instruction checks passed: {len(cases)} positive/negative source cases; "
+          "not model or loaded-consumer acceptance")
+
+
+if sys.argv[1:2] == ["--ordinary-work"]:
+    if len(sys.argv) == 4 and sys.argv[2] == "--baseline":
+        def baseline_text(path):
+            return subprocess.check_output(
+                ["git", "-C", str(root), "show", f"{sys.argv[3]}:{path}"], text=True)
+        check_ordinary_milestones(baseline_text("agents/architrave.agent.md"),
+                                 baseline_text("knowledge/execution-policy.md"))
+    elif len(sys.argv) == 2:
+        check_ordinary_milestones()
+    else:
+        raise SystemExit("usage: --ordinary-work [--baseline <ref>]")
+    raise SystemExit(0)
+check_ordinary_milestones()
 
 required = {
     "lead unknown is not blocked": (agent, "Unknown/unrun is not blocked"),
@@ -465,7 +553,7 @@ required = {
     "README spec-driven lead": (readme, "Research. Decide. Build. Challenge. Deliver."),
     "first vertical slice": (execution, "first useful end-to-end product slice"),
     "no forced declarations": (agent, "Do not create SPEC.md, REQ rows, delivery declarations"),
-    "product progress reporting": (agent, "Report what the product can now do"),
+    "product progress reporting": (agent, "Lead with a short TL;DR: exact outcome, next action and actual blocker"),
     "small task graph": (execution, "Keep the live task graph small"),
     "primary criterion stall signal": (execution, "When an adopted Run reports `STALLED_PRIMARY_CRITERION`"),
     "stall blocks unrelated tasks": (execution, "blocks new tasks not bound to that criterion"),
