@@ -164,8 +164,8 @@ def check_ordinary_milestones(lead_text=agent, policy_text=execution):
         ("lead", lead_text, "Otherwise retain the existing development loop:"),
         ("policy", policy_text, "The following existing loop remains applicable"),
     ):
-        ordinary = text.partition("For owner-selected ordinary reversible scoped work")[2].partition(boundary)[0]
-        event_start = text.lower().find("at existing return/completion/idle events")
+        ordinary = text.partition("For ordinary reversible work within already-authorized scope")[2].partition(boundary)[0]
+        event_start = text.lower().find("at all existing return/completion/idle events")
         event_text = text.lower()[event_start:].split("\n\n", 1)[0] if event_start >= 0 else ""
         cases.append((f"{name}: scoped ordinary route", ordinary, (
             "overrides the legacy ordering and review routing below",
@@ -173,8 +173,9 @@ def check_ordinary_milestones(lead_text=agent, policy_text=execution):
             "ONE final independent adversarial review",
             "existing implementer within owned scope",
             "high-risk approvals and higher review floors",
+            "applicability from existing scope/risk, no fresh approval or owner opt-in",
         ), ("focused checks before Code ready", "two reviews are mandatory for ordinary work",
-            "Ordinary work waives high-risk approvals")))
+            "Ordinary work waives high-risk approvals", "Ordinary work requires fresh owner selection")))
         cases.extend([
             (f"{name}: milestones", text, (
                 "record 2-4 definitive outcome milestones in existing task acceptance or notes",
@@ -182,10 +183,14 @@ def check_ordinary_milestones(lead_text=agent, policy_text=execution):
                 "schema, ledger or", "consequential architecture choices", "real vertical slice when essential",
             ), ("Create a new milestone ledger",)),
             (f"{name}: event-driven clarification", event_text, (
-                "at existing return/completion/idle events", "only when unclear",
+                "at all existing return/completion/idle events", "only when unclear",
+                "execute or dispatch the simplest valid eligible immediate next action",
+                "if none is viable, name the exact hold, owner and input",
                 "exact next action, owner", "input", "finishes the assignment",
                 "never silently append gates",
-            ), ("ask the milestone questions after every event even when known",)),
+            ), ("ask the milestone questions after every event even when known",
+                "Only describe the next action without executing or dispatching it",
+                "Execute the next action only when waiting")),
             (f"{name}: actionable waiting", text.lower(), (
                 "viable authorized action exists", "origin/cause",
                 "smallest authorized correction", "dispatch independent",

@@ -10,8 +10,9 @@ and the user mandate, not invented adoption.
 ## Development loop
 
 For development; explicit owner changes take precedence.
-For owner-selected ordinary reversible scoped work, this path overrides the
-legacy ordering and review routing below: implement, mark Code ready when
+For ordinary reversible work within already-authorized scope, infer
+applicability from existing scope/risk, no fresh approval or owner opt-in.
+This path overrides the legacy ordering and review routing below: implement, mark Code ready when
 written, then run focused checks (one real regression if none), ONE final
 independent adversarial review, affected corrections/verification, authorized
 commit/push/merge, exact readback and matching source closure. Reuse the existing
@@ -41,7 +42,9 @@ minimal result, written implementation, or literal target acceptance.
 No new schema, ledger or approval stage. Challenge consequential architecture
 choices and prove the smallest independent real vertical slice when essential,
 not for every edit. A source-only assignment acquires no deployment or empirical gate.
-At existing return/completion/idle events, ask milestone-specific yes/no questions
+At all existing return/completion/idle events, execute or dispatch the simplest
+valid eligible immediate next action. If none is viable, name the exact hold,
+owner and input. Ask milestone-specific yes/no questions
 only when unclear: code ready, integrated, required focused checks or actual
 target acceptance? Name the exact next action, owner and input, and whether it
 finishes the assignment. Stop at the agreed outcome; never silently append gates.

@@ -253,8 +253,9 @@ no fresh specification, design approval or pre-code review ceremony.
 Challenge consequential architecture choices proportionally and prove the
 smallest independent real vertical slice when essential, not on every edit.
 
-For owner-selected ordinary reversible scoped work, this path overrides the
-legacy ordering and review routing below: implement, mark Code ready when
+For ordinary reversible work within already-authorized scope, infer
+applicability from existing scope/risk, no fresh approval or owner opt-in.
+This path overrides the legacy ordering and review routing below: implement, mark Code ready when
 written, then run focused checks, ONE final independent adversarial review,
 affected corrections/verification, authorized commit/push/merge, exact readback
 and matching source closure. Prefer the existing implementer within owned scope;
@@ -264,7 +265,7 @@ bounded ownership and change it only when actual scope or owner changes.
 Owner-required review counts, high-risk approvals and higher review floors bind.
 All other legacy capabilities and explicitly selected SDD/design/Run contracts
 remain intact. The following existing loop remains applicable outside this
-ordinary owner-selected path.
+ordinary already-authorized path.
 
 1. Select one implementation case at a time unless the owner requested parallel
    implementation. Read its full acceptance and relevant architecture/design
@@ -328,7 +329,9 @@ ordinary owner-selected path.
    deployment. Review routing, deployment stack and destination are task-specific, not universal
    defaults; this loop does not authorize an unrequested deployment.
 
-At existing return/completion/idle events, resolve milestone-specific yes/no
+At all existing return/completion/idle events, execute or dispatch the simplest
+valid eligible immediate next action. If none is viable, name the exact hold,
+owner and input. Resolve milestone-specific yes/no
 questions only when unclear: code ready, integrated, precise focused checks,
 or actual target acceptance required for this assignment? If known, act without
 repeating the question. State the exact next action, owner, input and whether it
