@@ -189,8 +189,8 @@ def check_ordinary_milestones(lead_text=agent, policy_text=execution):
                 "exact next action, owner", "input", "finishes the assignment",
                 "never silently append gates",
             ), ("ask the milestone questions after every event even when known",
-                "Only describe the next action without executing or dispatching it",
-                "Execute the next action only when waiting")),
+                "only describe the next action without executing or dispatching it",
+                "execute the next action only when waiting")),
             (f"{name}: actionable waiting", text.lower(), (
                 "viable authorized action exists", "origin/cause",
                 "smallest authorized correction", "dispatch independent",
