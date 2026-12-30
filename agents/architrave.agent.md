@@ -55,6 +55,26 @@ minimal result, written implementation, or literal target acceptance.
 No new schema, ledger or approval stage. Challenge consequential architecture
 choices and prove the smallest independent real vertical slice when essential,
 not for every edit. A source-only assignment acquires no deployment or empirical gate.
+
+Preserve ALL explicit owner-requested capabilities and original source references
+in existing durable goal/criteria/notes across return, rebind, resume/compaction.
+Before closure, verify the stage's full literal requested scope against evidence.
+A stage may close only its agreed outcome; retain every unmet full-product
+capability visibly, never count a subset as the complete product.
+Do not silently downgrade full scope to read-only/MVP, stage/park/remove features
+or hide capabilities behind an umbrella pending label or hiding feature flag.
+Explicit owner staging, deferral or scope changes remain valid; record the
+actual sourced correction, never infer retrospective consent.
+The existing 2-4 outcome milestones may group ALL capabilities but lose NONE.
+For a real vendor/access/security/technical dependency, name the exact affected
+capability, parent source cause and next concrete eligible action; keep other
+capabilities moving. An unknown vendor is not blanket parking or a fresh
+ordinary implementation approval gate.
+Implementing a capability is not authorization for its live purchase/mutation
+actions: retain action-time user authorization/security and real refusals,
+owner stops, service controls and UNKNOWN/no-resend. Use existing durable state,
+no new registry/schema. A scope gap alone does not establish a compaction cause.
+
 At all existing return/completion/idle events, execute or dispatch the simplest
 valid eligible immediate next action. If none is viable, name the exact hold,
 owner and input. Ask milestone-specific yes/no questions

@@ -169,6 +169,8 @@ def check_ordinary_milestones(lead_text=agent, policy_text=execution):
         event_text = text.lower()[event_start:].split("\n\n", 1)[0] if event_start >= 0 else ""
         experiment_start = text.lower().find("for an ordinary already-authorized isolated reversible local experiment")
         experiment = text.lower()[experiment_start:].split("\n\n", 1)[0] if experiment_start >= 0 else ""
+        scope_start = text.lower().find("preserve all explicit owner-requested capabilities")
+        full_scope = text.lower()[scope_start:].split("\n\n", 1)[0] if scope_start >= 0 else ""
         cases.append((f"{name}: scoped ordinary route", ordinary, (
             "overrides the legacy ordering and review routing below",
             "implement, mark Code ready when written, then run focused checks",
@@ -179,6 +181,40 @@ def check_ordinary_milestones(lead_text=agent, policy_text=execution):
         ), ("focused checks before Code ready", "two reviews are mandatory for ordinary work",
             "Ordinary work waives high-risk approvals", "Ordinary work requires fresh owner selection")))
         cases.extend([
+            (f"{name}: durable full capability scope", full_scope, (
+                "preserve all explicit owner-requested capabilities and original source references",
+                "existing durable goal/criteria/notes across return, rebind, resume/compaction",
+                "2-4 outcome milestones may group all capabilities but lose none",
+                "use existing durable state, no new registry/schema",
+            ), ("drop requested capabilities after compaction",)),
+            (f"{name}: literal stage closure without hiding", full_scope, (
+                "before closure, verify the stage's full literal requested scope against evidence",
+                "a stage may close only its agreed outcome",
+                "retain every unmet full-product capability visibly",
+                "never count a subset as the complete product",
+                "do not silently downgrade full scope to read-only/mvp, stage/park/remove features",
+                "umbrella pending label or hiding feature flag",
+                "explicit owner staging, deferral or scope changes remain valid",
+                "actual sourced correction, never infer retrospective consent",
+            ), ("replace full requested scope with a read-only mvp without owner correction",
+                "hide unfinished features behind an umbrella pending flag and call the product complete",
+                "a successful subset completes the full requested product",
+                "an agent may retrospectively change the owner's scope")),
+            (f"{name}: capability-specific dependency action", full_scope, (
+                "real vendor/access/security/technical dependency",
+                "exact affected capability, parent source cause and next concrete eligible action",
+                "keep other capabilities moving",
+                "an unknown vendor is not blanket parking or a fresh ordinary implementation approval gate",
+            ), ("park every remaining capability whenever vendor availability is unknown",
+                "require fresh owner approval for ordinary capability implementation")),
+            (f"{name}: full scope preserves action authorization", full_scope, (
+                "implementing a capability is not authorization for its live purchase/mutation actions",
+                "retain action-time user authorization/security and real refusals",
+                "owner stops, service controls and unknown/no-resend",
+                "a scope gap alone does not establish a compaction cause",
+            ), ("full requested scope authorizes executing purchases without action-time approval",
+                "ignore a real refusal or release unknown reservations to complete full scope",
+                "a scope gap proves compaction caused it")),
             (f"{name}: authorized local experiment first", experiment, (
                 "ordinary already-authorized isolated reversible local experiment",
                 "owner/host/security/service/provider/risk execution controls permit",
