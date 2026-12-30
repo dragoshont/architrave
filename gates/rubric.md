@@ -55,11 +55,11 @@ owner-accepted intent. Record contradictions with their sources and affected
 criteria. Where intent is clear, route the mismatch as a finding; seek an owner
 decision only when unresolved intent would change the outcome. Hold only the
 affected criterion; missing required evidence leaves it unverified.
-Apply **Specifications** in `knowledge/execution-policy.md` in both directions:
-every distinct owner outcome is covered and every active row is justified by
-the request. Missing outcomes, invented scope and acceptance satisfiable through
-agent steps/tests/artifact counts while the intended behavior is absent are
-Major findings; accepting such a substitute as delivered is a Blocker.
+Apply **Goals and observable criteria** in `knowledge/execution-policy.md` in
+both directions: every distinct owner outcome is covered and every active row
+is justified by the request. Missing outcomes, invented scope and acceptance
+satisfiable through agent steps/tests/artifact counts while the intended behavior
+is absent are Major findings; accepting such a substitute as delivered is a Blocker.
 Grade prerequisites against the affected criterion, not blanket completion
 holds. Do not demand another planning file or use a keyword/word-count score
 as proof of specification quality.
