@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "harness"))
 
 from architrave_runtime import RunStore, RuntimeFailure, missing_gate_requirements
+from legibility import LegibilityRunner
 from worker_adapters import workspace_fingerprint
 
 _fixture_add_task = RunStore.add_task
@@ -110,6 +111,7 @@ class LongBuildRuntimeTests(unittest.TestCase):
         *,
         task_id: str | None = None,
         producer: str = "deterministic",
+        mutation_receipt: dict | None = None,
     ) -> str:
         path = self.store.run_dir(run_id) / "evidence" / f"{artifact_id}.json"
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -132,18 +134,8 @@ class LongBuildRuntimeTests(unittest.TestCase):
                 ],
             }
         elif producer == "mutation":
-            payload = {
-                "taskId": task_id,
-                "operation": "deploy",
-                "target": "sandbox:fixture",
-                "expected": {"version": "fixture-2026.08.13", "digest": "sha256:fixture-2026.08.13"},
-                "result": {"status": "pass", "mismatches": [], "apply": {"status": "pass"}},
-                "verification": {
-                    "health": {"status": "pass"},
-                    "version": {"stdout": "fixture-2026.08.13"},
-                    "digest": {"stdout": "sha256:fixture-2026.08.13"},
-                },
-            }
+            self.assertIsNotNone(mutation_receipt)
+            payload = mutation_receipt
         elif producer == "semantic-judge":
             payload = {
                 "verdict": "PASS",
@@ -295,9 +287,30 @@ class LongBuildRuntimeTests(unittest.TestCase):
             if task["id"] in {"backend", "web"}
         }
 
-        self.store.start_task(run_id, "deployment", worker_id="worker-deploy")
+        live = self.store.start_task(run_id, "deployment", worker_id="worker-deploy")
+        lease = next(task["lease"] for task in live["tasks"] if task["id"] == "deployment")
+        run_dir = self.store.run_dir(run_id)
+        run_files = [run_dir / name for name in ("run.json", "events.jsonl", "recovery.json")]
+        before_resume = [path.read_bytes() for path in run_files]
+        with self.assertRaises(RuntimeFailure) as pending:
+            self.store.resume(run_id)
+        self.assertEqual("LIVE_WORKER_PENDING", pending.exception.code)
+        self.assertEqual({"taskId": "deployment", "attemptId": "worker-deploy",
+                          "leaseExpiresAt": lease["expiresAt"]}, pending.exception.details)
+        self.assertEqual(before_resume, [path.read_bytes() for path in run_files])
+
+        runner = LegibilityRunner(self.repo, run_id)
+        recipe = runner.runtime["deployment"]
+        expected = json.loads((self.repo / "deploy" / "release.json").read_text(encoding="utf-8"))
+        self.store.prepare_side_effect(run_id, "deployment", operation="deploy", target=recipe["target"])
+        apply = runner.recipe("deployment.apply", recipe["apply"], required=True)
+        self.assertEqual("pass", apply["status"], apply)
+        # The command exited, but its effect is uncertain until the target is observed.
+        self.store.finish_worker(run_id, "deployment", worker_id="worker-deploy", status="FINISHED")
         recovered = self.store.resume(run_id)
         deployment = next(task for task in recovered["tasks"] if task["id"] == "deployment")
+        worker = next(worker for worker in recovered["workers"] if worker["id"] == "worker-deploy")
+        self.assertEqual(("FINISHED", None, 1), (worker["status"], deployment["lease"], deployment["attempts"]))
         self.assertEqual("UNCERTAIN", deployment["sideEffect"]["state"])
         self.assertEqual("WAITING_RESOURCE", deployment["status"])
         self.assertEqual(
@@ -308,7 +321,23 @@ class LongBuildRuntimeTests(unittest.TestCase):
                 if task["id"] in {"backend", "web"}
             },
         )
-        deployment_receipt = self.evidence(run_id, "deployment-receipt", task_id="deployment", producer="mutation")
+        observed = runner.observe_deployment()
+        self.assertEqual("pass", observed["status"], observed)
+        results = {result["name"]: result for result in observed["results"]}
+        verification = {name: results[f"deployment.{name}"] for name in ("health", "version", "digest")}
+        self.assertEqual(expected["releaseId"], verification["version"]["stdout"].strip())
+        self.assertEqual(expected["digest"], verification["digest"]["stdout"].strip())
+        deployment_receipt = self.evidence(
+            run_id, "deployment-receipt", task_id="deployment", producer="mutation",
+            mutation_receipt={
+                "taskId": "deployment",
+                "operation": "deploy",
+                "target": recipe["target"],
+                "expected": {"version": expected["releaseId"], "digest": expected["digest"]},
+                "result": {"status": "pass", "mismatches": [], "apply": apply},
+                "verification": verification,
+            },
+        )
         self.store.reconcile_side_effect(
             run_id,
             "deployment",
