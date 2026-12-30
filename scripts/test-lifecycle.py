@@ -1442,8 +1442,8 @@ StateStore(sys.argv[2]).apply(dict(project_id='project', command_id='crash', exp
         self.claim()
         self.result()
         self.observation("completed")
-        self.evidence()
-        self.evidence("second-proof", "second")
+        self.checked_proof("proof", "attempt")
+        self.checked_proof("second-proof", "attempt", cid="second")
         self.command("record_progress", dict(task_id="local", progress="Code ready"))
         before = self.store.read()
         self.source("rename-direction")
@@ -1458,11 +1458,16 @@ StateStore(sys.argv[2]).apply(dict(project_id='project', command_id='crash', exp
         self.assertEqual(view["tasks"][0]["readiness"], "current")
         self.assertTrue(all(c["evidence"][0]["applicability"] == "current" for c in view["tasks"][0]["acceptance"]))
         self.assertEqual(view["attempts"][0]["applicability"], "current")
-        self.assertEqual(view["next_action"]["kind"], "review")
+        self.assertEqual(view["next_action"], {"kind": "integrate", "task_id": "local"})
         self.operation(action="integrate")
         self.observe_operation("succeeded")
         self.command("integrate_candidate", dict(attempt_id="attempt", operation_id="integration",
                                                   checks=["proof", "second-proof"]))
+        view = snapshot(self.store.read(), now=NOW, task_ids=["local"])
+        self.assertTrue(view["attempts"][0]["integrated"])
+        self.assertEqual({c["id"]: c["qualification"]["status"] for c in view["tasks"][0]["acceptance"]},
+                         {"criterion-local": "pass", "second": "pass"})
+        self.assertEqual(view["next_action"]["kind"], "review")
 
     def test_legacy_code_ready_without_binding_is_explicitly_unavailable(self):
         self.request()
