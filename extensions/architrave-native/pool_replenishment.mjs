@@ -151,9 +151,12 @@ export function createPoolReplenishment({ binding, taskIds, inspect, dispatch, r
         typeof outcome.ownerSessionId === "string" && outcome.ownerSessionId;
       const refused = outcome?.status === "refused" && outcome.claimMade === false &&
         typeof outcome.error?.code === "string" && outcome.error.code;
-      const error = outcome?.error || (outcome?.observationError ?
+      const observationError = outcome?.observationError ?
         { code: "APP_REQUEST_OBSERVATION_UNKNOWN", message: "App request observation is unavailable",
-          details: outcome.observationError } :
+          details: outcome.observationError } : undefined;
+      fail(observationError ? { ...observationError,
+        attemptId: outcome?.attemptId, taskId: packet.taskId } : undefined);
+      const error = outcome?.error || observationError || (
         outcome?.requestMade ? appQueueError(outcome.nativeQueueReceipt) : undefined);
       fail(error ? { ...error, attemptId: outcome?.attemptId, taskId: packet.taskId } : undefined);
       if (!requested && !refused && !error) stopped ||= {

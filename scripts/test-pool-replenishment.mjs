@@ -48,6 +48,8 @@ async function joinedRpcCase(appOnly = false, stopBeforeQueue = false, correctio
   let disarmForProbe, probeDisarmed = false, peerReadPending = false, peerReleased = false;
   const releasePeer = defer();
   const delayedQueue = correction?.startsWith("queue-delayed-");
+  const rejectedObservation = correction === "queue-delayed-observation";
+  const unknownTransport = correction === "queue-delayed-transport" || rejectedObservation;
   const secondPreRequest = defer(), releasePreRequest = defer(), releaseObservation = defer();
   let observationPending = false;
   const timeline = [];
@@ -387,7 +389,7 @@ st.apply({'project_id':state['project_id'],'expected_revision':state['revision']
             if (args.session_id === "app-owner-t2") {
               await secondPreRequest.promise;
               timeline.push("A-queue-failure-returned");
-              if (correction === "queue-delayed-transport") throw new Error("Existing native queue transport failed");
+              if (unknownTransport) throw new Error("Existing native queue transport failed");
               return { resultType: "denied", textResultForLlm: "", error: "Operation denied or failed" };
             }
           } else if (correction?.startsWith("queue-")) {
@@ -473,7 +475,9 @@ st.apply({'project_id':state['project_id'],'expected_revision':state['revision']
             if (input.action === "app-observe-request" && input.ownerSessionId === "app-owner-t2") {
               observationPending = true;
               timeline.push("A-observation-pending");
-              void releaseObservation.promise.then(() => write(chunk, ...options));
+              if (rejectedObservation) input.ownerSessionId = "foreign-observation-owner";
+              void releaseObservation.promise.then(() =>
+                write(rejectedObservation ? JSON.stringify(input) + "\n" : chunk, ...options));
               return true;
             }
             return write(chunk, ...options);
@@ -985,11 +989,11 @@ st.apply({'project_id':s['project_id'],'expected_revision':s['revision'],'comman
           return { correction, requests: 0, claims: 1, unknownReservationRetained: true };
         }
         if (delayedQueue) {
-          const quarantined = correction === "queue-delayed-transport";
+          const quarantined = unknownTransport && !rejectedObservation;
           await observe(async () => observationPending);
           assert.equal(canonical().attempts.length, 2, "both packets already claimed");
           releasePreRequest.resolve();
-          if (!quarantined) await observe(async () =>
+          if (!unknownTransport) await observe(async () =>
             (await call("status")).outcomes.some(row => row.taskId === "t3"));
           const pending = await call("status"), requestsBeforeObservation = messages.length;
           releaseObservation.resolve();
@@ -1003,20 +1007,25 @@ st.apply({'project_id':s['project_id'],'expected_revision':s['revision'],'comman
           assert.equal(requestsBeforeObservation, 1,
             "pending canonical observation retains the existing shared claim lock");
           assert.equal(messages.length, quarantined ? 2 : 1);
-          assert.equal(Boolean(pending.error), !quarantined, "shared failure fence is already visible");
+          assert.equal(Boolean(pending.error), !unknownTransport, "shared failure fence is already visible");
+          assert.equal(Boolean(state.error), !quarantined, "failed observation must stop the waiting peer");
           assert.equal(state.unconfirmedTaskIds.length, 2);
           assert.equal(canonical().attempts.length, 2);
           const first = state.outcomes.find(row => row.taskId === "t2").outcome;
           const second = state.outcomes.find(row => row.taskId === "t3").outcome;
           assert.equal(first.disposition, "unknown"); assert.equal(first.requestMade, true);
           assert.equal(second.disposition, "unknown"); assert.equal(second.requestMade, quarantined);
-          if (correction === "queue-delayed-transport") {
+          if (unknownTransport) {
             const transport = first.nativeQueueReceipt.transportError;
             assert.equal(transport.code, "APP_TOOL_EXECUTION_FAILED");
             assert.equal(transport.route.method, "session.rpc.tools.execute");
             assert.equal(transport.route.requestedName, "send_session_message");
             assert.equal(transport.route.toolExecution, "unknown");
             assert.equal(transport.route.cause.messageSha256, sha("Existing native queue transport failed"));
+            if (rejectedObservation) {
+              assert.equal(first.observationError.code, "APP_REQUEST_OWNER_CHANGED");
+              assert.equal(state.error.code, "APP_REQUEST_OBSERVATION_UNKNOWN");
+            }
           } else assert.equal(first.nativeQueueReceipt.error, "Operation denied or failed");
           assert.equal((await call("status")).unconfirmedTaskIds.length, 2);
           return finding;
@@ -1795,7 +1804,7 @@ async function taskLocalUnknownControls() {
   const controls = [];
   for (const variant of ["issued", "recovered", "unscoped", "wrong-attempt", "missing-attempt", "missing-inputs",
     "missing-owner", "not-requested", "wrong-caller", "wrong-tool", "wrong-method", "missing-route",
-    "observation-unknown", "permission-message", "global",
+    "observation-unknown", "combined-observation", "permission-message", "global",
     429, 403, "QUOTA_EXCEEDED", "RATE_LIMITED", "RESOURCE_EXHAUSTED", "PERMISSION_DENIED",
     "DENIED", "GLOBAL_STOP", "UNCLASSIFIED_SHARED_FAILURE"]) {
     const nativeQueueReceipt = receipt();
@@ -1841,7 +1850,9 @@ async function taskLocalUnknownControls() {
           if (variant === "global") error = { code: "GLOBAL_STOP" };
           pool.fail({ ...error, taskId: variant === "unscoped" ? undefined : packet.taskId,
             attemptId: variant === "wrong-attempt" ? "foreign" : packet.attemptId });
-          return { ...outcome, status: "failed", disposition: "unknown", error };
+          return { ...outcome, status: "failed", disposition: "unknown", error,
+            ...(variant === "combined-observation" ? { observationError: {
+              code: "APP_REQUEST_OWNER_CHANGED", message: "Separate canonical observation rejected" } } : {}) };
         }
         return { ...outcome, status: "requested", disposition: "unknown" };
       },
@@ -1953,7 +1964,8 @@ if (process.argv.includes("--consumer-corrections")) {
       "owned-output-canvas-action", "owned-output-canvas-input", "owned-output-canvas-provider",
       "owned-output-canvas-kind", "owned-output-session-changed-args"] : []),
     ...(selected === "delayed-queue" ?
-      ["queue-delayed-denied", "queue-delayed-transport", "queue-success", "queue-local"] : []),
+      ["queue-delayed-denied", "queue-delayed-transport", "queue-delayed-observation",
+        "queue-success", "queue-local"] : []),
     ...(selected === "agent-root-positive" ? ["agent-root-positive"] : []),
     ...(selected === "agent-root-source-changed" ? ["agent-root-source-changed"] : []),
     ...(selected === "agent-root" ? ["agent-root-positive", "agent-root-missing", "agent-root-foreign",

@@ -1719,17 +1719,23 @@ async function appDispatch(args, invocation, packet, scope, claim, armed, fail) 
   }
   if (queueError) fail({ ...queueError, attemptId, taskId: packet.taskId });
   const observedAt = new Date().toISOString();
-  let observation;
-  try {
-    observation = await claim(() => appState(args, invocation, "app-observe-request", {
-      appRoot: { clientId: scope.rootClientId, runtimeOwner: scope.owner }, projectId: scope.projectId,
-      attemptId, ownerSessionId: packet.ownerSessionId, receipt, observedAt,
-      commandId: `request-${attemptId}`, nativeToolCallId,
-    }));
-  } catch (error) {
-    observation = { status: "failed", error: { code: "APP_REQUEST_OBSERVATION_UNKNOWN",
-      message: String(error.message ?? error) } };
-  }
+  const observation = await claim(async () => {
+    let observed;
+    try {
+      observed = await appState(args, invocation, "app-observe-request", {
+        appRoot: { clientId: scope.rootClientId, runtimeOwner: scope.owner }, projectId: scope.projectId,
+        attemptId, ownerSessionId: packet.ownerSessionId, receipt, observedAt,
+        commandId: `request-${attemptId}`, nativeToolCallId,
+      });
+    } catch (error) {
+      observed = { status: "failed", error: { code: "APP_REQUEST_OBSERVATION_UNKNOWN",
+        message: String(error.message ?? error) } };
+    }
+    if (observed.status !== "ok") fail({ code: "APP_REQUEST_OBSERVATION_UNKNOWN",
+      message: "Native queue receipt could not be retained", details: observed.error,
+      attemptId, taskId: packet.taskId });
+    return observed;
+  });
   const requestError = queueError || (observation.status !== "ok" ? {
     code: "APP_REQUEST_OBSERVATION_UNKNOWN", message: "Native queue receipt could not be retained",
     details: observation.error,
