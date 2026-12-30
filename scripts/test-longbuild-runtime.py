@@ -16,7 +16,8 @@ sys.path.insert(0, str(ROOT / "harness"))
 
 from architrave_runtime import RunStore, RuntimeFailure, missing_gate_requirements
 from legibility import LegibilityRunner
-from worker_adapters import workspace_fingerprint
+from worker_adapters import execute_work_packet, workspace_fingerprint
+from workspaces import WorkspaceManager
 
 _fixture_add_task = RunStore.add_task
 RunStore.add_task = lambda self, run_id, task, actor="coordinator": _fixture_add_task(
@@ -84,10 +85,13 @@ class LongBuildRuntimeTests(unittest.TestCase):
         criteria: list[str] | None = None,
         risk: str = "R2",
         side_effect: dict[str, str] | None = None,
+        execution: list[str] | None = None,
     ) -> None:
         self.store.add_task(
             run_id,
             {
+                **({"workPacket": {"execution": {"command": execution, "cwd": None, "environment": []}}}
+                   if execution else {}),
                 "id": task_id,
                 "title": task_id,
                 "objective": f"Complete the {task_id} LongBuild slice.",
@@ -247,6 +251,8 @@ class LongBuildRuntimeTests(unittest.TestCase):
             risk="R3",
             criteria=["DEPLOY-001"],
             side_effect={"operation": "deploy", "target": "sandbox:fixture"},
+            # The shell worker runs the fixture's configured deployment apply against the fixture target.
+            execution=[sys.executable, str(self.repo / "scripts" / "deployment_apply.py")],
         )
         self.add_task(
             run_id,
@@ -287,6 +293,7 @@ class LongBuildRuntimeTests(unittest.TestCase):
             if task["id"] in {"backend", "web"}
         }
 
+        WorkspaceManager(self.repo).create(run_id, "deployment")
         live = self.store.start_task(run_id, "deployment", worker_id="worker-deploy")
         lease = next(task["lease"] for task in live["tasks"] if task["id"] == "deployment")
         run_dir = self.store.run_dir(run_id)
@@ -303,10 +310,17 @@ class LongBuildRuntimeTests(unittest.TestCase):
         recipe = runner.runtime["deployment"]
         expected = json.loads((self.repo / "deploy" / "release.json").read_text(encoding="utf-8"))
         self.store.prepare_side_effect(run_id, "deployment", operation="deploy", target=recipe["target"])
-        apply = runner.recipe("deployment.apply", recipe["apply"], required=True)
-        self.assertEqual("pass", apply["status"], apply)
-        # The command exited, but its effect is uncertain until the target is observed.
-        self.store.finish_worker(run_id, "deployment", worker_id="worker-deploy", status="FINISHED")
+        # The real shell adapter owns the worker process and records its observed terminal result.
+        apply = execute_work_packet(self.store, run_id, "deployment", "worker-deploy")
+        self.assertEqual(("candidate", 0, []), (apply["status"], apply["exitCode"], apply["errors"]), apply)
+        self.assertIn("sandbox deployment applied", apply["stdout"])
+        finished = [event for event in self.store.events(run_id)
+                    if event["type"] == "worker.finished" and event.get("taskId") == "deployment"]
+        self.assertEqual(1, len(finished), finished)
+        adapter_result = next(item for item in self.store.load(run_id)["artifacts"]
+                              if item["path"] == apply["artifacts"][0])
+        self.assertEqual(["artifact:" + adapter_result["id"]], finished[0]["evidenceRefs"])
+        # The process exited, but its effect stays uncertain until the target is observed.
         recovered = self.store.resume(run_id)
         deployment = next(task for task in recovered["tasks"] if task["id"] == "deployment")
         worker = next(worker for worker in recovered["workers"] if worker["id"] == "worker-deploy")
@@ -334,7 +348,10 @@ class LongBuildRuntimeTests(unittest.TestCase):
                 "operation": "deploy",
                 "target": recipe["target"],
                 "expected": {"version": expected["releaseId"], "digest": expected["digest"]},
-                "result": {"status": "pass", "mismatches": [], "apply": apply},
+                "result": {"status": "pass", "mismatches": [], "apply": {
+                    "status": "pass" if apply["exitCode"] == 0 and apply["status"] == "candidate" else "fail",
+                    "worker": "worker-deploy", "exitCode": apply["exitCode"],
+                    "stdout": apply["stdout"], "artifacts": apply["artifacts"]}},
                 "verification": verification,
             },
         )
