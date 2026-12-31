@@ -182,7 +182,7 @@ Score each **Pass / Concern / Fail** with a severity and cite evidence (a spec l
 9. **Security (OWASP) & policy** — no private/undocumented APIs, scraping, hidden/background behavior, or unauthorized network actions beyond the repo's stated policy; secrets only in the repo's ignored secret store, **never in code/logs**; input validated at boundaries.
 10. **Accessibility** — screen‑reader labels/order (VoiceOver / Narrator / AT), full keyboard reachability, no color‑only meaning, reduced‑motion respected, contrast + hit‑target minimums **per the platform pack**.
 11. **Design↔code reconciliation** — `gates/gate_runner.py reconcile` clean: generated‑from‑tokens output matches committed code; any design‑value change went through `config.tokens` first.
-12. **Tests** — the repo's test pattern (`config.test`); cover the new logic **plus ≥ 1 adversarial/edge case** and capability honesty; deterministic and green.
+12. **Tests** — the repo's test pattern (`config.test`); cover new logic, relevant adversarial and edge cases, and capability honesty; deterministic and green.
 13. **Verification & ground truth** — `gates/gate_runner.py checks` green; for UI, a screenshot (`config.screenshot`) matches the Storybook reference; sibling‑instance consistency sweep done.
     Preserve original visual-reference identity/digest and grade actual intended
     rendered width and component coverage separately from prose completeness.

@@ -41,8 +41,12 @@ def bootstrap_context() -> str:
             "stops and permissions; never retry denied reads or duplicate uncertain effects. "
             "Do not introduce gates, mandatory checks, timeouts, hash requirements or limits unless explicitly "
             "required by the design or a genuine underlying technical/security requirement. "
-            "Keep required safety checks before risky actions. Exercise the earliest safe real producer and "
-            "consumer before test scaffolding or broad suites; do not wait on optional metadata. "
+            "Trace constraints to explicit design or a documented technical, security, protocol or correctness need. "
+            "Record emerging needs as a justified design amendment explaining the risk; no silent gate, no new approval ritual. "
+            "No invented read-only/MVP scope or arbitrary count, size, time or format prerequisites; "
+            "never require an operation's output to start it. Skip optional state, board and config reads. "
+            "Keep required safety checks before risky actions. Exercise the earliest safe supported producer through its actual "
+            "consumer before test scaffolding or broad suites; use focused tests, then targeted regression or full acceptance as required. "
             "For selected work use architrave_cli.py state --repo <target> context; if inaccessible report lifecycle unavailable. "
             "Continue independent authorized work; report exact remaining scope and next executable action.")
 

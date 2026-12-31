@@ -568,6 +568,8 @@ class SessionGuardTests(unittest.TestCase):
         fallback = subprocess.run(result.args, cwd=self.home, input="{}", text=True, capture_output=True, check=True)
         for rule in ("owner scope", "UNKNOWN is not permission", "Respect refusals", "lifecycle unavailable",
                      "Do not introduce gates, mandatory checks", "required safety checks before risky actions",
+                     "justified design amendment", "no new approval ritual",
+                     "never require an operation's output to start it", "No invented read-only/MVP scope",
                      "consumer before test scaffolding or broad suites",
                      "Continue independent authorized work"):
             self.assertIn(rule, json.loads(fallback.stdout)["additionalContext"])

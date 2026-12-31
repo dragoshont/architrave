@@ -158,6 +158,9 @@ def check_producer_continuation():
                         "verify the target and authority before a destructive write"),
             ("Try the destructive write first", "Require the broad suite before a safe read")),
     }
+    for route, text in (("backend pack", backend), ("rubric", rubric)):
+        cases[f"{route}: edge coverage follows behavior, not a quota"] = (
+            text, ("relevant adversarial and edge cases",), ("≥ 1 adversarial/edge case",))
     for route, text in (("startup", startup), ("lead", agent), ("worker", common),
                         ("adoption", stanza), ("backend", implementer)):
         cases[f"{route}: invented restrictions versus required guards"] = (

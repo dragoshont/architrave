@@ -102,7 +102,7 @@ meaning rather than making transport shapes the business model.
 - **Reference parity before hardening.** When replacing or porting a known-working implementation (for example an upstream login webview), record the reference and make a parity test on the real flow the first gate; harden only after parity passes.
 - **Capability matrices for integrations.** For service/source adapters, make capabilities explicit (auth scopes, quotas, native vs embedded playback/control, downloads/offline, sharing/casting, cache, account tier, revocation path). UI and API contracts must expose unsupported/limited states honestly instead of hiding them behind generic success or empty responses.
 - **Official APIs and policy.** Stay inside official documented APIs, platform policies, and repo ADRs. Do not use scraped/undocumented service endpoints, private platform APIs, hidden/background playback, unauthorized downloads, or token storage outside the repo's approved secret store.
-- **Tests** cover the new logic + ≥ 1 adversarial/edge case + capability honesty, in the repo's existing test pattern (`config.backend.test`).
+- **Tests** cover new logic, relevant adversarial and edge cases, and capability honesty in the repo's existing test pattern (`config.backend.test`).
 
 ### Native / unified app backends
 Some apps have no separate service process: SwiftUI, AppKit, MAUI, or desktop apps may keep OAuth, source adapters, playback routing, local stores, and sync engines inside the app target. Treat those as a backend lane when `config.backend.stack` is `swift-services` or similar:
