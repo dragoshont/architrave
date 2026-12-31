@@ -627,12 +627,12 @@ class SessionGuardTests(unittest.TestCase):
             result = self.invoke("session-start", payload)
             self.assertEqual({"additionalContext"}, set(result))
             context = result["additionalContext"]
-            self.assertLessEqual(len(context.split()), 140)
             self.assertNotIn(str(ROOT), context)
             skill = (ROOT / "skills/architrave/SKILL.md").read_text()
             marker, core = context.split(" ", 1)
             self.assertEqual("Architrave@" + json.loads((ROOT / "plugin.json").read_text())["version"], marker)
-            self.assertIn(core, " ".join(skill.split()))
+            startup = skill.partition("## Startup\n")[2].partition("\n## ")[0]
+            self.assertEqual(core, " ".join(startup.split()))
             for rule in ("invoke architrave", "full scope", "shortest real executable action",
                          "implement", "focused real checks", "owner/risk", "no replacement gate",
                          "report lifecycle unavailable", "continue authorized work", "next executable action"):
@@ -655,6 +655,23 @@ class SessionGuardTests(unittest.TestCase):
             self.assertIn("outcome/next-packet or exact holds", context)
             self.assertIn("Half-hour check-in=safety net", context)
             self.assertIn("Challenge invented dependencies/idle gaps", context)
+            for rule in (
+                "earliest authorized benign request through the intended producer and actual consumer",
+                "missing handoff is owned work, not a new gate",
+                "After repair, recheck that same path when permitted",
+                "retain typed failures and reconcile UNKNOWN, never replay",
+                "source-only work needs no provider check",
+                "producer/source, responsible owner, affected outcome and shortest permitted next action",
+                "check prerequisite authority/circularity through permitted discovery",
+                "Use the ordinary application entry first; only if missing or broken",
+                "make the smallest authorized SDK request, then recheck that entry",
+                "Never bypass a denied objective",
+                "Continue eligible work without reminder-only handbacks",
+                "while the host permits execution",
+                "integrate disjoint owners",
+                "inputs, cross-impact or required qualification change",
+            ):
+                self.assertIn(rule, core)
             self.assertNotIn("PRIVATE_PROMPT_MUST_NOT_BE_ECHOED", context)
         self.assertEqual([], list(self.home.iterdir()))
 

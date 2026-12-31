@@ -103,9 +103,9 @@ their unchanged nine/fifteen-case arms for this new 25-case scenario.
 The Copilot plugin's `plugin.json` references root `hooks.json`. Its command
 registrations run `gates/session_guard.py` on `sessionStart`, matched
 `postToolUse` and `postToolUseFailure`. No `task_complete` matcher is registered.
-`sessionStart` returns only `additionalContext` (at most 140 words), reading
-the Startup section of the bundled native skill relative to the hook, not
-from the project. No lead or lifecycle file is needed for injection. It does
+`sessionStart` returns only `additionalContext`: a version marker followed by
+the whole whitespace-normalized Startup section of the bundled native skill,
+read relative to the hook, not from the project. No lead or lifecycle file is needed for injection. It does
 not submit a prompt, start a board, change permissions or write state.
 The skill carries the lead's portable steering section directly. Loading it
 does not require a second read of a file outside the workspace. Detailed

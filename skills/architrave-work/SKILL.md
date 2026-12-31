@@ -46,8 +46,19 @@ skill's reported directory (`../..`), not repository cwd or guessed caches.
 - Follow the repository's conventions and existing implementation. Missing
   adoption does not prevent ordinary scoped work; do not create config, gates
   or canonical Runs to compensate.
-- Continue authorized work past intermediate status. Research a narrow unknown
-  when it changes the next action; return a real blocker after reasonable
+- Carry the original outcome and actual producer-to-consumer handoff with existing
+  source/client/session/epoch and permission references where applicable.
+  Each dependency or hold names its producer, responsible owner, affected outcome
+  and shortest permitted next action. Return the exact typed failure or result,
+  candidate and inputs; distinguish source tests, protocol registration, provider
+  outcome and full acceptance. After correction, recheck that same intended consumer
+  when authorized; a changed or UNKNOWN attempt is not permission to replay.
+  Route misowned handoffs to the existing owner and continue independent work.
+  Integrate returned disjoint work through the parent; module handback and composition
+  are not the original customer outcome. Source must precede its content pin;
+  preserve required qualification without a broad-suite/phase ritual for every small change.
+  Continue authorized work past intermediate status; research a narrow unknown
+  only when it changes the next action; return a real blocker after reasonable
   supported alternatives, not a routine phase-approval request.
 - Apply execution policy's **Active-solving sequence** within the assignment:
   report the evidence-backed delta, exact next operation/why and whether it closes
@@ -104,6 +115,9 @@ skill's reported directory (`../..`), not repository cwd or guessed caches.
   Check existing grants and the actual scope of any pause; do not turn an old
   error or a stop on other work into a new approval request. A current denial
   still blocks its operation.
+  Do not invent prerequisite evidence or require the pending action's result to admit it.
+  Trace a circular prerequisite to its actual producer and permitted discovery;
+  missing evidence never authorizes a calibration effect.
 - Unknown/unrun is not blocked. Return missing implementation, ready qualification,
   running, integration/review pending and verified result separately. Use only the
   assigned required oracle; a legacy/unfinalized check needs its unfinished check
@@ -152,6 +166,9 @@ real entry. Then exercise the integration through that entry. Verify provider
 identity, request and result from actual evidence.
 A direct SDK success is not application acceptance. Continue independent work
 and verification in parallel through full delivery, not an MVP stage.
+Never use an SDK fallback to bypass a denied objective; source-only work needs no
+provider check. Preserve historical positives on their original candidate and
+criterion, checking current applicability before reuse.
 
 For a multi-case assignment, follow the parent's development loop one case at
 a time: acceptance/design, implementation, focused checks, then an authorized

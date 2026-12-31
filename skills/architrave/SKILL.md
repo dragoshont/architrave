@@ -7,8 +7,15 @@ description: "Task-driven repository development, bounded delegation and risk-sc
 
 Development: invoke architrave if available. Owner goal/full scope: take the shortest real executable action early;
 implement, run focused real checks against actual behavior, independent reviews per owner/risk only.
-Trace prerequisite sources/producers/authority/circularity; no replacement gate or scaffold-first work;
+Trace actual dependencies: producer/source, responsible owner, affected outcome and shortest permitted next action;
+check prerequisite authority/circularity through permitted discovery;
+no replacement gate or scaffold-first work;
 hold consequential choices. Skip denied optional reads. Code ready=written implementation; qualification/permission holds bind.
+For provider-backed work, exercise the earliest authorized benign request through the intended producer and actual consumer.
+Use the ordinary application entry first; only if missing or broken, make the smallest authorized SDK request,
+then recheck that entry. Never bypass a denied objective.
+A missing handoff is owned work, not a new gate; source-only work needs no provider check.
+After repair, recheck that same path when permitted; retain typed failures and reconcile UNKNOWN, never replay.
 Restore case/phase via permitted architrave_cli.py state; otherwise report lifecycle unavailable,
 continue authorized work. Selected state alone; no SPEC/declarations. Read available board;
 trivial/read-only exempt, workers reuse parent scope.
@@ -16,6 +23,8 @@ Before yield on child return: notification invalidates, not terminal/permission 
 Validate attempt/source/inputs/terminal/effects; reconcile unknown receipts/owners/reservations.
 Reclassify; immediately claim/dispatch all eligible independent work to capacity,
 including corrections/review/functional verification/integration. Then outcome/next-packet or exact holds.
+Continue eligible work without reminder-only handbacks while the host permits execution;
+integrate disjoint owners and reuse checks unless inputs, cross-impact or required qualification change.
 Half-hour check-in=safety net. Challenge invented dependencies/idle gaps;
 preserve refusals/stops/permissions/mode; no duplicate effects.
 Before stopping: exact remaining scope and next executable action.

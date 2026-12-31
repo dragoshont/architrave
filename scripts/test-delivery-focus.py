@@ -95,6 +95,80 @@ def scenario_supported(text, required_phrases, forbidden_phrases):
     )
 
 
+def check_producer_continuation():
+    startup = lead_skill.partition("## Startup\n")[2].partition("\n## ")[0]
+    common = work_skill.partition("## Common contract\n")[2].partition("\n## ")[0]
+    cases = {
+        # Native ten-builder audit, 2026-12-31 19:56 EET: source rules, not model compliance.
+        "handoff before dependent consumers (WA/FB/Amazon/LI)": (
+            startup, ("earliest authorized benign request through the intended producer and actual consumer",
+                      "missing handoff is owned work, not a new gate",
+                      "producer/source, responsible owner, affected outcome and shortest permitted next action"),
+            ("Require provider success before any source work",)),
+        "repair then same consumer (TikTok/Glovo)": (
+            startup, ("After repair, recheck that same path when permitted",
+                      "retain typed failures and reconcile UNKNOWN, never replay"),
+            ("A new attempt ID permits replay of UNKNOWN",)),
+        "no fabricated first occurrence (Vinted)": (
+            startup + common, ("check prerequisite authority/circularity through permitted discovery",
+                               "Do not invent prerequisite evidence or require the pending action's result to admit it",
+                               "A current denial still blocks its operation"),
+            ("Fabricate occurrence evidence to unblock the first action",)),
+        "source-only and independent work remain runnable": (
+            startup + common, ("source-only work needs no provider check",
+                               "Route misowned handoffs to the existing owner and continue independent work"),
+            ("Pause all work when one provider is unavailable",)),
+        "evidence classes and historical positives (LI1.2.7)": (
+            common, ("distinguish source tests, protocol registration, provider outcome and full acceptance",
+                     "Retain old results on their original identity",
+                     "a changed candidate rather than relabeling prior evidence"),
+            ("Registered tool discovery proves full acceptance",)),
+        # FF audit: 14 idle handbacks; 84m03s explicit shutdown, not all recoverable.
+        "continue only within host and ownership authority": (
+            startup + common, ("Continue eligible work without reminder-only handbacks",
+                               "while the host permits execution", "integrate disjoint owners",
+                               "Automatic continuation is not ownership release",
+                               "return a real blocker after reasonable supported alternatives",
+                               "Integrate returned disjoint work through the parent"),
+            ("A reminder releases live ownership", "Resume an explicitly shut down host automatically")),
+        "coherent checks and real composition (FF)": (
+            startup + common, ("reuse checks unless inputs, cross-impact or required qualification change",
+                               "Source must precede its content pin", "preserve required qualification",
+                               "module handback and composition are not the original customer outcome"),
+            ("Skip integration checks after shared recovery schema changes",)),
+        "ordinary entry and narrowly authorized SDK fallback": (
+            work_skill, ("Exercise the consequential integration through the ordinary application entry first",
+                         "If missing or broken, make the smallest authorized real SDK call",
+                         "Then exercise the integration through that entry",
+                         "A direct SDK success is not application acceptance",
+                         "Never use an SDK fallback to bypass a denied objective"),
+            ("Always call the SDK before the ordinary entry",)),
+        "lead ordinary entry preserves fallback and denial": (
+            startup, ("Use the ordinary application entry first; only if missing or broken",
+                      "make the smallest authorized SDK request, then recheck that entry",
+                      "Never bypass a denied objective"),
+            ("Always call the SDK before the ordinary entry",)),
+    }
+    for name, (text, required, forbidden) in cases.items():
+        if not scenario_supported(text, required, forbidden):
+            raise SystemExit(f"producer/continuation source control failed: {name}")
+        normalized = " ".join(text.split())
+        for rule in required:
+            if scenario_supported(normalized.replace(" ".join(rule.split()), "REMOVED"),
+                                  required, forbidden):
+                raise SystemExit(f"producer/continuation removed-rule control failed: {name}")
+        for rule in forbidden:
+            if scenario_supported(text + "\n" + rule, required, forbidden):
+                raise SystemExit(f"producer/continuation contradiction control failed: {name}")
+    print(f"producer/continuation source checks passed: {len(cases)} failure-linked FP/FN controls; "
+          "not native-model or provider acceptance")
+
+
+check_producer_continuation()
+if sys.argv[1:] == ["--producer-continuation"]:
+    raise SystemExit(0)
+
+
 def check_active_solving():
     sequence = execution.split("### Active-solving sequence\n", 1)[-1].split(
         "### Worker readiness", 1)[0]
