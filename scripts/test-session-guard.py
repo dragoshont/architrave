@@ -567,6 +567,8 @@ class SessionGuardTests(unittest.TestCase):
         (self.home / "skills/architrave/SKILL.md").unlink()
         fallback = subprocess.run(result.args, cwd=self.home, input="{}", text=True, capture_output=True, check=True)
         for rule in ("owner scope", "UNKNOWN is not permission", "Respect refusals", "lifecycle unavailable",
+                     "Do not introduce gates, mandatory checks", "required safety checks before risky actions",
+                     "consumer before test scaffolding or broad suites",
                      "Continue independent authorized work"):
             self.assertIn(rule, json.loads(fallback.stdout)["additionalContext"])
         for path in ("agents/architrave.agent.md", "harness/architrave_cli.py"):
@@ -656,6 +658,9 @@ class SessionGuardTests(unittest.TestCase):
                          "report lifecycle unavailable", "continue authorized work", "next executable action"):
                 self.assertIn(rule, context)
             self.assertLess(context.index("implement"), context.index("focused real checks"))
+            self.assertIn("Do not introduce gates, mandatory checks, timeouts, hash requirements or limits", core)
+            self.assertIn("Before risky actions, verify required authorization, safety and correctness conditions", core)
+            self.assertIn("earliest safe supported producer through its actual consumer before test scaffolding", core)
             self.assertIn("hold consequential choices", context)
             self.assertIn("Code ready=written implementation; qualification/permission holds bind", context)
             self.assertNotIn("two independent", context)

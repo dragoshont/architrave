@@ -148,7 +148,36 @@ def check_producer_continuation():
                       "make the smallest authorized SDK request, then recheck that entry",
                       "Never bypass a denied objective"),
             ("Always call the SDK before the ordinary entry",)),
+        "protocol bound versus arbitrary cutoff": (
+            execution, ("Enforce a documented protocol payload limit, not a guessed file-size cutoff",
+                        "record the evidence, affected behavior and risk as a justified amendment",
+                        "silence alone is not a timeout"),
+            ("at most two consecutive tasks or one full-gate cycle", "no new output for 15 minutes")),
+        "safe read versus destructive operation": (
+            execution, ("try an authorized read before a broad suite",
+                        "verify the target and authority before a destructive write"),
+            ("Try the destructive write first", "Require the broad suite before a safe read")),
     }
+    for route, text in (("startup", startup), ("lead", agent), ("worker", common),
+                        ("adoption", stanza), ("backend", implementer)):
+        cases[f"{route}: invented restrictions versus required guards"] = (
+            text, ("Do not introduce gates, mandatory checks, timeouts, hash requirements or limits unless "
+                   "explicitly required by the design or a genuine underlying technical/security requirement.",
+                   "documented technical, security, protocol or correctness need",
+                   "justified design amendment", "no new approval ritual",
+                   "no invented read-only/MVP scope", "arbitrary count, size, time or format",
+                   "never require an operation's output to start it"),
+            ("Require a hash before the first authorized read",
+             "Reject valid input above an agent-chosen size",
+             "Wait for optional board or config access before implementation",
+             "Ignore the protocol's required payload limit"))
+        cases[f"{route}: first real result versus unsafe execution"] = (
+            text, ("Before risky actions, verify required authorization, safety and correctness conditions",
+                   "earliest safe supported producer through its actual consumer",
+                   "before test scaffolding or exhaustive suites",
+                   "focused tests, then targeted regression or full acceptance as required"),
+            ("Finish the full suite before the first safe read",
+             "Perform a destructive write before verifying authority"))
     for name, (text, required, forbidden) in cases.items():
         if not scenario_supported(text, required, forbidden):
             raise SystemExit(f"producer/continuation source control failed: {name}")
@@ -553,7 +582,7 @@ required = {
     "policy qualification differs from readiness": (execution, "Written implementation may be Code ready while qualification or permission holds remain"),
     "lead qualification differs from readiness": (agent, "Code ready means written implementation, not verified delivery"),
     "lead ambiguity decision releases hold": (agent, "Release only after a task correction records"),
-    "lead regression when no check exists": (agent, "one real regression if none"),
+    "lead checks actual functionality": (agent, "run focused checks against actual behavior"),
     "lead challenges invented blockers": (agent, "surface real, not invented, blockers"),
     "lead keeps stops despite continuation": (agent, "Scoped stops override automatic continuation"),
     "lead honors grants without extending old holds": (agent, "Honor existing grants; do not extend past errors or pauses to unaffected work"),
@@ -566,7 +595,7 @@ required = {
     "policy ambiguity tournament": (execution, "risk may justify a visible tournament"),
     "policy correction releases hold": (execution, "task correction citing its evidence before releasing the hold"),
     "policy behavior before test support": (execution, "Analyze the acceptance and implement the behavior before adding test support"),
-    "policy one real regression": (execution, "add one focused regression check that exercises the real behavior"),
+    "policy real regression coverage": (execution, "add focused regression coverage that exercises the real behavior"),
     "policy test work is not progress": (execution, "work that does not move an acceptance criterion is not case progress"),
     "policy independent frozen reviews": (execution, "same frozen revision"),
     "policy findings become corrections": (execution, "record each accepted finding that changes expected behavior as a source-linked task correction"),
@@ -757,9 +786,9 @@ required = {
     "worker no unauthorized sending": (work_skill, "sending/publishing is\nexplicitly authorized"),
     "worker skill load provenance": (work_skill, "Do not claim invocation success from a file read"),
     "on-demand vertical slice": (execution, "smallest demonstrable user-visible vertical slice"),
-    "on-demand support budget": (execution, "at most two consecutive tasks or one\nfull-gate cycle"),
+    "support follows behavior": (execution, "tied to the actual behavior, not a task quota"),
     "on-demand task gate": (execution, "A supporting task does not\nindependently trigger a full gate"),
-    "on-demand stall": (execution, "no new output for 15 minutes"),
+    "on-demand stall": (execution, "silence alone is not a timeout"),
     "host-owned execution": (execution, "user and\nthe active host harness"),
     "compact records": (execution, "one rolling recovery snapshot"),
     "rubric delivery": (rubric, "Delivery focus and verification cadence"),

@@ -39,11 +39,21 @@ action. Re-review only affected behavior and cross-impact.
 
 ## Development loop
 
+Do not introduce gates, mandatory checks, timeouts, hash requirements or limits unless explicitly
+required by the design or a genuine underlying technical/security requirement.
+Trace each to explicit design or a documented technical, security, protocol or correctness need.
+Record emerging needs as a justified design amendment explaining the risk; no silent gate, no new approval ritual.
+Keep requested scope: no invented read-only/MVP scope or arbitrary count, size, time or format prerequisites;
+never require an operation's output to start it.
+Before risky actions, verify required authorization, safety and correctness conditions.
+Exercise the earliest safe supported producer through its actual consumer before test scaffolding or exhaustive suites.
+Use focused tests, then targeted regression or full acceptance as required.
+
 For development; explicit owner changes take precedence.
 For ordinary reversible work within already-authorized scope, infer
 applicability from existing scope/risk, no fresh approval or owner opt-in.
 Take the shortest real executable action: implement, mark Code ready when
-written, then run focused checks (one real regression if none). Use independent
+written, then run focused checks against actual behavior. Use independent
 review only as required by the owner and risk policy. Follow with affected corrections/verification, authorized
 commit/push/merge, exact readback and matching source closure. Reuse the existing
 requirement and settled architecture/design decisions; add no upfront
@@ -67,8 +77,8 @@ experiment, including by changing model/account/provider/tool/path. Preserve
 UNKNOWN reservations/no-resend and the existing 2-4 outcome milestones.
 
 For multi-case work:
-1. Work one case at a time: analyze acceptance/design, implement, focused checks
-   (one real regression if none), code ready, authorized scoped commit.
+1. Work one case at a time: analyze acceptance/design, implement, mark code ready,
+   exercise the real path, run focused checks, commit within authorization.
 2. Inspect discoverable facts; settle routine choices using existing conventions.
    Ask only consequential unresolved owner choices, binding each answer to its
    decision. Use bounded research when it can resolve a technical uncertainty,

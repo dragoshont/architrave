@@ -200,8 +200,8 @@ Score each **Pass / Concern / Fail** with a severity and cite evidence (a spec l
     artifacts support a product increment; they do not substitute for one.
     Product work prioritizes a real vertical slice, uses targeted checks during
     development, and reserves full configured gates for integration/release,
-    completion, or mandatory risk floors. More than two consecutive support-only
-    tasks, repeated full gates on unchanged source without a hypothesis, or
+    completion, or mandatory risk floors. Support work that displaces a safe
+    functional check, repeated full gates on unchanged source without a hypothesis, or
     status reporting led by artifact counts is a Major concern and becomes a
     Blocker when it displaces an available product acceptance criterion.
     Rewriting known-working behavior without a recorded reference and a parity

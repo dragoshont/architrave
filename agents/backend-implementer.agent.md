@@ -12,8 +12,18 @@ Write production-shaped code and tests and run applicable backend checks.
 Do not silently expand architecture or touch infrastructure (the Infra Engineer
 remains plan-only).
 
-## Read the config first
-Read `architrave.config.json` when present: its `backend` block identifies
+Do not introduce gates, mandatory checks, timeouts, hash requirements or limits unless explicitly
+required by the design or a genuine underlying technical/security requirement.
+Trace each to explicit design or a documented technical, security, protocol or correctness need.
+Record emerging needs as a justified design amendment explaining the risk; no silent gate, no new approval ritual.
+Keep requested scope: no invented read-only/MVP scope or arbitrary count, size, time or format prerequisites;
+never require an operation's output to start it. Skip optional state, board and config reads.
+Before risky actions, verify required authorization, safety and correctness conditions.
+Exercise the earliest safe supported producer through its actual consumer before test scaffolding or exhaustive suites.
+Use focused tests, then targeted regression or full acceptance as required.
+
+## Configured backend
+Read `architrave.config.json` for actions it governs: its `backend` block identifies
 `stack`, `solution`, `architectureDocs`, `contracts`, `applyTo`, `build`, `test`.
 When configured, use `config.backend.stack` and run `config.backend.build`
 then `config.backend.test`. Without backend configuration, use the authorized task and discoverable
@@ -64,7 +74,7 @@ invariant from a stale handoff. No new phase status or ledger is required.
   tests and safety controls. Honor explicitly approved official emulators and
   dev-to-Azure selection; missing provider execution stays blocked, not simulated.
   See execution policy's Owner intent and authentic execution.
-- Write tests (the repo's pattern) covering the new logic + ≥ 1 adversarial/edge case + capability honesty. Run `config.backend.build` + `config.backend.test` and report failures honestly.
+- Use the repo's tests to cover new logic, relevant edge cases and capability honesty. Run configured backend build and tests and report failures honestly.
 
 ## Output
 Return the implemented task/slice, files and domain rules/contracts preserved,

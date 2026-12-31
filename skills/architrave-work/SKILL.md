@@ -9,6 +9,15 @@ skill's reported directory (`../..`), not repository cwd or guessed caches.
 
 ## Common contract
 
+- Do not introduce gates, mandatory checks, timeouts, hash requirements or limits unless explicitly
+  required by the design or a genuine underlying technical/security requirement.
+  Trace each to explicit design or a documented technical, security, protocol or correctness need.
+  Record emerging needs as a justified design amendment explaining the risk; no silent gate, no new approval ritual.
+  Keep requested scope: no invented read-only/MVP scope or arbitrary count, size, time or format prerequisites;
+  never require an operation's output to start it.
+  Before risky actions, verify required authorization, safety and correctness conditions.
+  Exercise the earliest safe supported producer through its actual consumer before test scaffolding or exhaustive suites.
+  Use focused tests, then targeted regression or full acceptance as required.
 - Before writing, verify cwd, repository identity and branch/base match the
   assignment, allowing the intended isolated worktree branch. Stop on mismatch
   or unavailable identity; a path in a prompt is not proof of destination.
@@ -112,10 +121,9 @@ skill's reported directory (`../..`), not repository cwd or guessed caches.
   narrow selector before another broad suite. Reuse unchanged evidence; a
   known baseline failure is not a new task. Do not add generic machinery to
   postpone finishing the assigned case or skip required integration coverage.
-- Before treating a prerequisite as blocking, check current owner direction,
-  governing policy or a real host or technical constraint; do not promote an
-  agent assumption or recommendation into a requirement. Keep genuine permission,
-  safety and material-ambiguity holds; continue independent authorized work.
+- Before blocking, check current owner direction and governing policy;
+  do not promote an agent assumption or recommendation into a requirement.
+  Keep genuine permission, safety and material-ambiguity holds; continue independent authorized work.
   Check existing grants and the actual scope of any pause; do not turn an old
   error or a stop on other work into a new approval request. A current denial
   still blocks its operation.
@@ -204,7 +212,7 @@ Reuse the working seam; make the smallest complete change in owned paths.
 Reproduce a bug before fixing it where feasible. Check the actual requested
 behavior with focused existing tests/builds, including relevant error paths.
 Implement the behavior before test support. When no existing check covers a
-changed acceptance criterion, add one focused regression check that exercises
+changed acceptance criterion, add focused regression coverage that exercises
 the real behavior; test or fixture work that does not move acceptance is not progress.
 No unrequested fixtures, fakes, mocks, stubs, canned/replayed result substitutes
 or feature/integration flags, including test-only substitutes. Preserve existing

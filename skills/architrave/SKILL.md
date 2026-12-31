@@ -11,6 +11,15 @@ Trace actual dependencies: producer/source, responsible owner, affected outcome 
 check prerequisite authority/circularity through permitted discovery;
 no replacement gate or scaffold-first work;
 hold consequential choices. Skip denied optional reads. Code ready=written implementation; qualification/permission holds bind.
+Do not introduce gates, mandatory checks, timeouts, hash requirements or limits unless explicitly
+required by the design or a genuine underlying technical/security requirement.
+Trace each to explicit design or a documented technical, security, protocol or correctness need.
+Record emerging needs as a justified design amendment explaining the risk; no silent gate, no new approval ritual.
+Keep requested scope: no invented read-only/MVP scope or arbitrary count, size, time or format prerequisites;
+never require an operation's output to start it.
+Before risky actions, verify required authorization, safety and correctness conditions.
+Exercise the earliest safe supported producer through its actual consumer before test scaffolding or exhaustive suites.
+Use focused tests, then targeted regression or full acceptance as required.
 For provider-backed work, exercise the earliest authorized benign request through the intended producer and actual consumer.
 Use the ordinary application entry first; only if missing or broken, make the smallest authorized SDK request,
 then recheck that entry. Never bypass a denied objective.

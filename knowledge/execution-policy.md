@@ -413,10 +413,12 @@ UNKNOWN reservations/no-resend and the existing 2-4 outcome milestones.
 
 1. Select one implementation case at a time unless the owner requested parallel
    implementation. Read its full acceptance and relevant architecture/design
-   contracts (high- and low-level designs when present), change the code, and
-   run focused existing checks. Analyze the acceptance and implement the behavior
-   before adding test support. When no existing check covers a changed acceptance
-   criterion, add one focused regression check that exercises the real behavior,
+   contracts (high- and low-level designs when present).
+   Analyze the acceptance and implement the behavior before adding test support.
+   Exercise the earliest safe producer-to-consumer path, then run focused checks.
+   For example, try an authorized read before a broad suite; verify the target
+   and authority before a destructive write. When no existing check covers a changed acceptance
+   criterion, add focused regression coverage that exercises the real behavior,
    with the implementation and without new substitutes. Test, fixture or harness
    work that does not move an acceptance criterion is not case progress; when it
    grows while product behavior stays unchanged, return to the case. Mark code ready when implementation is written;
@@ -1477,9 +1479,11 @@ periodic monitor or planning artifact.
 
 ## Delivery detail (on demand)
 
-Schedule the smallest demonstrable user-visible vertical slice. Supporting
-harness/framework/evidence work gets at most two consecutive tasks or one
-full-gate cycle unless a blocking criterion names it. A supporting task does not
+Schedule the smallest demonstrable user-visible vertical slice. Keep support work
+tied to the actual behavior, not a task quota. Enforce a documented protocol
+payload limit, not a guessed file-size cutoff. If a new constraint proves necessary,
+record the evidence, affected behavior and risk as a justified amendment to the
+existing design, not a new approval step. A supporting task does not
 independently trigger a full gate. Full checks run at integration/release/Outcome
 boundaries or the configured risk floor, never on unchanged source without a
 new reason. Collapsing distinct causes into one generic failure code is a gate
@@ -1501,9 +1505,9 @@ Two semantic reopens require one coherent fix batch. A third non-PASS terminates
 that attempt. A Run with a declared primary criterion uses its event/path-based
 stall signal; when status reports `STALLED_PRIMARY_CRITERION`, return to that
 criterion's code path or ask the owner to replace the objective. It blocks task
-starts not bound to that criterion and is not an idle timer. For a command with
-no new output for 15 minutes or beyond twice its expected duration, inspect its
-exact owned process/resources before stopping it; parent idleness and file
+starts not bound to that criterion and is not an idle timer. For a suspected
+stall, inspect the exact owned process/resources before stopping it;
+silence alone is not a timeout. Parent idleness and file
 mtimes do not establish subagent inactivity.
 
 The Python admission API caps active tasks at three or a lower configured
