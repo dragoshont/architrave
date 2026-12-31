@@ -68,7 +68,7 @@ def verify_tree(root, expected):
                 visit(path)
                 continue
             name = path.relative_to(root).as_posix()
-            if (not stat.S_ISREG(info.st_mode) or name not in remaining
+            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or name not in remaining
                     or (stat.S_IMODE(info.st_mode), path.read_bytes()) != expected[name]):
                 raise ValueError(f"unexpected or changed serving entry: {name}")
             remaining.remove(name)
@@ -101,6 +101,11 @@ def project(repo, output, installed):
     for path in (archive, kit, manifest, receipt):
         if any(p.is_symlink() for p in (path, *path.parents)):
             raise ValueError(f"linked package path: {path}")
+    if installed is not None:
+        for path in (archive, manifest, receipt):
+            info = path.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise ValueError(f"expected standalone package file: {path}")
     with archive.open("rb") as stream:
         archived = subprocess.check_output(["git", "get-tar-commit-id"], cwd=repo, stdin=stream)
     if archived.decode().strip() != commit:

@@ -146,6 +146,12 @@ def main():
             assert not (kit / 'assets').exists() and not (kit / 'benchmarks').exists()
             assert {p.name for p in (kit / 'scripts').iterdir()} == {
                 'test-delivery-check.py', 'test-session-guard.py', 'test-delivery-audit.py'}
+            alias = Path(directory) / 'alias'
+            for path in (kit / 'plugin.json', package / 'inventory.json', package / 'source.tar',
+                         package / 'marketplace/.github/plugin/marketplace.json'):
+                os.link(path, alias)
+                assert subprocess.run(verify, capture_output=True).returncode != 0, path
+                alias.unlink()
             for path in (kit / 'plugin.json', kit / 'extra', package / 'marketplace/.github/plugin/marketplace.json'):
                 previous = path.read_bytes() if path.exists() else None
                 path.write_bytes(b'changed')

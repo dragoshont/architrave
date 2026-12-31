@@ -618,7 +618,9 @@ No release or publication is authorized by this recipe.
 
 For a committed local candidate on POSIX, use this alternative to the full-kit
 copy in steps 2–3. Run from the source checkout. `PACKAGE` must be a new
-directory under a private parent; use a fresh isolated host home for trials.
+directory under a private parent. The abbreviated registration commands below
+are **only for a fresh isolated host home**. First confirm both manager lists
+are empty. If either is nonempty or unknown, do not run this sequence.
 Packaging reads **HEAD**, not worktree edits. Run the full validator in source,
 not in the plugin (the repository's own config and developer commands target
 the full checkout).
@@ -626,19 +628,23 @@ the full checkout).
 ```text
 python scripts/check_manifests.py --package "$PACKAGE"
 copilot plugin marketplace add "$PACKAGE/marketplace"
-copilot plugin install "$ID"
+copilot plugin install "$NEW_ID"
 copilot plugin list --json
 copilot plugin marketplace list --json
 python scripts/check_manifests.py --verify-serving "$PACKAGE" --installed "$INSTALLED"
 ```
 
-Use the printed `id` for `ID`. Match enabled ID, version and registered local
+Use the printed `id` for `NEW_ID`. Match enabled ID, version and registered local
 marketplace root; take `INSTALLED` from the manager's actual absolute plugin
 path. Never substitute the predicted path for a missing manager observation.
 Only register after a successful build. The generated outer catalog points to
 `./architrave`; the unchanged source catalog's `.` is **not** the distribution.
-Do not move or edit a registered root. Roll back by switching registrations
-to the preserved prior root, not by rebuilding over it.
+Do not move or edit a registered root. In an isolated trial there is no `OLD_ID`;
+when authorized, disable only `NEW_ID` and verify the disabled state. For any
+existing installation use step 1 and the authorized switch and rollback in
+steps 3–5, substituting this generated marketplace and `NEW_ID` for the copy
+and catalog creation. Preserve the prior enabled/disabled preference and
+`OLD_ID`; use `--verify-serving` rather than full-source equality for this kit.
 
 `source.tar` is the full Git archive. `inventory.json` binds its SHA-256,
 commit/tree, seven version fields, outer catalog digest and separate sorted
