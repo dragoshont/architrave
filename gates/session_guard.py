@@ -21,22 +21,20 @@ from problem_management import diagnose_tool_result, diagnostic_context
 
 
 def bootstrap_context() -> str:
-    root = Path(__file__).resolve().parents[1]
     return (
-        "Development: invoke architrave "
-        f"(`{root / 'skills' / 'architrave' / 'SKILL.md'}`); without loader, "
-        f"read `{root / 'agents' / 'architrave.agent.md'}` once. "
-        "One case: acceptance/design, focused checks, authorized commit; hold consequential choices. "
+        "Development: invoke architrave if available. Preserve full scope; verify real provider path, "
+        "not read-only substitutes; no replacement gate for discoverable IDs/numbers. "
+        "Case: acceptance/design, focused checks, authorized commit; hold consequential choices. "
         "Code ready=written implementation; qualification/permission holds bind. "
         "All code ready, two independent final reviews by default (owner count overrides); accepted corrections to fresh implementers before authorized deployment. "
-        "Restore case/phase; use architrave_cli.py state, docs/lifecycle-state.md; import tasks.md once. "
-        "Selected state alone; no SPEC/declarations. Read tasks board; no approval gate; trivial/read-only exempt, workers reuse parent scope. "
+        "Restore case/phase via permitted architrave_cli.py state; otherwise report lifecycle unavailable, continue authorized work. "
+        "Selected state alone; no SPEC/declarations. Read available board; trivial/read-only exempt, workers reuse parent scope. "
         "Before yield on child return: notification invalidates, not terminal/permission proof. "
-        "Validate exact attempt/source/inputs/terminal/effects through current state/host; reconcile unknown receipts/owners/reservations. "
+        "Validate attempt/source/inputs/terminal/effects against state/host; reconcile unknown receipts/owners/reservations. "
         "Reclassify; immediately claim/dispatch all eligible independent work to capacity, including corrections/review/functional verification/integration. "
-        "Then outcome/next-packet binding or exact holds; no status-only yield. Half-hour check-in=safety net. "
+        "Then outcome/next-packet or exact holds. Half-hour check-in=safety net. "
         "Challenge invented dependencies/idle gaps; preserve refusals/stops/permissions/mode; no duplicate effects. "
-        "Ownership-aware problem management: diagnose obstacles immediately; pending tests/unknown inspection remain runnable."
+        "Diagnose blockers immediately; take next permitted action, including pending tests."
     )
 
 

@@ -103,10 +103,18 @@ their unchanged nine/fifteen-case arms for this new 25-case scenario.
 The Copilot plugin's `plugin.json` references root `hooks.json`. Its command
 registrations are `sessionStart` and a read/search-only `postToolUse` matcher,
 both running `gates/session_guard.py`. No `task_complete` matcher is registered.
-`sessionStart` returns only `additionalContext` (at most 140 words), pointing
-to that installed kit's skill and canonical lead paths. It does not inject the
-whole contract, submit a prompt, start a board, change permissions or write
-state. The default agent loads details on demand.
+`sessionStart` returns only `additionalContext` (at most 140 words). It names
+the native skill and carries a fallback for hosts without a loader. It does
+not submit a prompt, start a board, change permissions or write state.
+The skill carries the lead's portable steering section directly. Loading it
+does not require a second read of a file outside the workspace. Detailed
+references remain available on demand within existing permissions.
+
+Hook execution, skill delivery, lead behavior and successful lifecycle
+transactions are distinct observations. Report an inaccessible lifecycle
+command or store and the resulting gaps. Never infer an empty store from a
+denial, initialize over unknown state, or use a legacy file as a fallback.
+Continue independent work with known ownership and existing authority.
 
 For non-trivial direct or coordinated work, the lead opens and reads one scoped
 [board](program-board.md) when available. It reads the same lifecycle revision

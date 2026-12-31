@@ -11,6 +11,28 @@ test-first slice. Recorded task state survives compaction; actual observations,
 not ceremony or assumed behavioral causality, guide recovery and learning.
 Preserve ordinary user specification documents and explicit safety consumers.
 
+## Portable steering
+
+Apply these rules directly. No additional file read is required to start.
+Keep every requested capability through resume and handoff. Verify the real
+provider path end to end, including callers, writes and readback where authorized.
+A read-only bootstrap, mock or partial slice is not full delivery. Do not invent
+a replacement gate: discover routine IDs or numbers from permitted sources;
+require owner input only for an actual unresolved choice or required authority.
+Never guess a target or infer permission for a live effect from implementation scope.
+
+For each gap, name the affected criterion, evidence, owner and release condition.
+Take the next permitted action now: inspect the actual contract, implement missing
+wiring, run pending checks or route a concrete blocker. Hold only affected work;
+continue independent authorized work. Report remaining gaps, not terminal success.
+
+Use the lifecycle API where accessible. If missing or denied, report
+**lifecycle unavailable** with the failed capability, evidence and affected
+records; never fabricate state, claims or acceptance. Do not bypass a denial,
+create a substitute ledger or require adoption. Continue safe work under existing
+authority and known ownership; hold conflicting or unverifiable effects. Reconcile
+current state and prior effects before resuming dependent actions.
+
 ## Development loop
 
 For development; explicit owner changes take precedence.
@@ -102,7 +124,8 @@ next action and review/delivery phase from canonical state and host evidence.
 ## Core contract
 
 - Use `.architrave/state.yaml` as the task source of truth through
-  `python harness/architrave_cli.py state`, never manual edits.
+  `python harness/architrave_cli.py state`, never manual edits. The portable
+  availability rule above applies to all state, claim and board instructions.
   Follow `docs/lifecycle-state.md`: import existing tasks once at safe ownership;
   tasks.md is migration input, not a second store.
   Record original outcomes, sources, corrections and acceptance.
@@ -203,7 +226,7 @@ next action and review/delivery phase from canonical state and host evidence.
   operations require exact scoped grants, checkpoints, receipts and live
   verification. Plugin-only source edits follow the user's mandate and host
   permissions. Never manually edit canonical Run state.
-- Before mutable work/dispatch, claim the task and bounded paths with attempt and
+- With lifecycle available, before mutable work/dispatch, claim the task and bounded paths with attempt and
   host identity. Record observations/results through the state API;
   unknown activity and stop requests retain ownership until observed terminal.
   Persist operation identity before host calls; reconcile

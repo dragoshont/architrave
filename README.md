@@ -237,6 +237,11 @@ MCP servers. Host-owned session admission, permissions, questions and model
 selection remain host-owned. Worktrees are not an
 OS security sandbox. Recorded grant labels do not authenticate human approval.
 
+The native `architrave` skill includes essential steering without requiring a
+second plugin-file read. A successful hook does not prove the lead ran or that
+the lifecycle CLI is accessible. Report missing capabilities and continue
+independent authorized work. See the [builder retrospective](benchmarks/RESEARCH.md#native-builder-retrospective-v126).
+
 Source/fixture evidence does not establish universal host support:
 Copilot CLI trials are build-specific; Copilot app/VS Code loading and in-place
 refresh remain separately qualified. Codex package/role tests are structural

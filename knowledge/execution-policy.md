@@ -982,7 +982,7 @@ exact limitation without fabricating an observation or retrying unchanged.
 Continue independent authorized work. Preserve actual host permissions, owner
 stops, still-applicable original approvals, scoped holds and required evidence.
 
-The Copilot command hooks add a compact `sessionStart` pointer and an advisory
+The Copilot command hooks add compact `sessionStart` steering and an advisory
 `postToolUse` detector for repeated identical read/search results. Four matching
 observations within the last 24 supported reads/searches inject one corrective
 nudge; changed output resets that request's count. The local fingerprint cache

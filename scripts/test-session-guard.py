@@ -451,7 +451,18 @@ class SessionGuardTests(unittest.TestCase):
         self.assertIn("loop monitoring unavailable (TimeoutError)", result["additionalContext"])
         self.assertFalse(self.report.with_name("architrave-loop.json").exists())
 
-    def test_start_is_compact_path_bound_context_only(self):
+    def test_native_skill_carries_the_leads_portable_rules_without_file_access(self):
+        lead = (ROOT / "agents/architrave.agent.md").read_text(encoding="utf-8")
+        skill = (ROOT / "skills/architrave/SKILL.md").read_text(encoding="utf-8")
+        section = lead.partition("## Portable steering\n")[2].partition("\n## ")[0].strip()
+        for rule in ("every requested capability", "real provider path", "replacement gate",
+                     "next permitted action", "lifecycle unavailable", "never fabricate",
+                     "continue independent authorized work"):
+            self.assertIn(rule, " ".join(section.split()))
+        self.assertIn(section, skill)
+        self.assertNotIn("Read `agents/architrave.agent.md` once", skill)
+
+    def test_start_is_compact_self_contained_context_only(self):
         for payload in (
             {"sessionId": self.session, "cwd": str(ROOT), "source": "startup",
              "initialPrompt": "PRIVATE_PROMPT_MUST_NOT_BE_ECHOED"},
@@ -462,25 +473,28 @@ class SessionGuardTests(unittest.TestCase):
             self.assertEqual({"additionalContext"}, set(result))
             context = result["additionalContext"]
             self.assertLessEqual(len(context.split()), 140)
-            self.assertIn(str(ROOT / "skills" / "architrave" / "SKILL.md"), context)
-            self.assertIn(str(ROOT / "agents" / "architrave.agent.md"), context)
-            self.assertIn("One case: acceptance/design, focused checks, authorized commit", context)
+            self.assertNotIn(str(ROOT), context)
+            for rule in ("invoke architrave", "full scope", "real provider path",
+                         "no replacement gate for discoverable IDs/numbers", "report lifecycle unavailable",
+                         "continue authorized work", "next permitted action"):
+                self.assertIn(rule, context)
+            self.assertIn("acceptance/design, focused checks, authorized commit", context)
             self.assertIn("hold consequential choices", context)
             self.assertIn("Code ready=written implementation; qualification/permission holds bind", context)
             self.assertIn("two independent final reviews by default", context)
             self.assertIn("owner count overrides", context)
             self.assertIn("accepted corrections to fresh implementers before authorized deployment", context)
             self.assertIn("preserve refusals/stops/permissions/mode; no duplicate effects", context)
-            self.assertIn("use architrave_cli.py state, docs/lifecycle-state.md; import tasks.md once", context)
+            self.assertIn("architrave_cli.py state", context)
             self.assertIn("Selected state alone; no SPEC/declarations", context)
             self.assertIn("Restore case/phase", context)
             self.assertIn("trivial/read-only exempt, workers reuse parent scope", context)
             self.assertIn("Before yield on child return: notification invalidates, not terminal/permission proof", context)
-            self.assertIn("Validate exact attempt/source/inputs/terminal/effects through current state/host", context)
+            self.assertIn("Validate attempt/source/inputs/terminal/effects", context)
             self.assertIn("reconcile unknown receipts/owners/reservations", context)
             self.assertIn("Reclassify; immediately claim/dispatch all eligible independent work to capacity", context)
             self.assertIn("corrections/review/functional verification/integration", context)
-            self.assertIn("Then outcome/next-packet binding or exact holds; no status-only yield", context)
+            self.assertIn("outcome/next-packet or exact holds", context)
             self.assertIn("Half-hour check-in=safety net", context)
             self.assertIn("Challenge invented dependencies/idle gaps", context)
             self.assertNotIn("PRIVATE_PROMPT_MUST_NOT_BE_ECHOED", context)
