@@ -12,8 +12,8 @@ import sys
 
 from lifecycle import StateStore, attempt_applicability, holds, location, parse, text, validate_paths
 
-CORE_COMMIT = "987327f796c8f280f1457095947bb2e6e45e35ef"
-SKILL_SHA256 = "053ae63639cb6288c32174ca34164c18a326dc53f454ff6bc1a7b1e5f42779e9"
+CORE_COMMIT = "7049c06f5d68debe31bc858a34a6347816a0c366"
+SKILL_SHA256 = "8cf394c061c2eef97b39a6269f999914df7867645811a91166f4db64810a077b"
 
 
 def binding(root: Path, task: str, attempt: str, actor: str) -> dict | None:

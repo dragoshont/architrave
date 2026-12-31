@@ -143,9 +143,21 @@ def main():
             tracked = set(subprocess.check_output(['git', 'ls-tree', '-r', '--name-only', 'HEAD'],
                                                   cwd=ROOT, text=True).splitlines())
             assert {row['path'] for row in receipt['source']['files']} == tracked
+            served = {row['path'] for row in receipt['serving']['files']}
+            assert served == {name for name in tracked if not name.startswith(
+                ('assets/', 'benchmarks/', 'scripts/'))} | {
+                    'scripts/test-delivery-check.py', 'scripts/test-session-guard.py',
+                    'scripts/test-delivery-audit.py'}
+            assert {'skills/architrave-security-audit/SKILL.md',
+                    'skills/architrave-security-audit/agents/openai.yaml',
+                    'skills/architrave-cto/SKILL.md', 'docs/software-coordination.md',
+                    'harness/architrave_runtime.py', 'harness/validate_run_v2.py',
+                    'extensions/architrave-native/bridge.mjs'} <= served
+            observed = subprocess.check_output(
+                [sys.executable, '-B', kit / 'harness/software_coordination.py',
+                 'subject', '--repo', ROOT], cwd=kit)
+            assert json.loads(observed)['version'] == f"{receipt['commit']}:{receipt['tree']}"
             assert not (kit / 'assets').exists() and not (kit / 'benchmarks').exists()
-            assert {p.name for p in (kit / 'scripts').iterdir()} == {
-                'test-delivery-check.py', 'test-session-guard.py', 'test-delivery-audit.py'}
             alias = Path(directory) / 'alias'
             for path in (kit / 'plugin.json', package / 'inventory.json', package / 'source.tar',
                          package / 'marketplace/.github/plugin/marketplace.json'):

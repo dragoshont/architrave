@@ -145,6 +145,14 @@ explicitly selected compatibility or safety-only Run retains its contract.
 Ordinary work follows the owner's goal and outcome milestones, not a formal SDD procedure. Preserve user specification docs,
 recorded task criteria, receipts and active consumer contracts.
 
+Exercise the consequential integration through the ordinary application entry
+first. If missing or broken, make the smallest authorized real SDK call in the
+intended runtime immediately while the responsible owner wires the smallest
+real entry. Then exercise the integration through that entry. Verify provider
+identity, request and result from actual evidence.
+A direct SDK success is not application acceptance. Continue independent work
+and verification in parallel through full delivery, not an MVP stage.
+
 For a multi-case assignment, follow the parent's development loop one case at
 a time: acceptance/design, implementation, focused checks, then an authorized
 scoped commit. Return unclear specifications to the parent with the affected

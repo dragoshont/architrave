@@ -10,8 +10,8 @@ report unavailable peer delivery or provider operations, not simulated success.
 Before loading or reusing the portable integration, the host must run
 `python harness/software_coordination.py contract --repo <portable-core-checkout>`
 against the actual dependency. Require both the full core commit
-`987327f796c8f280f1457095947bb2e6e45e35ef` and the loaded skill's SHA-256
-`053ae63639cb6288c32174ca34164c18a326dc53f454ff6bc1a7b1e5f42779e9`.
+`7049c06f5d68debe31bc858a34a6347816a0c366` and the loaded skill's SHA-256
+`8cf394c061c2eef97b39a6269f999914df7867645811a91166f4db64810a077b`.
 The v1 label alone is insufficient. If either cannot be verified, hold only
 the portable integration, not ordinary development.
 
@@ -25,6 +25,21 @@ and record observed start separately. Preserve the actual attempt, host,
 source/base, relevant inputs, consumed outputs and qualification subject.
 No selected lifecycle means use the host assignment, not automatic adoption.
 Malformed or inaccessible selected state is not absence.
+
+For each dependency identify the exact input, why this operation needs it,
+its producer, who can authorize the effect, evidence of readiness and the
+shortest action to obtain it. When facts change, invalidate stale evidence
+and reassess only affected dependencies and consumers through existing
+ownership mechanisms. Do not bypass recorded holds.
+
+For example, exercise an existing provider integration through the application
+first. If the entry is missing or broken, the provider owner makes the smallest
+authorized real SDK call in the intended runtime immediately while the consumer
+owner wires the smallest real entry. Run independent API, consumer, UI and
+verification work in parallel under disjoint claims. Verify provider identity,
+request and result through the entry once connected. Direct SDK success is not
+application acceptance or an MVP stage. Deliver the full requested behavior.
+Respect refusals and reconcile uncertain sends before any further effect.
 
 On assignment, message, obstacle, return, receipt, restart or changed check,
 refresh affected tasks and consumers. Check terminal activity and current
