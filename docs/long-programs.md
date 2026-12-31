@@ -73,7 +73,7 @@ See [execution policy](../knowledge/execution-policy.md),
 ## Retained compatibility
 
 Existing consumers still use the explicit `requirements`/`delivery-audit` CLIs,
-legacy board selectors, vendored SDD assets and optional Run safety/recovery
+legacy board selectors and optional Run safety/recovery
 paths. They remain separately selected interfaces, not a default development
 procedure. Ordinary gates no longer discover SPEC.md or require a multi-repo
 REQ ledger. Selected lifecycle state remains sole task authority; compatibility

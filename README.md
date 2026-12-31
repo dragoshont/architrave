@@ -218,7 +218,7 @@ See [check cadence](docs/quality-check-cadence.md), the
 
 The cleanup removes implicit formal-development gates, not active consumers.
 The explicit `requirements` and `delivery-audit` CLIs, legacy board selectors,
-Run APIs, native bridge and vendored SDD assets remain compatibility interfaces.
+Run APIs and native bridge remain compatibility interfaces.
 Existing installers, runtime checks, historical evidence and safety-only lifecycle
 operation capsules consume these paths. They are not ordinary development
 prerequisites, and inspection does not authorize their side effects.

@@ -451,8 +451,7 @@ warns against conflicting instructions. These sources do not prescribe this
 repository's Code ready label or final-review order. Existing instruction/process
 checks do not establish live-agent adherence: assess actual actions and outcomes,
 not just matching prose ([Google's behavioral-evaluation guidance](https://developers.googleblog.com/the-anatomy-of-harness-engineering-how-to-evaluate-iterate-and-guard-ai-coding-agents/)).
-No new progress file or harness follows from these examples; the two-review
-default comes from the owner's direction, not from these sources.
+No new progress file or harness follows from these examples.
 
 ## Goals and observable criteria
 

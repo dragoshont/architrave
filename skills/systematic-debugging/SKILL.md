@@ -204,24 +204,20 @@ You MUST complete each phase before proceeding to the next.
 
 **Fix the root cause, not the symptom:**
 
-1. **Create Failing Test Case**
-   - Simplest possible reproduction
-   - Automated test if possible
-   - One-off test script if no framework
-   - MUST have before fixing
-   - Use the `superpowers:test-driven-development` skill for writing proper failing tests
+1. **Reproduce the actual failure**
+   - Use the shortest permitted path to observe expected versus actual behavior.
+   - Retain the evidence. Do not replay uncertain effects or require new test scaffolding.
 
 2. **Implement Single Fix**
-   - Address the root cause identified
+   - Make the smallest change that fixes the identified cause.
    - ONE change at a time
    - No "while I'm here" improvements
    - No bundled refactoring
 
 3. **Verify Fix**
-   - Test passes now?
-   - No other tests broken?
-   - Issue actually resolved?
-   - Use the `superpowers:verification-before-completion` skill before claiming success
+   - Recheck the original behavior and affected paths.
+   - Run focused checks. Add a regression if existing coverage misses the defect.
+   - Report observed results and any remaining limitations.
 
 4. **If Fix Doesn't Work**
    - STOP
@@ -283,7 +279,7 @@ If you catch yourself thinking:
 | "Issue is simple, don't need process" | Simple issues have root causes too. Process is fast for simple bugs. |
 | "Emergency, no time for process" | Systematic debugging is FASTER than guess-and-check thrashing. |
 | "Just try this first, then investigate" | First fix sets the pattern. Do it right from the start. |
-| "I'll write test after confirming fix works" | Untested fixes don't stick. Test first proves it. |
+| "The code looks right now" | Verify the original failure is resolved on the actual path. |
 | "Multiple fixes at once saves time" | Can't isolate what worked. Causes new bugs. |
 | "Reference too long, I'll adapt the pattern" | Partial understanding guarantees bugs. Read it completely. |
 | "I see the problem, let me fix it" | Seeing symptoms ≠ understanding root cause. |
@@ -296,7 +292,7 @@ If you catch yourself thinking:
 | **1. Root Cause** | Read errors, reproduce, check changes, gather evidence | Understand WHAT and WHY |
 | **2. Pattern** | Find working examples, compare | Identify differences |
 | **3. Hypothesis** | Form theory, test minimally | Confirmed or new hypothesis |
-| **4. Implementation** | Create test, fix, verify | Bug resolved, tests pass |
+| **4. Implementation** | Reproduce, fix, verify | Original behavior corrected, focused checks pass |
 
 ## When Process Reveals "No Root Cause"
 

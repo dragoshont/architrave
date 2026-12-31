@@ -66,8 +66,8 @@ def _digest(value: object) -> str:
 def _loop_failure(error: Exception) -> dict[str, str]:
     return {"additionalContext": (
         f"Architrave loop monitoring unavailable ({type(error).__name__}); "
-        "report this limitation without exposing inputs. This is not a tool denial "
-        "or a new approval requirement. Respect explicit stops and host permissions."
+        "report this limitation without exposing inputs. Monitoring does not change "
+        "the tool outcome. Respect explicit stops and host permissions."
     )}
 
 
@@ -142,18 +142,20 @@ def _loop_state(path: Path) -> dict:
 def _mcp_error(result: dict, text: str) -> tuple[str, str | int | None] | None:
     # A successful transport can carry an MCP application error. Ordinary
     # returned content (including examples of denials) is not a refusal.
+    def failed(envelope: dict) -> bool:
+        return (envelope.get("isError") is True or envelope.get("is_error") is True
+                or envelope.get("ok") is False or envelope.get("success") is False
+                or bool(envelope.get("error")) and not envelope.get("result"))
+
     envelope = result
-    if text.lstrip().startswith("{") and not (result.get("isError") or result.get("is_error")):
+    if text.lstrip().startswith("{") and not failed(result):
         try:
             parsed = json.loads(text)
             if isinstance(parsed, dict):
                 envelope = parsed
         except ValueError:
             pass
-    if (envelope.get("isError") is True or envelope.get("is_error") is True
-            or envelope.get("ok") is False or envelope.get("success") is False
-            or envelope.get("status") in ("error", "failed", "denied", "forbidden", 401, 403)
-            or envelope.get("error") and not envelope.get("result")):
+    if failed(envelope):
         error = envelope.get("error")
         code = envelope.get("code", envelope.get("statusCode"))
         if isinstance(error, dict):
@@ -166,10 +168,13 @@ def _mcp_error(result: dict, text: str) -> tuple[str, str | int | None] | None:
 
 
 def _failure_advice(tool: str, kind: str, text: str, exit_code: object, mcp: bool) -> tuple[str, str]:
+    if kind == "timeout":
+        return "timeout", (
+            "Tool timeout: unknown effect, not proof of cancellation or failure. "
+            "Reconcile the original operation, receipts and target state before any retry. "
+            "Do not replay while uncertain. Continue independent authorized work.")
     diagnosis = diagnose_tool_result(tool, kind, text, exit_code=exit_code)
-    if not diagnosis:
-        return "", ""
-    if diagnosis["failure_evidence"] == "host-failure" or (
+    if kind in ("rejected", "denied") or (diagnosis and diagnosis["failure_evidence"] == "host-failure") or (
         kind == "failure" and exit_code is None
         and text.startswith("Permission denied because no interactive user response was available")
     ):
@@ -178,6 +183,8 @@ def _failure_advice(tool: str, kind: str, text: str, exit_code: object, mcp: boo
             "Use normal authorization for that exact operation. For optional guidance proceed "
             "from loaded context; if state access failed report lifecycle unavailable. "
             "Continue independent authorized work.")
+    if not diagnosis:
+        return "", ""
     signals = text.replace("_", " ").replace("-", " ")
     if mcp and re.search(
         r"\b(401|403|forbidden|unauthorized|denied|not authorized|policy refusal|"
@@ -226,8 +233,9 @@ def post_tool_use(payload: dict[str, object], *, failure_event: bool = False) ->
         kind = _field(result, "resultType", "result_type")
         exit_code = _field(result, "exitCode", "exit_code")
         text = _field(result, "textResultForLlm", "text_result_for_llm")
-        if kind == "denied":
-            kind, text = "failure", "Tool execution denied by host"
+        host_outcome = kind in ("denied", "rejected", "timeout")
+        if host_outcome:
+            exit_code = None
         elif failure_event or kind == "error":
             kind = "failure"
         if kind == "failure" and not isinstance(text, str):
@@ -235,7 +243,7 @@ def post_tool_use(payload: dict[str, object], *, failure_event: bool = False) ->
             text = error.get("message", "") if isinstance(error, dict) else error
         message = text if isinstance(text, str) else ""
         error_code = None
-        if mcp:
+        if mcp and not host_outcome:
             application_error = _mcp_error(result, message)
             if application_error is not None:
                 # An application error is not a host permission decision.

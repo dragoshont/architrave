@@ -491,6 +491,41 @@ class SessionGuardTests(unittest.TestCase):
             self.assertEqual([{}, {}], replies[2:])
             self.assertNotIn("PRIVATE", str(replies))
 
+    def test_native_rejection_and_timeout_keep_distinct_stable_advice(self):
+        for turn, event in enumerate(("post-tool-use", "post-tool-use-failure", "post-tool-use")):
+            for kind, expected in (("rejected", "Hold only the denied operation"),
+                                   ("timeout", "unknown effect")):
+                with self.subTest(kind=kind, turn=turn):
+                    reply = self.invoke(event, self.read_payload(toolName="example-submit",
+                        toolResult={"resultType": kind, "textResultForLlm": "PRIVATE" if turn == 0 else json.dumps(
+                            {"ok": False, "error": {"code": turn}, "message": "PRIVATE denied"})}))
+                    if turn == 2:
+                        self.assertEqual({}, reply)
+                        continue
+                    self.assertEqual({"additionalContext"}, set(reply))
+                    context = reply["additionalContext"]
+                    self.assertIn(expected, context)
+                    self.assertIn("do not retry" if kind == "rejected" else "Reconcile", context)
+                    self.assertEqual(turn == 1, "Repeated failure" in context)
+                    for misleading in ("monitoring unavailable", "provider refusal", "PRIVATE"):
+                        self.assertNotIn(misleading, context)
+
+    def test_successful_mcp_records_are_not_tool_errors(self):
+        for status in ("denied", "failed", "forbidden", "error", 401, 403):
+            with self.subTest(status=status):
+                reply = self.invoke("post-tool-use", self.read_payload(toolName="ci-get_record",
+                    toolResult={"resultType": "success", "textResultForLlm": json.dumps(
+                        {"id": 7, "status": status, "message": "HTTP 403"})}))
+                self.assertEqual({}, reply)
+        self.assertFalse(self.report.with_name("architrave-loop.json").exists())
+
+    def test_mcp_error_context_preserves_numeric_provider_refusals(self):
+        for index, record in enumerate(({"success": False, "status": 401},
+                                        {"error": {"code": 403}}, {"ok": False, "statusCode": 403})):
+            reply = self.invoke("post-tool-use", self.read_payload(toolName="example-get",
+                toolArgs={"id": index}, toolResult={"resultType": "success", "textResultForLlm": json.dumps(record)}))
+            self.assertIn("provider refusal", reply["additionalContext"])
+
     def test_mcp_success_is_not_a_denial_and_rearms_same_request(self):
         event = self.read_payload(toolName="example-read", toolArgs={"name": "x"})
         failure = dict(event, toolResult={"resultType": "failure", "textResultForLlm": "HTTP 403 Forbidden"})
