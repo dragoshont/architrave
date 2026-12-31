@@ -78,11 +78,12 @@ Use for ANY technical issue:
 
 ## The Four Phases
 
-You MUST complete each phase before proceeding to the next.
+Use these phases as a guide, not a required sequence. Investigate the exact
+obstacle, ownership, authority and impact until you can take a safe scoped action.
 
 ### Phase 1: Root Cause Investigation
 
-**BEFORE attempting any correction or scoped mitigation:**
+**Use the checks relevant to the obstacle:**
 
 1. **Read Error Messages Carefully**
    - Don't skip past errors or warnings
@@ -219,47 +220,35 @@ You MUST complete each phase before proceeding to the next.
    - Run focused checks. Add a regression if existing coverage misses the defect.
    - Report observed results and any remaining limitations.
 
-4. **If Fix Doesn't Work**
-   - STOP
-   - Count: How many fixes have you tried?
-   - If < 3: Return to Phase 1, re-analyze with new information
-   - **If ≥ 3: STOP and question the architecture (step 5 below)**
-   - DON'T attempt Fix #4 without architectural discussion
+4. **If the fix fails**
+   - Compare the observed failure with the previous one. Stop that path if the
+     same failure recurs without new evidence or a materially different action.
+     Continue independent authorized work.
+   - Proceed when materially different evidence or a changed approach supports
+     a safe next action. Respect permissions, refusals and existing stops.
+     Reconcile unknown effects before retrying; never replay while uncertain.
+   - If the evidence points to shared coupling, inspect the design. Escalate
+     only a consequential unresolved architecture choice, with the tradeoff
+     and affected behavior. Attempt count alone says nothing about the cause.
 
-5. **If 3+ Fixes Failed: Question Architecture**
-
-   **Pattern indicating architectural problem:**
-   - Each fix reveals new shared state/coupling/problem in different place
-   - Fixes require "massive refactoring" to implement
-   - Each fix creates new symptoms elsewhere
-
-   **STOP and question fundamentals:**
-   - Is this pattern fundamentally sound?
-   - Are we "sticking with it through sheer inertia"?
-   - Should we refactor architecture vs. continue fixing symptoms?
-
-   **Discuss with your human partner before attempting more fixes**
-
-   This is NOT a failed hypothesis - this is a wrong architecture.
-
-## Red Flags - STOP and Follow Process
+## Red Flags
 
 If you catch yourself thinking:
 - "Quick fix for now, investigate later"
 - "Just try changing X and see if it works"
 - "Add multiple changes, run tests"
-- "Skip the test, I'll manually verify"
+- "I looked at the code, so the behavior must work"
 - "It's probably X, let me fix that"
 - "I don't fully understand but this might work"
 - "Pattern says X but I'll adapt it differently"
 - "Here are the main problems: [lists fixes without investigation]"
 - Proposing solutions before tracing data flow
-- **"One more fix attempt" (when already tried 2+)**
+- "Try the same thing again without changing anything"
 - **Each fix reveals new problem in different place**
 
-**ALL of these mean: STOP. Return to Phase 1.**
-
-**If 3+ fixes failed:** Question the architecture (see Phase 4.5)
+Revisit the unsupported assumption. Manual verification is valid when it
+exercises the actual behavior and compares the result with the expected outcome.
+It does not replace a separately required check.
 
 ## your human partner's Signals You're Doing It Wrong
 
@@ -270,7 +259,7 @@ If you catch yourself thinking:
 - "Ultra-think this" - Question fundamentals, not just symptoms
 - "We're stuck?" (frustrated) - Your approach isn't working
 
-**When you see these:** STOP. Return to Phase 1.
+Use the correction to identify what changed and check the affected assumption.
 
 ## Common Rationalizations
 
@@ -283,7 +272,7 @@ If you catch yourself thinking:
 | "Multiple fixes at once saves time" | Can't isolate what worked. Causes new bugs. |
 | "Reference too long, I'll adapt the pattern" | Partial understanding guarantees bugs. Read it completely. |
 | "I see the problem, let me fix it" | Seeing symptoms ≠ understanding root cause. |
-| "One more fix attempt" (after 2+ failures) | 3+ failures = architectural problem. Question pattern, don't fix again. |
+| "One more identical attempt" | Identify what changed or stop that path and continue independent work. |
 
 ## Quick Reference
 
