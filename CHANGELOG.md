@@ -7,6 +7,23 @@ Releases at or before **v0.8.12** are on the
 
 ## Unreleased
 
+## 1.2.7
+
+### Changed
+
+- Startup and the Architrave skill now share guidance that starts with the
+  requested behavior. If optional guidance or lifecycle access is denied,
+  report the gap and continue authorized work. Review follows owner direction
+  and risk rather than a fixed count.
+
+### Fixed
+
+- Hook advisories distinguish host denials, unknown timeout effects and local
+  prerequisites from successful MCP records that describe failed operations.
+- Adoption updates preserve owner text outside the managed AGENTS block.
+
+## 1.2.6
+
 ### Changed
 
 - Improvement approval requires `--session-id` and `--owner-event` identifying
