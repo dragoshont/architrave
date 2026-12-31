@@ -5,8 +5,10 @@
 Architrave is a well-tested steering mechanism based on experience gained over a year of spec-driven development.
 This is a source-test and retrospective description, not demonstrated behavioral
 causality. Current work uses lightweight goals and outcome milestones, owners,
-the smallest real test-first slice, parallel eligible work and compaction-resistant
+the shortest real executable action, parallel eligible work and compaction-resistant
 recorded task state. Diagnose real blockers and retain lessons from mistakes.
+Retire the vendored per-task review workflow from discovery while preserving
+explicit Run safety contracts and owner-authored documents.
 
 Three outcomes govern this cleanup: inventory actual consumers and removal
 boundaries; remove implicit formal-development gates and contradictory public

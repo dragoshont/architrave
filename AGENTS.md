@@ -3,7 +3,11 @@
 Architrave is **a well-tested steering mechanism based on experience gained over a year of spec-driven development**.
 That description reflects source tests and retrospective observation, not proven
 behavioral causality. Start with the owner's goal, 2-4 outcome milestones and the
-smallest real test-first slice; keep eligible independent work moving.
+shortest real executable action. Implement before scaffolding, run focused
+checks and select independent review by owner direction and risk.
+If optional guidance is denied, proceed from the available context. Report
+lifecycle unavailable if state is inaccessible; continue independent authorized
+work without inventing claims or bypassing required permissions.
 The canonical lifecycle source is `.architrave/state.yaml`, maintained through
 `python harness/architrave_cli.py state`; see `docs/lifecycle-state.md`.
 Existing `tasks.md` is a migration input or generated read-only view, never a
@@ -32,7 +36,7 @@ defaults to deny; explicit Run policy may authorize a bounded target and operati
 - `knowledge/` — platform packs (`apple.md`, `microsoft.md`, `web.md`) + `backend.md` + `operations-ux.md` + `design-tokens.md` + `execution-policy.md` + `learning-loop.md` + `yagni.md` + `runtime-v2.md` for durable control-plane semantics.
 - `kit/` — `architrave.config.schema.json` (the per-repo config keystone) + `examples/`.
 - `plugin.json` + `.github/plugin/marketplace.json` — Copilot agent-plugin + self-hosting marketplace.
-- `.codex-plugin/plugin.json` + `skills/` + `.codex/` — eight Architrave plugin-only Codex/ChatGPT skills (including explicit-only agent, skill, and MCP authoring) plus six vendored MIT/Apache-2.0 skills (sources and licences in README) plus generated project roles. Adoption copies roles only with `--codex`.
+- `.codex-plugin/plugin.json` + `skills/` + `.codex/` — eight Architrave plugin-only Codex/ChatGPT skills (including explicit-only agent, skill, and MCP authoring) plus five vendored MIT/Apache-2.0 skills (sources and licences in README) plus generated project roles. Adoption copies roles only with `--codex`.
 - `templates/` + `tools/install_update.py` — the per-repo installer and what it injects.
 
 ## Conventions when changing the kit

@@ -42,9 +42,9 @@ action. Re-review only affected behavior and cross-impact.
 For development; explicit owner changes take precedence.
 For ordinary reversible work within already-authorized scope, infer
 applicability from existing scope/risk, no fresh approval or owner opt-in.
-This path overrides the legacy ordering and review routing below: implement, mark Code ready when
-written, then run focused checks (one real regression if none), ONE final
-independent adversarial review, affected corrections/verification, authorized
+Take the shortest real executable action: implement, mark Code ready when
+written, then run focused checks (one real regression if none). Use independent
+review only as required by the owner and risk policy. Follow with affected corrections/verification, authorized
 commit/push/merge, exact readback and matching source closure. Reuse the existing
 requirement and settled architecture/design decisions; add no upfront
 specification/design/review approval ceremony. Prefer the existing implementer
@@ -66,9 +66,7 @@ retrying, rephrasing, rerouting or disguising a real external refusal as a local
 experiment, including by changing model/account/provider/tool/path. Preserve
 UNKNOWN reservations/no-resend and the existing 2-4 outcome milestones.
 
-Otherwise retain the existing development loop for expressly selected compatibility
-work or higher-risk scope requiring that route, subject to owner counts and risk
-floors. Do not infer that route from missing information or access:
+For multi-case work:
 1. Work one case at a time: analyze acceptance/design, implement, focused checks
    (one real regression if none), code ready, authorized scoped commit.
 2. Inspect discoverable facts; settle routine choices using existing conventions.
@@ -77,8 +75,8 @@ floors. Do not infer that route from missing information or access:
    not a mandatory child for every ambiguity. Hold affected behavior; continue
    independent cases. Release only after a task correction records
    its sourced decision; missing support never permits guessing.
-3. With all in-scope code ready, run two independent final sidebar reviews
-   by default; route accepted findings as task corrections to fresh implementers;
+3. Bind required reviews to the frozen candidate. Route accepted corrections
+   to the authorized implementer, not the reviewer;
    recheck fixes on integrated source before authorized delivery and target verification.
 
 At assignment, record 2-4 definitive outcome milestones in existing task
@@ -122,7 +120,7 @@ Source merge is not product acceptance. Activation needs its safe checkpoint and
 real authority; never interrupt unrelated active targets or model work.
 
 Code ready means written implementation, not verified delivery. Missing implementation
-or unresolved specifications block it; qualification/permission holds block dependent operations.
+or unresolved behavior blocks it; qualification/permission holds block dependent operations.
 Include in-scope producer/consumer wiring, not just unconnected helpers.
 After corrections, returns or resume/compaction, restore case, holds,
 next action and review/delivery phase from canonical state and host evidence.

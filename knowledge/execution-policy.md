@@ -8,13 +8,15 @@ compaction through recorded task state, not a formal development framework.
 Source tests and retrospective observation do not prove behavioral causality.
 Preserve ordinary user specification documents and actual safety consumers.
 
-The current default uses the canonical lifecycle API and `.architrave/state.yaml`
+When available, use the canonical lifecycle API and `.architrave/state.yaml`
 (`docs/lifecycle-state.md`), with blank, In progress and Code ready progress.
 Existing tasks.md is imported once at a reconciled ownership boundary; after
 selection it is historical or a generated compatibility view, not writable authority.
 Malformed selected state fails explicitly; do not fall back to tasks.md, SPEC
 or a legacy Run. Restore the case, phase and next action from scoped state
-context and actual host observations.
+context and actual host observations. If inaccessible, report lifecycle unavailable,
+preserve known ownership and continue independent authorized work. Do not invent
+claims, require adoption, retry denied reads or infer permission for effects.
 Original owner requests and later corrections govern scope; tasks,
 observable behavior and actual evidence govern progress. Do not create SPEC.md,
 REQ rows, delivery declarations or new approval stages to perform ordinary work.
@@ -317,17 +319,17 @@ no new registry/schema. A scope gap alone does not establish a compaction cause.
 
 For ordinary reversible work within already-authorized scope, infer
 applicability from existing scope/risk, no fresh approval or owner opt-in.
-This path overrides the legacy ordering and review routing below: implement, mark Code ready when
-written, then run focused checks, ONE final independent adversarial review,
-affected corrections/verification, authorized commit/push/merge, exact readback
+Take the shortest real executable action: implement, mark Code ready when
+written, then run focused checks. Use independent review only as required by
+the owner and risk policy. Follow with affected corrections/verification,
+authorized commit/push/merge, exact readback
 and matching source closure. Prefer the existing implementer within owned scope;
 the same independent reviewer rechecks affected findings and paths only.
 No mandatory fresh role or phase-by-phase approval/claim ceremony; retain current
 bounded ownership and change it only when actual scope or owner changes.
 Owner-required review counts, high-risk approvals and higher review floors bind.
 Existing explicitly selected compatibility/design/Run contracts remain intact,
-not a default formal SDD procedure. The following existing loop remains applicable outside this
-ordinary already-authorized path.
+not a default formal SDD procedure.
 
 For an ordinary already-authorized isolated reversible local experiment, when genuine
 owner/host/security/service/provider/risk execution controls permit, implement,
@@ -378,14 +380,10 @@ UNKNOWN reservations/no-resend and the existing 2-4 outcome milestones.
    its evidence before releasing the hold. Clarification is not another mutable
    implementation wave. Requested parallel research does not authorize parallel
    implementation or early delivery.
-3. After all in-scope cases are code ready, run two independent read-only
-   sidebar reviews of the complete implementation against the governing
-   acceptance and design by default.
+3. Select independent review by owner direction and the Verification risk floors.
    Preserve the owner's requested review count, coverage split and host routing.
-   Without owner settings, split coverage between acceptance conformance and design/risk, give
-   both reviewers the same frozen revision, keep each unaware of the other's
-   verdict, and prefer model families other than the implementer's when the host
-   offers model choice (`review.crossFamily` enforces this when configured).
+   When multiple independent reviews are required, give reviewers the same frozen revision
+   and keep verdicts independent. Cover acceptance, real consumers and failure paths.
    Trivial edits and mechanical changes fully proven by deterministic evidence
    need no semantic review unless the owner or risk policy requires it.
    Required checks and higher review floors remain mandatory.
@@ -393,13 +391,11 @@ UNKNOWN reservations/no-resend and the existing 2-4 outcome milestones.
    that changes expected behavior as a source-linked task correction and
    reject the rest with a reason. Require a governing criterion, relevant source
    and concrete consequence for each accepted finding; speculation is not a
-   verified defect. Route accepted fixes to fresh implementer
-   sidebar sessions grouped by owned area, never to the reviewers; the
-   coordinator may apply a one-line fix directly. Address findings, rerun
+   verified defect. Route accepted fixes to the authorized implementer, never to the reviewers.
+   Address findings, rerun
    affected checks and refresh affected review evidence before authorized
-   deployment: the original reviewers re-check only the affected findings.
-   After two fix rounds that leave the same serious finding open without new
-   evidence, stop retrying that finding and bring the exact conflict to the
+   deployment: recheck only affected behavior and cross-impact.
+   If a serious finding recurs without new evidence, stop retrying that finding and bring the exact conflict to the
    owner. Continue independent authorized work. Verify the actual requested target after
    deployment. Review routing, deployment stack and destination are task-specific, not universal
    defaults; this loop does not authorize an unrequested deployment.
@@ -432,8 +428,9 @@ stops, high-risk approvals, required checks and explicit empirical criteria.
 Lead with a short TL;DR: exact outcome, next action and actual blocker, if any;
 detail on demand, no repetitive template when the result is known.
 
-Unresolved specifications or missing implementation block Code ready and cannot
-be silently omitted from final review. Written implementation may be Code ready
+Unresolved behavior or missing implementation blocks Code ready for the
+affected case, not independent work. A specification document is not a prerequisite.
+Written implementation may be Code ready
 while qualification or permission holds remain. Such holds stay attached to their
 exact dependent operation and acceptance criterion and still block dependent
 deployment or delivery acceptance; they do not prevent independent source review.

@@ -1278,8 +1278,31 @@ class InstallUpdateTests(unittest.TestCase):
         self.assertEqual((target / "AGENTS.md").read_bytes(), original)
         self.assertFalse(directory.exists())
 
+    def test_update_replaces_only_owned_stanza_and_preserves_project_sources(self) -> None:
+        target = self.workspace / "owner instructions"
+        target.mkdir()
+        prefix = b"# Owner  \r\nKeep this first.\r\n\r\n"
+        suffix = b"\r\n## Local decisions\r\nKeep this last.  \r\n\r\n"
+        sources = {"SPEC.md": b"# Product scope\r\n", "tasks.md": b"Owner notes  \n"}
+        for name, data in sources.items():
+            (target / name).write_bytes(data)
+        instructions = target / "AGENTS.md"
+        instructions.write_bytes(prefix)
+        self.run_cli("install", "--profile", "knowledge", str(target))
+        self.assertTrue(instructions.read_bytes().startswith(prefix))
+        begin, end = self.module.BEGIN.encode(), self.module.END.encode()
+        instructions.write_bytes(prefix + begin + b"\nold test-first slice\n" + end + suffix)
+        stanza = (ROOT / "templates/AGENTS.stanza.md").read_bytes().rstrip()
+        for _ in range(2):
+            self.run_cli("update", str(target))
+            self.assertEqual(instructions.read_bytes(), prefix + begin + b"\n" + stanza + b"\n" + end + suffix)
+            for name, data in sources.items():
+                self.assertEqual((target / name).read_bytes(), data)
+
     def test_malformed_agents_markers_never_discard_owner_instructions(self) -> None:
         for content in (
+            f"Owner example: {self.module.BEGIN}keep{self.module.END}\n",
+            f"{self.module.BEGIN}\nfirst\n{self.module.END}\nowner\n{self.module.BEGIN}\nsecond\n{self.module.END}\n",
             f"# Owner\n{self.module.BEGIN}\nold managed text\n## Owner policy\nKeep user data.\n",
             f"{self.module.BEGIN}\n{self.module.BEGIN}\nold\n{self.module.END}\n{self.module.END}\n",
             f"{self.module.END}\nowner text\n{self.module.BEGIN}\n",

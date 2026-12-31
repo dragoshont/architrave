@@ -1440,19 +1440,19 @@ def update_agents_stanza(managed: ManagedRoot, kit: Path) -> None:
     if _lstat(path) is None:
         content = "# AGENTS.md\n"
     else:
-        content = managed.require_file("AGENTS.md").read_text(encoding="utf-8")
+        content = managed.require_file("AGENTS.md").read_bytes().decode("utf-8")
     if content.count(BEGIN) != content.count(END):
         raise InstallerError(f"{managed.label}: AGENTS.md has unbalanced managed markers; repair it before updating")
-    while True:
-        begin = content.find(BEGIN)
-        if begin < 0:
-            break
-        end = content.find(END, begin + len(BEGIN))
-        if end < 0 or BEGIN in content[begin + len(BEGIN):end]:
-            raise InstallerError(f"{managed.label}: AGENTS.md has malformed managed markers; repair it before updating")
-        content = content[:begin] + content[end + len(END) :]
     stanza = (kit / "templates" / "AGENTS.stanza.md").read_text(encoding="utf-8").rstrip()
-    refreshed = f"{content.rstrip()}\n\n{BEGIN}\n{stanza}\n{END}\n"
+    block = f"{BEGIN}\n{stanza}\n{END}"
+    if BEGIN in content:
+        begin, end = content.index(BEGIN), content.index(END)
+        if content.count(BEGIN) != 1 or end < begin or BEGIN not in content.splitlines() or END not in content.splitlines():
+            raise InstallerError(f"{managed.label}: AGENTS.md has malformed managed markers; repair it before updating")
+        refreshed = content[:begin] + block + content[end + len(END):]
+    else:
+        separator = "\n" if content.endswith("\n") else "\n\n"
+        refreshed = content + separator + block + "\n"
     managed.replace_bytes("AGENTS.md", refreshed.encode("utf-8"))
     print("  ok AGENTS.md stanza refreshed")
 

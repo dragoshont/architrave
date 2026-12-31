@@ -14,12 +14,14 @@ skill's reported directory (`../..`), not repository cwd or guessed caches.
   or unavailable identity; a path in a prompt is not proof of destination.
   Missing sources on another ref do not authorize changing the assigned base.
   Report denied host authorization without bypassing it or retrying unchanged.
-- Work to assigned task/attempt IDs and acceptance from canonical `state context`.
+- When available, use the parent's scoped lifecycle. Work to assigned task/attempt IDs and acceptance from canonical `state context`.
+  If missing or denied, report lifecycle unavailable; continue independent
+  authorized work within the known assignment. Never invent ownership or claims.
   Use the parent's state API with `--worker <assigned-id>` only for that
   attempt's observations, evidence and retained results. The coordinator alone
   writes shared authority: do not rewrite state, revise intent, select outputs
   or integrate candidates yourself.
-  Read `docs/lifecycle-state.md` from the supplied kit when using that protocol.
+  Consult `docs/lifecycle-state.md` if accessible when using that protocol.
   Without selected state, existing tasks.md is migration input only. Read current
   corrections and failed approaches first. Report actual progress and evidence;
   never edit tasks outside your assignment or recreate the retired SPEC workflow.
@@ -132,14 +134,15 @@ skill's reported directory (`../..`), not repository cwd or guessed caches.
 
 ## Development
 
-Apply canonical route selection/ordering from `agents/architrave.agent.md`
-(Development loop) and `knowledge/execution-policy.md` before the legacy sequence
-below, including ordinary Code ready-first and authorized isolated experiment-first
+Use the shortest real executable action against the requested behavior.
+Implement before scaffolding, run focused checks, and report actual gaps and the
+next permitted action. Use independent review only per owner/risk. When accessible,
+apply canonical route selection/ordering from `agents/architrave.agent.md`
+(Development loop) and `knowledge/execution-policy.md`, including ordinary Code ready-first and authorized isolated experiment-first
 precedence. Real execution controls, owner-required review, refusals,
 UNKNOWN/no-resend and required review before production still bind;
 explicitly selected compatibility or safety-only Run retains its contract.
-Ordinary work follows the owner's goal, outcome milestones and smallest real
-test-first slice, not a formal SDD procedure. Preserve user specification docs,
+Ordinary work follows the owner's goal and outcome milestones, not a formal SDD procedure. Preserve user specification docs,
 recorded task criteria, receipts and active consumer contracts.
 
 For a multi-case assignment, follow the parent's development loop one case at

@@ -9,7 +9,10 @@ Ordinary user specification documents remain valid inputs, not files to delete.
 ## Keep the goal, not a competing diary
 
 Record the original owner request, bounded tasks and 2-4 outcome milestones in
-the existing [lifecycle API](lifecycle-state.md). Use criteria that distinguish
+the existing [lifecycle API](lifecycle-state.md) when available. If denied or
+missing, report lifecycle unavailable and continue independent authorized work
+without inventing ownership, bypassing holds or creating a second ledger.
+Use criteria that distinguish
 the requested behavior from a plausible substitute. Keep corrections tied to
 their source; an agent interpretation is fallible and is not new permission.
 Import existing tasks.md once after ownership reconciliation; selected state
@@ -23,8 +26,9 @@ Missing producer/consumer wiring is still missing implementation.
 
 ## Work and recover
 
-Start the smallest real test-first slice. Preserve the failing check, change the
-owned behavior and run the focused oracle. Use actual provider/runtime evidence
+Take the shortest real executable action against the target. Implement the
+owned behavior before scaffolding, run focused checks and select independent
+review by owner direction and risk. Use actual provider/runtime evidence
 when the requested outcome needs it; a green source test is not installed proof.
 Do not create a new specification framework, ceremonial approval stage or
 unrequested fake result to make the check pass.

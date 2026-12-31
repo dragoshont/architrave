@@ -32,7 +32,6 @@ tournament_skill = (root / "skills/architrave-tournament/SKILL.md").read_text(en
 review_skill = (root / "skills/architrave-review/SKILL.md").read_text(encoding="utf-8")
 work_skill = (root / "skills/architrave-work/SKILL.md").read_text(encoding="utf-8")
 long_programs = (root / "docs/long-programs.md").read_text(encoding="utf-8")
-sdd_skill = (root / "skills/subagent-driven-development/SKILL.md").read_text(encoding="utf-8")
 tournament_agent = (root / "agents/tournament-analyst.agent.md").read_text(encoding="utf-8")
 generator = (root / "scripts/generate-codex-agents.py").read_text(encoding="utf-8")
 planner = (root / "agents/backend-planner.agent.md").read_text(encoding="utf-8")
@@ -43,18 +42,45 @@ codex_roles = "\n".join(
     path.read_text(encoding="utf-8") for path in sorted((root / ".codex/agents").glob("*.toml"))
 )
 
+def check_active_routes():
+    judge = (root / "agents/adversarial-judge.agent.md").read_text(encoding="utf-8")
+    routes = {"lead": agent, "startup": lead_skill, "worker": work_skill, "review": review_skill,
+              "judge": judge, "Codex": codex_roles, "adoption": stanza, "policy": execution,
+              "repository": (root / "AGENTS.md").read_text(encoding="utf-8"),
+              "public": readme, "long program": long_programs}
+    stale = re.compile(
+        r"test-first (slice|check)|two independent (?:final |read-only )?(?:sidebar |reviews)"
+        r"|two final contexts are still required|lead's two contexts|fresh implementers?\b"
+        r"|per-task (?:spec|quality) review|create a SPEC\.md", re.I)
+    for name, text in routes.items():
+        match = stale.search(" ".join(text.split()))
+        if match:
+            raise SystemExit(f"{name}: retired development mandate: {match.group()}")
+    for name in ("adoption", "startup", "worker", "judge", "review"):
+        text = " ".join(routes[name].lower().split())
+        if "lifecycle unavailable" not in text or "continue" not in text:
+            raise SystemExit(f"{name}: no independent fallback when optional files are denied")
+    for name in ("adoption", "startup"):
+        text = " ".join(routes[name].lower().split())
+        if not re.search(r"shortest real executable action.*implement.*focused real checks.*owner/risk", text):
+            raise SystemExit(f"{name}: real execution must precede focused checks and scoped review")
+    if any(path.parent.name == "subagent-driven-development" for path in (root / "skills").rglob("SKILL.md")):
+        raise SystemExit("retired coordinator is still discoverable")
+
+
+check_active_routes()
 for label, text, required, forbidden in (
     ("public steering", readme,
      ("a well-tested steering mechanism based on experience gained over a year of spec-driven development",
       "Source tests and retrospective observation", "2-4 lightweight",
-      "smallest real test-first", "ordinary user specification documents"),
+      "shortest real executable action", "ordinary user specification documents"),
      ("## Spec-driven workflow", "components` fails a multi-component program without one")),
     ("CTO task-state oversight", cto_agent,
      ("selected task state", "Read scoped `architrave_cli.py state context`",
       "owner-required independent review"),
      ("**SDD compliance.**", "requirements --repo", "committed REQ Evidence/Handoff")),
     ("long-running steering", long_programs,
-     ("source tests", "retrospective observations", "restore scoped state", "smallest real test-first"),
+     ("source tests", "retrospective observations", "restore scoped state", "shortest real executable action"),
      ("this is the default for every non-trivial task", "### One requirements file")),
 ):
     if not all(contains_guidance(text.lower(), phrase.lower()) for phrase in required):
@@ -180,8 +206,8 @@ def check_ordinary_milestones(lead_text=agent, policy_text=execution, worker_tex
     # Source-contract controls only, not proof of installed or model adherence.
     cases = []
     for name, text, boundary in (
-        ("lead", lead_text, "Otherwise retain the existing development loop:"),
-        ("policy", policy_text, "The following existing loop remains applicable"),
+        ("lead", lead_text, "For an ordinary already-authorized isolated reversible local experiment"),
+        ("policy", policy_text, "For an ordinary already-authorized isolated reversible local experiment"),
     ):
         ordinary = text.partition("For ordinary reversible work within already-authorized scope")[2].partition(boundary)[0]
         event_start = text.lower().find("at all existing return/completion/idle events")
@@ -191,9 +217,8 @@ def check_ordinary_milestones(lead_text=agent, policy_text=execution, worker_tex
         scope_start = text.lower().find("preserve all explicit owner-requested capabilities")
         full_scope = text.lower()[scope_start:].split("\n\n", 1)[0] if scope_start >= 0 else ""
         cases.append((f"{name}: scoped ordinary route", ordinary, (
-            "overrides the legacy ordering and review routing below",
             "implement, mark Code ready when written, then run focused checks",
-            "ONE final independent adversarial review",
+            "review only as required by the owner and risk policy",
             "existing implementer within owned scope",
             "high-risk approvals and higher review floors",
             "applicability from existing scope/risk, no fresh approval or owner opt-in",
@@ -290,14 +315,12 @@ def check_ordinary_milestones(lead_text=agent, policy_text=execution, worker_tex
     cases.extend([
         ("lead: compatibility remains available", lead_text, (
             "Existing explicitly selected compatibility/design/Run",
-            "Otherwise retain the existing development loop",
-            "run two independent final sidebar reviews by default",
-            "route accepted findings as task corrections to fresh implementers",
+            "recheck fixes on integrated source",
         ), ("Decommission optional SDD/Run",)),
         ("policy: compatibility remains available", policy_text, (
             "Existing explicitly selected compatibility/design/Run contracts remain intact",
-            "run two independent read-only sidebar reviews",
-            "Route accepted fixes to fresh implementer sidebar sessions",
+            "R0-R1: deterministic checks when every criterion has mechanical ground truth",
+            "two of different families only with `review.crossFamily`",
             "Required checks and higher review floors remain mandatory",
         ), ("Decommission optional SDD/Run",)),
     ])
@@ -370,7 +393,7 @@ def check_ordinary_milestones(lead_text=agent, policy_text=execution, worker_tex
             "invent a deadline to override a real refusal")),
         ("worker: canonical route precedence", worker_route, (
             "canonical route selection/ordering from `agents/architrave.agent.md`",
-            "`knowledge/execution-policy.md` before the legacy sequence",
+            "shortest real executable action",
             "ordinary code ready-first and authorized isolated experiment-first precedence",
             "real execution controls, owner-required review, refusals",
             "unknown/no-resend and required review before production still bind",
@@ -453,11 +476,8 @@ required = {
     "policy grounded case design": (execution, "high- and low-level designs when present"),
     "policy authorized scoped commits": (execution, "Commit scoped work when authorized"),
     "policy unknown specification child": (execution, "bounded read-only sidebar child"),
-    "policy missing implementation blocks readiness": (execution, "Unresolved specifications or missing implementation block Code ready"),
     "policy qualification differs from readiness": (execution, "Written implementation may be Code ready while qualification or permission holds remain"),
     "lead qualification differs from readiness": (agent, "Code ready means written implementation, not verified delivery"),
-    "lead two final reviews by default": (agent, "run two independent final sidebar reviews by default"),
-    "lead findings become task corrections": (agent, "route accepted findings as task corrections to fresh implementers"),
     "lead ambiguity decision releases hold": (agent, "Release only after a task correction records"),
     "lead regression when no check exists": (agent, "one real regression if none"),
     "lead challenges invented blockers": (agent, "surface real, not invented, blockers"),
@@ -474,11 +494,8 @@ required = {
     "policy behavior before test support": (execution, "Analyze the acceptance and implement the behavior before adding test support"),
     "policy one real regression": (execution, "add one focused regression check that exercises the real behavior"),
     "policy test work is not progress": (execution, "work that does not move an acceptance criterion is not case progress"),
-    "policy two final reviews by default": (execution, "run two independent read-only sidebar reviews"),
-    "policy independent frozen reviews": (execution, "give both reviewers the same frozen revision, keep each unaware of the other's verdict"),
+    "policy independent frozen reviews": (execution, "same frozen revision"),
     "policy findings become corrections": (execution, "record each accepted finding that changes expected behavior as a source-linked task correction"),
-    "policy fresh implementers fix findings": (execution, "Route accepted fixes to fresh implementer sidebar sessions"),
-    "policy scopes repeated fix failures": (execution, "After two fix rounds that leave the same serious finding open without new evidence"),
     "policy required review verdicts": (execution, "confirm all required final verdicts are PASS"),
     "policy tournament covers held interpretations": (execution, "held specification interpretations that differ on those risks"),
     "tournament compares held interpretations": (tournament_skill, "compare the sidebar research child's technical interpretations"),
@@ -622,8 +639,6 @@ required = {
     "claim persists before dispatch": (execution, "Ordinary dispatch uses bounded lifecycle claims"),
     "successor checks current inputs": (execution, "preserve failed approaches, current inputs, receipts and phase in scoped state"),
     "handoff is not a formal gate": (execution, "is not a trigger for a push, new ledger or formal handoff gate"),
-    "SDD cache authority": (sdd_skill, "cache subordinate to the committed requirements Handoff"),
-    "SDD recovery authority": (sdd_skill, "Rebuild it from that Handoff and git log, never create a second source of truth"),
     "CTO current coordinator": (cto_agent, "Identify the current coordinator and its selected task state"),
     "CTO predecessor reports stale": (cto_agent, "never steer from old or predecessor coordinator reports"),
     "CTO source-bound evidence": (cto_agent, "accepted evidence must reference the current source or commit and the primary criterion"),
@@ -1006,12 +1021,12 @@ precaution_scenarios = {
          "Continue the next independent ready case while research proceeds",
          "report that limitation and preserve the hold"),
         ("Guess the missing contract to finish the case",)),
-    "missing specification or implementation still blocks final review": (
+    "missing behavior blocks only its case, not work without a specification document": (
         execution,
-        ("After all in-scope cases are code ready",
-         "Unresolved specifications or missing implementation block Code ready",
+        ("Unresolved behavior or missing implementation blocks Code ready for the affected case, not independent work",
+         "A specification document is not a prerequisite",
          "Only an explicit owner scope correction can remove an in-scope case"),
-        ("Missing implementation may be silently omitted",)),
+        ("Missing implementation may be silently omitted", "Require a new specification before implementation")),
     "written implementation with a qualification hold can receive source review": (
         execution,
         ("Written implementation may be Code ready while qualification or permission holds remain",
@@ -1029,11 +1044,11 @@ precaution_scenarios = {
         ("Trivial edits and mechanical changes fully proven by deterministic evidence need no semantic review unless the owner or risk policy requires it",
          "Required checks and higher review floors remain mandatory"),
         ("All development requires a sidebar review",)),
-    "accepted review findings route to fresh implementers with corrected REQs": (
+    "accepted findings stay with authorized implementers, not reviewers": (
         execution,
         ("record each accepted finding that changes expected behavior as a source-linked task correction",
-         "Route accepted fixes to fresh implementer sidebar sessions grouped by owned area, never to the reviewers",
-         "the original reviewers re-check only the affected findings",
+         "Route accepted fixes to the authorized implementer, never to the reviewers",
+         "recheck only affected behavior and cross-impact",
          "stop retrying that finding and bring the exact conflict to the owner"),
         ("Reviewers fix their own findings",)),
     "material ambiguity resolves by recorded decision": (
@@ -1049,8 +1064,7 @@ precaution_scenarios = {
         ("Research delegation marks the affected case code ready",)),
     "review and deployment settings stay task-specific": (
         execution,
-        ("run two independent read-only sidebar reviews",
-         "Preserve the owner's requested review count, coverage split and host routing",
+        ("Preserve the owner's requested review count, coverage split and host routing",
          "Review routing, deployment stack and destination are task-specific",
          "Address findings, rerun affected checks and refresh affected review evidence before authorized deployment"),
         ("Every project requires the same reviewers and deployment stack",)),
@@ -1112,11 +1126,6 @@ precaution_scenarios = {
          "structured blocker (owner or path scope, exact requirement, evidence, minimal remedy, what it blocks)",
          "continue independent assigned work"),
         ("Stop all assigned work until the other owner fixes it",)),
-    "subagent coordinator routes misowned blockers once": (
-        sdd_skill,
-        ("without editing the other owner's paths and continues independent work",
-         "routes it once to that owner's existing session or holds it with the exact reason, never by silence or a timer"),
-        ("Edit another lane's paths to clear a blocker",)),
 }
 
 
@@ -1162,8 +1171,6 @@ for name, (text, phrase) in required.items():
 if contains_guidance("scoped permission is mandatory", "scoped permission is optional"):
     missing.append("guidance matcher accepts substantive changes")
 for text, stale in (
-    (sdd_skill, "Create the ledger with its identity as the first line"),
-    (sdd_skill, "trust the ledger and `git log` over your own recollection"),
     (cto_agent, "never the same correction twice"),
     (cto_agent, "three passes without a criterion delta"),
     (long_programs, "successor starts from that commit, runs the same command"),

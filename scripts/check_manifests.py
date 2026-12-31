@@ -114,7 +114,7 @@ EXPECTED_SKILLS = {
     'architrave', 'architrave-agent-authoring', 'architrave-cto',
     'architrave-mcp-integration', 'architrave-review', 'architrave-skill-authoring',
     'architrave-tournament', 'architrave-work', 'skill-creator',
-    'subagent-driven-development', 'systematic-debugging',
+    'systematic-debugging',
     'verification-before-completion', 'webapp-testing', 'writing-skills',
 }
 EXCLUDED_DIRS = {'.git', 'node_modules', '.architrave', '__pycache__'}
@@ -300,7 +300,7 @@ def validate_all(validator):
     codex = documents.get('.codex-plugin/plugin.json', {})
     v.expect(codex.get('skills') == './skills/' and 'agents' not in codex, 'Codex plugin skills-only contract')
     actual_skills = {path.parent.name for path in (ROOT / 'skills').glob('*/SKILL.md')}
-    v.expect(actual_skills == EXPECTED_SKILLS, 'plugin skill inventory (8 Architrave + 6 vendored)',
+    v.expect(actual_skills == EXPECTED_SKILLS, 'plugin skill inventory (8 Architrave + 5 vendored)',
              f'plugin skill inventory differs: expected {sorted(EXPECTED_SKILLS)}, actual {sorted(actual_skills)}')
     for filename in ('.github/plugin/marketplace.json', '.claude-plugin/marketplace.json'):
         try:

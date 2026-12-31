@@ -21,8 +21,8 @@ See [evidence and limits](docs/lifecycle-evidence.md),
    outcome milestones in existing task criteria or notes. Reuse settled design
    decisions and ordinary user specification documents; do not generate SPEC/REQ
    declarations, a second plan authority or a new approval gate.
-2. **Smallest real slice.** Establish the smallest real test-first check for the
-   requested behavior, implement the owned change and run focused checks.
+2. **Smallest real slice.** Take the shortest real executable action against the
+   requested target, implement the owned behavior before scaffolding and run focused checks.
    Preserve existing tests; do not fabricate provider results. Code ready records
    written implementation, not successful runtime qualification.
 3. **Owners and parallel work.** Keep one writer per mutable scope and one
@@ -31,9 +31,9 @@ See [evidence and limits](docs/lifecycle-evidence.md),
    Diagnose the exact obstacle, check its owner and authority, and continue
    unaffected work. Real refusals, stops and uncertain effects still bind.
 4. **Review and delivery.** Apply the owner's review count and risk requirements.
-   The case-by-case route uses two independent final reviews by default after
-   all in-scope code is written; the ordinary reversible route has its scoped
-   review rule. Accepted corrections return to their authorized implementers.
+   Mechanical work can rely on deterministic evidence when it covers every
+   criterion and no higher floor applies. Return fixes to authorized implementers
+   and recheck affected behavior and cross-impact.
    Merge, packaging, release and installed behavior are separate outcomes.
 
 Use the [lead contract](agents/architrave.agent.md) and
@@ -45,7 +45,7 @@ makes the decision material, not for every edit.
 
 ## Recorded task state
 
-Current structured work lives in **`.architrave/state.yaml`**, maintained through
+When available, structured work lives in **`.architrave/state.yaml`**, maintained through
 `python harness/architrave_cli.py state`. The
 [lifecycle API](docs/lifecycle-state.md) keeps goals, tasks, criteria, original
 sources, corrections, attempts, scoped evidence and idempotent receipts in one
@@ -141,11 +141,11 @@ skills. Vendored third-party skills retain their upstream licenses:
 
 | Skill | Source / license |
 | --- | --- |
-| `subagent-driven-development`, `systematic-debugging`, `verification-before-completion`, `writing-skills` | [Superpowers](https://github.com/obra/superpowers), MIT |
+| `systematic-debugging`, `verification-before-completion`, `writing-skills` | [Superpowers](https://github.com/obra/superpowers), MIT |
 | `skill-creator`, `webapp-testing` | [Anthropic skills](https://github.com/anthropics/skills), Apache-2.0 |
 
-The vendored SDD skill remains a separately selectable compatibility asset, not
-the Architrave default. Existing consumers and license files are preserved.
+The retired Superpowers subagent workflow and its MIT license remain in Git
+history, not plugin discovery. This does not remove selected Run compatibility.
 
 ## Install the plugin
 

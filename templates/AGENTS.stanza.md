@@ -1,23 +1,28 @@
 <!-- Managed by Architrave; edit the kit. -->
 ## Architrave
 
-For non-trivial work use the `architrave` skill or adopted
+For non-trivial work use the available `architrave` skill or adopted
 `.github/agents/architrave.agent.md`, not both copies.
 That lead contract owns delegation, verification and stop rules.
-Steer from the owner's goal, 2-4 outcome milestones, owners and the smallest real
-test-first slice. Learn from observed mistakes, not assumed behavioral causality.
+Steer from the owner's full goal, 2-4 outcome milestones and owners.
+Skip denied optional reads; no path grant is needed for guidance. Use normal
+authorization for real operations. Learn from observations, not assumed causality.
 Preserve user specification documents; do not introduce a formal SDD procedure.
 If copied alone, follow repository instructions without claiming adoption.
 Read-only questions and trivial edits need no board or sidebar.
 
-Development loop: one case, acceptance/design, focused checks, authorized commit;
-inspect facts and hold consequential unresolved choices for a scoped decision; all code
-ready, then two independent reviews by default unless the owner specifies otherwise;
-fix findings via task corrections before
-authorized deployment; restore case/phase after interruptions.
+Development loop: one case, take the shortest real executable action against
+the actual target, implement before scaffolding, run focused real checks, and
+use independent review per owner/risk only. Commit only when authorized.
+Trace prerequisites to their producer and authority; reject circular gates.
+Hold consequential choices, not independent work. Restore case/phase on resume.
+Report exact remaining scope and next executable action before stopping.
 
-Use `python harness/architrave_cli.py state` (`docs/lifecycle-state.md`):
-import tasks.md after ownership reconciliation, then use state as sole authority.
+Use `python harness/architrave_cli.py state` when available (`docs/lifecycle-state.md`).
+Import tasks.md once after ownership reconciliation. Selected state alone
+governs tasks; never fall back to another ledger. If missing or denied, report
+lifecycle unavailable and continue independent authorized work with known
+ownership. Never invent claims or bypass conflicts, refusals or required evidence.
 Read scoped context before dispatch/resume; preserve owner-goal coverage, sources and acceptance.
 Statuses are blank, In progress and Code ready.
 Do not create SPEC.md, REQ rows or delivery declarations for routine work.

@@ -3,6 +3,16 @@ name: architrave-review
 description: Explicitly run a read-only Architrave rubric review of a frozen proposal or implementation and return PASS, REVISE, or FAIL with evidence.
 ---
 
+For a frozen candidate, stay read-only. Reconstruct the full owner goal and
+walk the shortest real executable action from the first user command. Trace
+each prerequisite to its producer and authority, including circular gates.
+Compare actual outcomes and negative paths, not schema or test counts. Report
+reproducible defects, expected versus observed behavior, remaining scope and
+the next executable action. Recheck only affected behavior and cross-impact.
+If optional guidance is denied, use this brief without retrying. Report
+lifecycle unavailable if state is inaccessible; continue permitted inspection.
+Never invent evidence, waive required checks or bypass host permissions.
+
 For a session/run performance review, use `docs/session-audit.md`: collect
 explicitly selected real host sessions (optionally one turn) with
 `python "<kit-root>\harness\architrave_cli.py" session-audit collect`, assess
@@ -22,12 +32,10 @@ an audit finding or approval never expands existing operation permissions.
 
 Prefer the host-native reviewer role where available, using a visible sidebar
 session for independent proposal/implementation review. The existing Judge is
-the rubric source/fallback, not an additional duplicate critic. Final development
-review uses the lead's two independent sidebar sessions after all code is written,
-one with the intent/real-consumer charge and one with the adversarial
-identity/scope/failure charge (`gates/rubric.md` **Final review charges**); one
-session doing both counts once. Bounded interim review follows the applicable
-risk policy. Bind each review to the exact candidate commit/tree, base, criteria,
+the rubric source/fallback, not an additional duplicate critic. Follow owner
+direction and applicable risk floors. When multiple reviews are required,
+respect assigned coverage and independent verdicts; one session counts once.
+Bind each review to the exact candidate commit/tree, base, criteria,
 config and checker identities, and pass changed files from
 `git diff --name-status <base> <candidate>`, which also covers a clean checkout.
 The structured `Verdict:` line or machine `verdict` field decides; prose
@@ -36,7 +44,7 @@ re-request the review. Report outcomes as written, verified, accepted, merged,
 deployed or stale/unknown, never one standing in for another. Do not silently
 replace requested visible review with a hidden native subagent.
 Pass the frozen review subject, original owner messages and attached reference assets,
-acceptance criteria, `gates/rubric.md`, and deterministic evidence.
+acceptance criteria, `gates/rubric.md` when accessible, and deterministic evidence.
 Require one PASS/REVISE/FAIL verdict with findings
 by severity and uncovered requested criteria. Use the rubric's compact output;
 do not repeat the contract or score irrelevant dimensions.
@@ -73,13 +81,9 @@ For ordinary direct work, return the review in conversation; do not create a
 Run, receipt or report solely to record a review. This does not waive required
 source-bound admission for an existing Run or authorized external operation.
 For R3/R4 request `effort: high`, mapped only to what the host exposes (auto
-tier or `reasoning_effort`), else none; never name a model. For bounded interim
-review one independent review suffices; final development still requires the
-lead's two contexts. Only when `review.crossFamily` is true (building Architrave
-itself) does R3/R4 need two different families: get the second through a model
-override on the same native reviewer when the host allows it, otherwise through
-`adversarial-judge`. Do not invent a model pin or bypass host selection to obtain
+tier or `reasoning_effort`), else none; never name a model. R3/R4 semantic
+review requires one independent reviewer, or two different families with
+`review.crossFamily`. Do not invent a model pin or bypass host selection to obtain
 different families. Unavailable cross-family evidence remains a scoped review
 hold; the Run runtime rejects duplicate same-family R3/R4 gate admission
-(`DUPLICATE_REVIEW_FAMILY`). Two final contexts are still required by the lead;
-two contexts alone do not prove cross-family qualification.
+(`DUPLICATE_REVIEW_FAMILY`). Two contexts alone do not prove cross-family qualification.
