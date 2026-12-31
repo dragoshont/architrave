@@ -37,7 +37,10 @@ See [evidence and limits](docs/lifecycle-evidence.md),
    Merge, packaging, release and installed behavior are separate outcomes.
 
 Use the [lead contract](agents/architrave.agent.md) and
-[execution policy](knowledge/execution-policy.md) for the actual routing.
+[active-solving sequence](knowledge/execution-policy.md#active-solving-sequence) for routing,
+[ownership-aware problem management](knowledge/execution-policy.md#ownership-aware-problem-management)
+for blockers and [final review and publication handoff](knowledge/execution-policy.md#final-review-and-publication-handoff)
+for delivery.
 No role procession, repeated pre-review or routine phase approval is required.
 Compare alternatives when
   an architecture choice, migration, security concern or recurring failure
@@ -264,6 +267,10 @@ retains source/evidence binding and recovery limits.
 Update through the host manager, then reconcile copied/customized roles before
 an authorized `tools/install_update.py update --agents` (and `--codex` if used).
 Plain update preserves local agents/configuration and is intentionally partial.
+It names managed roles whose bytes differ, without inferring whether they are
+customized or outdated. The kit stamp does not certify those roles.
+For a smaller local Copilot install, use the [verified serving projection](docs/delivery-authenticity.md#local-serving-projection);
+the repository marketplace still serves the full source.
 See [migration](kit/MIGRATION.md).
 
 Never restart active sessions merely to adopt a candidate. Keep their loaded

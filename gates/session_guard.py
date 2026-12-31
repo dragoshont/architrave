@@ -21,15 +21,26 @@ from problem_management import diagnose_tool_result, diagnostic_context
 
 
 def bootstrap_context() -> str:
-    skill = Path(__file__).resolve().parents[1] / "skills/architrave/SKILL.md"
+    root = Path(__file__).resolve().parents[1]
+    marker = "Architrave@UNKNOWN"
+    try:
+        version = json.loads((root / "plugin.json").read_text(encoding="utf-8"))["version"]
+        if isinstance(version, str) and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][\w.+-]+)?", version):
+            marker = f"Architrave@{version}"
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    skill = root / "skills/architrave/SKILL.md"
     try:
         core, end, _ = skill.read_text(encoding="utf-8").partition("## Startup\n")[2].partition("\n## ")
         if end and core.strip():
-            return " ".join(core.split())
+            return marker + " " + " ".join(core.split())
     except (OSError, UnicodeError):
         pass
-    return ("Architrave startup guidance unavailable. Continue independent authorized work; "
-            "preserve scope and permissions, report unavailable capabilities and exact remaining work.")
+    return (f"{marker} startup guidance unavailable. Preserve full owner scope and corrections; "
+            "hold consequential choices. UNKNOWN is not permission or completion. Respect refusals, "
+            "stops and permissions; never retry denied reads or duplicate uncertain effects. "
+            "Use permitted architrave_cli.py state only; otherwise report lifecycle unavailable. "
+            "Continue independent authorized work; report exact remaining scope and next executable action.")
 
 
 def _field(payload: dict[str, object], camel: str, snake: str) -> object:

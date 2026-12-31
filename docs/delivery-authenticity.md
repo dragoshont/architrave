@@ -614,6 +614,50 @@ retain its exact commit/tree, Git archive and inventory rather than invent a tag
 or reinstall a retired beta. It does not satisfy tagged-release execution proof.
 No release or publication is authorized by this recipe.
 
+### Local serving projection
+
+For a committed local candidate on POSIX, use this alternative to the full-kit
+copy in steps 2–3. Run from the source checkout. `PACKAGE` must be a new
+directory under a private parent; use a fresh isolated host home for trials.
+Packaging reads **HEAD**, not worktree edits. Run the full validator in source,
+not in the plugin (the repository's own config and developer commands target
+the full checkout).
+
+```text
+python scripts/check_manifests.py --package "$PACKAGE"
+copilot plugin marketplace add "$PACKAGE/marketplace"
+copilot plugin install "$ID"
+copilot plugin list --json
+copilot plugin marketplace list --json
+python scripts/check_manifests.py --verify-serving "$PACKAGE" --installed "$INSTALLED"
+```
+
+Use the printed `id` for `ID`. Match enabled ID, version and registered local
+marketplace root; take `INSTALLED` from the manager's actual absolute plugin
+path. Never substitute the predicted path for a missing manager observation.
+Only register after a successful build. The generated outer catalog points to
+`./architrave`; the unchanged source catalog's `.` is **not** the distribution.
+Do not move or edit a registered root. Roll back by switching registrations
+to the preserved prior root, not by rebuilding over it.
+
+`source.tar` is the full Git archive. `inventory.json` binds its SHA-256,
+commit/tree, seven version fields, outer catalog digest and separate sorted
+source and serving inventories (path, POSIX mode, length and SHA-256).
+Verification recomputes from Git and rejects extra files, links and drift.
+Use `python -B` and `PYTHONDONTWRITEBYTECODE=1` for installed checks. Run
+`scripts/test-delivery-check.py`, `scripts/test-session-guard.py` and
+`scripts/test-delivery-audit.py` from the reported root. The installer,
+native bridge, ribbon, skills including CTO and explicit Run support stay
+intact. This proves neither registration nor loaded instructions by itself.
+
+**2026-12-31 baseline** (`3679afa`): 335 files / 8,185,080 bytes versus
+180 / 3,444,174 projected (57.9% fewer bytes). Only root `assets/`,
+`benchmarks/` and `scripts/` except the three regressions are omitted.
+These are uncompressed file bytes, not a budget or prompt measurement.
+The normalized Startup section accounts for 1,270 characters / 130 words of
+source overlap with the hook; the manifest marker adds one word. A skill
+reference or truncated event cannot establish duplicate loaded context.
+
 ### 2. Compare the complete archive with Git and the actual kit path
 
 List the archive first, then extract only into the new private directory using

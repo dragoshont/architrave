@@ -261,6 +261,7 @@ def codex_toml_contract():
 
 
 def validate_all(validator):
+    from bump_version import FIELDS
     v = validator
     print('== JSON well-formed ==')
     documents = {}
@@ -274,14 +275,8 @@ def validate_all(validator):
     print('== version in sync (the Claude pin footgun) ==')
     version = documents.get('plugin.json', {}).get('version', 'MISSING')
     v.expect(version != 'MISSING', 'plugin version present', 'plugin.json .version is missing')
-    fields = (('.claude-plugin/plugin.json', ('version',)),
-              ('.codex-plugin/plugin.json', ('version',)),
-              ('.github/plugin/marketplace.json', ('metadata', 'version')),
-              ('.github/plugin/marketplace.json', ('plugins', 0, 'version')),
-              ('.claude-plugin/marketplace.json', ('metadata', 'version')),
-              ('.claude-plugin/marketplace.json', ('plugins', 0, 'version')))
     synchronized = version != 'MISSING'
-    for filename, keys in fields:
+    for filename, keys in FIELDS[1:]:
         try:
             value = documents[filename]
             for key in keys:
@@ -420,7 +415,7 @@ def validate_all(validator):
 
     print('== Python syntax ==')
     try:
-        for pattern in PYTHON_FILES + ('scripts/check_manifests.py', 'scripts/bump_version.py',
+        for pattern in PYTHON_FILES + ('scripts/check_manifests.py', 'scripts/bump_version.py', 'scripts/serving.py',
                                        'scripts/test-config-profiles.py', 'scripts/test-gates.py',
                                        'scripts/test-manifest-scanner.py', 'scripts/test-validate-run.py'):
             files = glob.glob(str(ROOT / pattern))
@@ -453,8 +448,18 @@ def validate_all(validator):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--scan-only', action='store_true')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--scan-only', action='store_true')
+    mode.add_argument('--package', type=Path, help='project committed HEAD into a new private directory')
+    mode.add_argument('--verify-serving', type=Path, help='verify package against HEAD and manager path')
+    parser.add_argument('--installed', type=Path, help='actual local marketplace plugin path')
     args = parser.parse_args(argv)
+    if bool(args.verify_serving) != bool(args.installed):
+        parser.error('--verify-serving and --installed must be used together')
+    if args.package or args.verify_serving:
+        from serving import project
+        project(ROOT, args.package or args.verify_serving, args.installed)
+        return 0
     validator = Validator()
     if args.scan_only:
         validator.repository_scans()

@@ -1384,6 +1384,31 @@ def install_agents(managed: ManagedRoot, kit: Path, profile: str) -> None:
     print("  ok agents -> .github/agents/")
 
 
+def report_preserved_agents(managed: ManagedRoot, kit: Path, profile: str) -> None:
+    print("  - agents left unchanged (--agents replaces managed roles; reconcile local edits first)")
+    try:
+        require_source_tree(kit / "agents", "update")
+    except (InstallerError, OSError):
+        print("    comparison unavailable: packaged agents/")
+        return
+    for source in sorted((kit / "agents").glob("*.agent.md")):
+        if profile == "knowledge" and source.name.removesuffix(".agent.md") not in KNOWLEDGE_AGENTS:
+            continue
+        relative = f".github/agents/{source.name}"
+        try:
+            require_source_file(source, "update")
+            managed.preflight_file(relative)
+            if _lstat(managed.path(relative)) is None:
+                print(f"    missing: {relative}")
+                continue
+            with managed.pinned_parent(relative) as (name, parent):
+                content, _ = ManagedTransaction._read_entry(name, parent)
+            if content != source.read_bytes():
+                print(f"    differs from kit: {relative}")
+        except (InstallerError, OSError):
+            print(f"    comparison unavailable: {relative}")
+
+
 def update_agents(managed: ManagedRoot, kit: Path, profile: str) -> None:
     managed.ensure_dir(".github/agents")
     if profile == "knowledge":
@@ -1625,7 +1650,7 @@ def update(args: argparse.Namespace, kit: Path) -> int:
     if args.agents:
         update_agents(managed, kit, profile)
     else:
-        print("  - agents left unchanged (use --agents to refresh .github/agents/)")
+        report_preserved_agents(managed, kit, profile)
     copy_shared_assets(managed, kit)
     if profile == "knowledge":
         for name in ("constitution-apple.md", "constitution-windows.md"):

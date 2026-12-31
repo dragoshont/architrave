@@ -1,5 +1,14 @@
 # Roadmap
 
+## Serving distribution
+
+Keep the verified Git archive and source tests separate from the local Copilot
+projection. A physical split of `harness/architrave_runtime.py` (467,859 bytes
+at `3679afa`) is future work, not a file exclusion. First isolate shared locking,
+atomic persistence and identity helpers; prove lifecycle Run migration,
+board snapshots, CLI routing, recovery and native bridge compatibility before
+deferring any imports. Measure ordinary lifecycle startup separately from disk size.
+
 ## Steering-only cleanup candidate
 
 Architrave is a well-tested steering mechanism based on experience gained over a year of spec-driven development.

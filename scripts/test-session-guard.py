@@ -558,10 +558,16 @@ class SessionGuardTests(unittest.TestCase):
             shutil.copyfile(ROOT / name, target)
         result = subprocess.run([sys.executable, "-B", str(self.home / "gates/session_guard.py"), "session-start"],
                                 cwd=self.home, input="{}", text=True, capture_output=True, check=True)
-        self.assertEqual({"additionalContext": guard.bootstrap_context()}, json.loads(result.stdout))
+        context = json.loads(result.stdout)["additionalContext"]
+        self.assertEqual("Architrave@UNKNOWN " + guard.bootstrap_context().split(" ", 1)[1], context)
         self.assertIn("report lifecycle unavailable", result.stdout)
         self.assertIn("continue authorized work", result.stdout)
         self.assertFalse((self.home / ".architrave").exists())
+        (self.home / "skills/architrave/SKILL.md").unlink()
+        fallback = subprocess.run(result.args, cwd=self.home, input="{}", text=True, capture_output=True, check=True)
+        for rule in ("owner scope", "UNKNOWN is not permission", "Respect refusals", "lifecycle unavailable",
+                     "Continue independent authorized work"):
+            self.assertIn(rule, json.loads(fallback.stdout)["additionalContext"])
         for path in ("agents/architrave.agent.md", "harness/architrave_cli.py"):
             refusal = self.invoke("post-tool-use", self.read_payload(toolArgs={"path": path},
                                   toolResult={"resultType": "denied"}))
@@ -599,7 +605,9 @@ class SessionGuardTests(unittest.TestCase):
             self.assertLessEqual(len(context.split()), 140)
             self.assertNotIn(str(ROOT), context)
             skill = (ROOT / "skills/architrave/SKILL.md").read_text()
-            self.assertIn(context, " ".join(skill.split()))
+            marker, core = context.split(" ", 1)
+            self.assertEqual("Architrave@" + json.loads((ROOT / "plugin.json").read_text())["version"], marker)
+            self.assertIn(core, " ".join(skill.split()))
             for rule in ("invoke architrave", "full scope", "shortest real executable action",
                          "implement", "focused real checks", "owner/risk", "no replacement gate",
                          "report lifecycle unavailable", "continue authorized work", "next executable action"):

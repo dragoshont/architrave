@@ -155,7 +155,12 @@ class InstallUpdateTests(unittest.TestCase):
         (application / "knowledge/backend.md").write_bytes(adoption_baseline(
             "knowledge/backend.md",
         ))
-        self.run_cli("update", str(application))
+        report = self.run_cli("update", str(application)).stdout
+        self.assertEqual(
+            {f".github/agents/{name}" for name, data in baseline_roles.items()
+             if data != (ROOT / "agents" / name).read_bytes()},
+            {line.split(": ", 1)[1] for line in report.splitlines() if "differs from kit:" in line},
+        )
         for relative, original in baseline_roles.items():
             self.assertEqual((application / ".github/agents" / relative).read_bytes(), original)
         self.assertEqual(
@@ -261,7 +266,12 @@ class InstallUpdateTests(unittest.TestCase):
         codex_judge = target / ".codex/agents/architrave-judge.toml"
         baseline_judge = adoption_baseline(".codex/agents/architrave-judge.toml")
         codex_judge.write_bytes(baseline_judge)
-        self.run_cli("update", str(target))
+        lead = target / ".github/agents/architrave.agent.md"
+        lead.write_text("local instructions\n", encoding="utf-8")
+        report = self.run_cli("update", str(target)).stdout
+        self.assertIn("differs from kit: .github/agents/architrave.agent.md", report)
+        self.assertNotIn("custom.agent.md", report)
+        self.assertEqual(lead.read_text(encoding="utf-8"), "local instructions\n")
         self.assertTrue(all(path.exists() for path in legacy_agents))
         self.assertEqual(codex_judge.read_bytes(), baseline_judge)
         self.run_cli("update", "--codex", str(target))

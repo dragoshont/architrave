@@ -132,6 +132,29 @@ def main():
                 validator.python_only()
             assert validator.failed, 'tracked policy silently skipped git failure'
         print('ok    tracked entrypoint lookup errors fail closed')
+        if os.name == 'posix':
+            package = Path(directory).resolve() / 'package'
+            command = [sys.executable, ROOT / 'scripts/check_manifests.py']
+            result = subprocess.check_output([*command, '--package', package])
+            kit = Path(json.loads(result)['path'])
+            verify = [*command, '--verify-serving', package, '--installed', kit]
+            assert subprocess.check_output(verify) == result
+            receipt = json.loads((package / 'inventory.json').read_bytes())
+            tracked = set(subprocess.check_output(['git', 'ls-tree', '-r', '--name-only', 'HEAD'],
+                                                  cwd=ROOT, text=True).splitlines())
+            assert {row['path'] for row in receipt['source']['files']} == tracked
+            assert not (kit / 'assets').exists() and not (kit / 'benchmarks').exists()
+            assert {p.name for p in (kit / 'scripts').iterdir()} == {
+                'test-delivery-check.py', 'test-session-guard.py', 'test-delivery-audit.py'}
+            for path in (kit / 'plugin.json', kit / 'extra', package / 'marketplace/.github/plugin/marketplace.json'):
+                previous = path.read_bytes() if path.exists() else None
+                path.write_bytes(b'changed')
+                assert subprocess.run(verify, capture_output=True).returncode != 0, path
+                if previous is None:
+                    path.unlink()
+                else:
+                    path.write_bytes(previous)
+            print('ok    exact archive and distinct serving membership, bytes and catalog')
     print('MANIFEST-SCANNER: PASS')
     return 0
 
