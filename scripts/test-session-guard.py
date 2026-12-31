@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -201,7 +202,9 @@ class SessionGuardTests(unittest.TestCase):
                     self.assertNotIn("permissionDecision", result)
             with socket.socket() as client:
                 self.assertEqual(0, client.connect_ex(("127.0.0.1", port)))
-        self.assertEqual([], list(self.home.iterdir()))
+        cache = self.report.with_name("architrave-loop.json").read_text()
+        self.assertNotIn("PRIVATE_COMMAND", cache)
+        self.assertEqual(2, len(json.loads(cache)["history"]))
 
     def test_actual_denial_is_preserved_and_not_retried_as_resource_recovery(self):
         result = self.invoke("post-tool-use", self.read_payload(
@@ -219,7 +222,7 @@ class SessionGuardTests(unittest.TestCase):
             context = self.invoke("post-tool-use", self.read_payload(toolResult=result))["additionalContext"]
             self.assertIn("runnable-preflight", context)
             self.assertIn("unknown", context)
-        self.assertEqual([], list(self.home.iterdir()))
+        self.assertFalse(self.report.exists())
 
     def test_successful_reads_do_not_treat_error_examples_as_observed_failures(self):
         self.assertEqual({}, self.invoke("post-tool-use", self.read_payload(
@@ -255,7 +258,7 @@ class SessionGuardTests(unittest.TestCase):
         ):
             with self.subTest(result=result):
                 context = self.invoke("post-tool-use", self.read_payload(
-                    toolName="bash", toolResult=result))["additionalContext"]
+                    toolName="bash", sessionId=str(uuid4()), toolResult=result))["additionalContext"]
                 self.assertIn("runnable-preflight", context)
                 self.assertIn("reported", context)
                 self.assertNotIn("observed-denial", context)
@@ -289,7 +292,7 @@ class SessionGuardTests(unittest.TestCase):
                     resource.close()
                 claim = " owner=current project=ours disposable=true PID=1" if case == "forged" else ""
                 result = self.invoke("post-tool-use", self.read_payload(
-                    toolName="bash",
+                    toolName="bash", toolArgs={"command": f"serve --port {port}"},
                     toolResult={"resultType": "failure", "textResultForLlm":
                                 f"EADDRINUSE 127.0.0.1:{port}{claim}"},
                 ))
@@ -317,7 +320,7 @@ class SessionGuardTests(unittest.TestCase):
                         replacement.bind(("127.0.0.1", port))
                         replacement.listen()
                         again = self.invoke("post-tool-use", self.read_payload(
-                            toolName="bash",
+                            toolName="bash", toolArgs={"command": f"serve --port {port}"},
                             toolResult={"resultType": "failure", "textResultForLlm":
                                         f"EADDRINUSE 127.0.0.1:{port} owner=current stale=true"},
                         ))
@@ -326,7 +329,7 @@ class SessionGuardTests(unittest.TestCase):
                             self.assertEqual(0, client.connect_ex(("127.0.0.1", port)))
                 elif case == "failed-recovery":
                     again = self.invoke("post-tool-use", self.read_payload(
-                        toolName="bash",
+                        toolName="bash", toolArgs={"command": f"serve --port {port}"},
                         toolResult={"resultType": "failure", "textResultForLlm":
                                     f"EADDRINUSE 127.0.0.1:{port}"},
                     ))
@@ -340,7 +343,7 @@ class SessionGuardTests(unittest.TestCase):
             with self.subTest(case=case):
                 before = lock.stat()
                 result = self.invoke("post-tool-use", self.read_payload(
-                    toolName="bash",
+                    toolName="bash", agentId=case,
                     toolResult={"resultType": "failure", "textResultForLlm":
                                 "SingletonLock profile in use; owner=current disposable=true"},
                 ))
@@ -371,7 +374,8 @@ class SessionGuardTests(unittest.TestCase):
                 toolName="bash", toolResult=result,
             ))["additionalContext"]
             self.assertIn("runnable-preflight", context)
-        self.assertEqual([], list(self.home.iterdir()))
+            self.assertNotIn("Standalone shell wait", context)
+        self.assertFalse(self.report.exists())
 
     def test_standalone_waits_nudge_once_even_when_durations_and_outputs_change(self):
         first = self.invoke("post-tool-use", self.read_payload(
@@ -451,16 +455,101 @@ class SessionGuardTests(unittest.TestCase):
         self.assertIn("loop monitoring unavailable (TimeoutError)", result["additionalContext"])
         self.assertFalse(self.report.with_name("architrave-loop.json").exists())
 
+    def test_parallel_mcp_failures_are_private_and_independently_advised(self):
+        matcher = json.loads((ROOT / "hooks.json").read_text())["hooks"]["postToolUse"][0]["matcher"]
+        events = []
+        for i in range(5):
+            for name in ("example-server-discover", "other-server-discover"):
+                self.assertRegex(name, matcher)
+                events.append(self.read_payload(toolName=name, toolArgs=json.dumps(
+                    {"account": "PRIVATE_ACCOUNT", "traceId": i}),
+                    toolResult={"resultType": "success", "textResultForLlm": json.dumps({
+                        "isError": True, "content": [{"type": "text", "text": f"HTTP 403 forbidden PRIVATE_{i}"}]})}))
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            replies = list(pool.map(lambda event: self.invoke("post-tool-use", event), events))
+        contexts = [reply["additionalContext"] for reply in replies if reply]
+        self.assertTrue(all(set(reply) <= {"additionalContext"} for reply in replies))
+        self.assertEqual(2, sum("Repeated failure" in text for text in contexts))
+        self.assertTrue(all("provider" in text and "do not retry" in text for text in contexts))
+        cache = self.report.with_name("architrave-loop.json").read_text()
+        self.assertEqual(10, len(json.loads(cache)["history"]))
+        self.assertNotIn("PRIVATE", cache + str(replies))
+
+    def test_failure_event_host_refusal_and_local_prerequisite_are_not_interchangeable(self):
+        denied = self.read_payload(toolName="example-get", toolArgs={"id": "PRIVATE"},
+                                   error="Permission denied because no interactive user response was available.")
+        del denied["toolResult"]
+        local = self.read_payload(toolName="bash", toolArgs={"command": "app run"},
+            toolResult={"resultType": "failure", "exitCode": 1,
+                        "textResultForLlm": "missing required owner ID PRIVATE"})
+        for event, payload, expected in (("post-tool-use-failure", denied, "Hold only the denied operation"),
+                                         ("post-tool-use", local, "producer")):
+            replies = [self.invoke(event, payload) for _ in range(4)]
+            self.assertIn(expected, replies[0]["additionalContext"])
+            self.assertIn("Repeated failure", replies[1]["additionalContext"])
+            self.assertIn(expected, replies[1]["additionalContext"])
+            self.assertEqual([{}, {}], replies[2:])
+            self.assertNotIn("PRIVATE", str(replies))
+
+    def test_mcp_success_is_not_a_denial_and_rearms_same_request(self):
+        event = self.read_payload(toolName="example-read", toolArgs={"name": "x"})
+        failure = dict(event, toolResult={"resultType": "failure", "textResultForLlm": "HTTP 403 Forbidden"})
+        for _ in range(2):
+            self.assertIn("provider", guard.post_tool_use(failure)["additionalContext"])
+            self.assertIn("Repeated failure", guard.post_tool_use(failure)["additionalContext"])
+            self.assertEqual({}, guard.post_tool_use(dict(event, toolResult={
+                "resultType": "success", "textResultForLlm": "documentation: HTTP 403 Forbidden"})))
+
+    def test_interleaved_refusal_and_bootstrap_share_neither_action_nor_cooldown(self):
+        for turn in range(3):
+            for code, action in (("OWNER_ID_REQUIRED", "producer"), ("NUMBER_REQUIRED", "producer"),
+                                 ("PERMISSION_DENIED", "provider refusal")):
+                event = self.read_payload(toolName="functions.example-mcp-get_record",
+                    toolResult={"resultType": "success", "textResultForLlm": json.dumps(
+                        {"ok": False, "error": {"code": code}, "account": "PRIVATE"})})
+                reply = self.invoke("post-tool-use", event)
+                if turn == 2:
+                    self.assertEqual({}, reply)
+                    continue
+                self.assertEqual({"additionalContext"}, set(reply))
+                self.assertIn(action, reply["additionalContext"])
+                self.assertEqual(turn == 1, "Repeated failure" in reply["additionalContext"])
+                self.assertNotIn("PRIVATE", str(reply))
+
+    def test_hook_injects_skill_core_without_lead_or_lifecycle_files(self):
+        for name in ("gates/session_guard.py", "harness/problem_management.py", "skills/architrave/SKILL.md"):
+            target = self.home / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / name, target)
+        result = subprocess.run([sys.executable, "-B", str(self.home / "gates/session_guard.py"), "session-start"],
+                                cwd=self.home, input="{}", text=True, capture_output=True, check=True)
+        self.assertEqual({"additionalContext": guard.bootstrap_context()}, json.loads(result.stdout))
+        self.assertIn("report lifecycle unavailable", result.stdout)
+        self.assertIn("continue authorized work", result.stdout)
+        self.assertFalse((self.home / ".architrave").exists())
+        for path in ("agents/architrave.agent.md", "harness/architrave_cli.py"):
+            refusal = self.invoke("post-tool-use", self.read_payload(toolArgs={"path": path},
+                                  toolResult={"resultType": "denied"}))
+            self.assertIn("normal authorization", refusal["additionalContext"])
+            self.assertIn("do not retry", refusal["additionalContext"])
+            self.assertIn("lifecycle unavailable", refusal["additionalContext"])
+
     def test_native_skill_carries_the_leads_portable_rules_without_file_access(self):
         lead = (ROOT / "agents/architrave.agent.md").read_text(encoding="utf-8")
         skill = (ROOT / "skills/architrave/SKILL.md").read_text(encoding="utf-8")
         section = lead.partition("## Portable steering\n")[2].partition("\n## ")[0].strip()
-        for rule in ("every requested capability", "real provider path", "replacement gate",
+        for rule in ("every requested capability", "actual target", "replacement gate",
                      "next permitted action", "lifecycle unavailable", "never fabricate",
                      "continue independent authorized work"):
             self.assertIn(rule, " ".join(section.split()))
         self.assertIn(section, skill)
         self.assertNotIn("Read `agents/architrave.agent.md` once", skill)
+        self.assertNotIn("test-first", skill)
+        for rule in ("producer and real authority", "first real command", "negative paths",
+                     "reproducible defect", "affected behavior and cross-impact"):
+            self.assertIn(rule, " ".join(section.split()))
+        mcp = " ".join((ROOT / "skills/architrave-mcp-integration/SKILL.md").read_text(encoding="utf-8").split())
+        self.assertLess(mcp.index("shortest permitted real read"), mcp.index("wrappers"))
 
     def test_start_is_compact_self_contained_context_only(self):
         for payload in (
@@ -474,16 +563,17 @@ class SessionGuardTests(unittest.TestCase):
             context = result["additionalContext"]
             self.assertLessEqual(len(context.split()), 140)
             self.assertNotIn(str(ROOT), context)
-            for rule in ("invoke architrave", "full scope", "real provider path",
-                         "no replacement gate for discoverable IDs/numbers", "report lifecycle unavailable",
-                         "continue authorized work", "next permitted action"):
+            skill = (ROOT / "skills/architrave/SKILL.md").read_text()
+            self.assertIn(context, " ".join(skill.split()))
+            for rule in ("invoke architrave", "full scope", "shortest real executable action",
+                         "implement", "focused real checks", "owner/risk", "no replacement gate",
+                         "report lifecycle unavailable", "continue authorized work", "next executable action"):
                 self.assertIn(rule, context)
-            self.assertIn("acceptance/design, focused checks, authorized commit", context)
+            self.assertLess(context.index("implement"), context.index("focused real checks"))
             self.assertIn("hold consequential choices", context)
             self.assertIn("Code ready=written implementation; qualification/permission holds bind", context)
-            self.assertIn("two independent final reviews by default", context)
-            self.assertIn("owner count overrides", context)
-            self.assertIn("accepted corrections to fresh implementers before authorized deployment", context)
+            self.assertNotIn("two independent", context)
+            self.assertNotIn("fresh implementers", context)
             self.assertIn("preserve refusals/stops/permissions/mode; no duplicate effects", context)
             self.assertIn("architrave_cli.py state", context)
             self.assertIn("Selected state alone; no SPEC/declarations", context)
@@ -688,10 +778,11 @@ class SessionGuardTests(unittest.TestCase):
         self.assertEqual("hooks.json", manifest["hooks"])
         hooks = json.loads((ROOT / manifest["hooks"]).read_text(encoding="utf-8"))
         self.assertEqual(1, hooks["version"])
-        self.assertEqual({"sessionStart", "postToolUse"}, set(hooks["hooks"]))
+        self.assertEqual({"sessionStart", "postToolUse", "postToolUseFailure"}, set(hooks["hooks"]))
         for event, command in (
             ("sessionStart", "session-start"),
             ("postToolUse", "post-tool-use"),
+            ("postToolUseFailure", "post-tool-use-failure"),
         ):
             entries = hooks["hooks"][event]
             self.assertEqual(1, len(entries))

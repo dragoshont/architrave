@@ -132,7 +132,7 @@ class QualityCadenceTests(unittest.TestCase):
 
     def test_scoped_session_hooks_do_not_restore_quality_polling(self):
         hooks = json.loads((ROOT / "hooks.json").read_text(encoding="utf-8"))["hooks"]
-        self.assertEqual({"sessionStart", "postToolUse"}, set(hooks))
+        self.assertEqual({"sessionStart", "postToolUse", "postToolUseFailure"}, set(hooks))
         self.assertNotIn("preToolUse", hooks)
         for entries in hooks.values():
             for entry in entries:

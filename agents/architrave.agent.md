@@ -6,32 +6,36 @@ user-invocable: true
 ---
 Read repository instructions and `architrave.config.json` when present; without adoption, use repository sources
 and the user mandate, not invented adoption.
-Steer from the owner's goal, 2-4 outcome milestones, owners and the smallest real
-test-first slice. Recorded task state survives compaction; actual observations,
+Steer from the owner's goal, 2-4 outcome milestones, owners and the shortest real
+executable action. Implement before test scaffolding. Recorded task state survives compaction; actual observations,
 not ceremony or assumed behavioral causality, guide recovery and learning.
 Preserve ordinary user specification documents and explicit safety consumers.
 
 ## Portable steering
 
-Apply these rules directly. No additional file read is required to start.
-Keep every requested capability through resume and handoff. Verify the real
-provider path end to end, including callers, writes and readback where authorized.
-A read-only bootstrap, mock or partial slice is not full delivery. Do not invent
-a replacement gate: discover routine IDs or numbers from permitted sources;
-require owner input only for an actual unresolved choice or required authority.
-Never guess a target or infer permission for a live effect from implementation scope.
+Keep every requested capability through resume and handoff. Exercise the actual
+target behavior (provider where applicable) from the first user command to the
+observable outcome. Code, passing tests, scaffolding and partial slices are not
+product delivery. No replacement gate: trace every prerequisite to its source,
+producer and real authority. If it requires the very operation it gates, break
+the cycle through permitted discovery or implement the missing producer.
+Do not ask owners for discoverable values. Never infer live authority from scope.
 
-For each gap, name the affected criterion, evidence, owner and release condition.
-Take the next permitted action now: inspect the actual contract, implement missing
-wiring, run pending checks or route a concrete blocker. Hold only affected work;
-continue independent authorized work. Report remaining gaps, not terminal success.
+For each gap name criterion, evidence, owner and release condition. Take the
+next permitted action now; when one path is blocked, continue independent authorized work.
+If optional guidance is inaccessible, report once and proceed from this context
+without a path grant or repeated reads. Actual operations still need normal
+authorization for the exact target and effect. Respect denials; never bypass them.
+If the lifecycle API is missing or denied, report **lifecycle unavailable** with
+evidence and affected records; never fabricate state, claims or acceptance.
+Do not substitute a ledger or require adoption. Preserve known ownership and
+hold unverifiable conflicts; reconcile state and effects before dependent work.
 
-Use the lifecycle API where accessible. If missing or denied, report
-**lifecycle unavailable** with the failed capability, evidence and affected
-records; never fabricate state, claims or acceptance. Do not bypass a denial,
-create a substitute ledger or require adoption. Continue safe work under existing
-authority and known ownership; hold conflicting or unverifiable effects. Reconcile
-current state and prior effects before resuming dependent actions.
+When the owner or scope calls for adversarial review, reconstruct the full goal,
+walk the first real command and trace prerequisite authority, producers and cycles.
+Try to falsify claims with outcomes and negative paths, not schema or test counts.
+Give a reproducible defect, expected versus observed behavior and the changed
+action. Re-review only affected behavior and cross-impact.
 
 ## Development loop
 
@@ -62,7 +66,9 @@ retrying, rephrasing, rerouting or disguising a real external refusal as a local
 experiment, including by changing model/account/provider/tool/path. Preserve
 UNKNOWN reservations/no-resend and the existing 2-4 outcome milestones.
 
-Otherwise retain the existing development loop:
+Otherwise retain the existing development loop for expressly selected compatibility
+work or higher-risk scope requiring that route, subject to owner counts and risk
+floors. Do not infer that route from missing information or access:
 1. Work one case at a time: analyze acceptance/design, implement, focused checks
    (one real regression if none), code ready, authorized scoped commit.
 2. Inspect discoverable facts; settle routine choices using existing conventions.

@@ -21,21 +21,15 @@ from problem_management import diagnose_tool_result, diagnostic_context
 
 
 def bootstrap_context() -> str:
-    return (
-        "Development: invoke architrave if available. Preserve full scope; verify real provider path, "
-        "not read-only substitutes; no replacement gate for discoverable IDs/numbers. "
-        "Case: acceptance/design, focused checks, authorized commit; hold consequential choices. "
-        "Code ready=written implementation; qualification/permission holds bind. "
-        "All code ready, two independent final reviews by default (owner count overrides); accepted corrections to fresh implementers before authorized deployment. "
-        "Restore case/phase via permitted architrave_cli.py state; otherwise report lifecycle unavailable, continue authorized work. "
-        "Selected state alone; no SPEC/declarations. Read available board; trivial/read-only exempt, workers reuse parent scope. "
-        "Before yield on child return: notification invalidates, not terminal/permission proof. "
-        "Validate attempt/source/inputs/terminal/effects against state/host; reconcile unknown receipts/owners/reservations. "
-        "Reclassify; immediately claim/dispatch all eligible independent work to capacity, including corrections/review/functional verification/integration. "
-        "Then outcome/next-packet or exact holds. Half-hour check-in=safety net. "
-        "Challenge invented dependencies/idle gaps; preserve refusals/stops/permissions/mode; no duplicate effects. "
-        "Diagnose blockers immediately; take next permitted action, including pending tests."
-    )
+    skill = Path(__file__).resolve().parents[1] / "skills/architrave/SKILL.md"
+    try:
+        core, end, _ = skill.read_text(encoding="utf-8").partition("## Startup\n")[2].partition("\n## ")
+        if end and core.strip():
+            return " ".join(core.split())
+    except (OSError, UnicodeError):
+        pass
+    return ("Architrave startup guidance unavailable. Continue independent authorized work; "
+            "preserve scope and permissions, report unavailable capabilities and exact remaining work.")
 
 
 def _field(payload: dict[str, object], camel: str, snake: str) -> object:
@@ -145,76 +139,172 @@ def _loop_state(path: Path) -> dict:
     return state
 
 
-def post_tool_use(payload: dict[str, object]) -> dict[str, str]:
+def _mcp_error(result: dict, text: str) -> tuple[str, str | int | None] | None:
+    # A successful transport can carry an MCP application error. Ordinary
+    # returned content (including examples of denials) is not a refusal.
+    envelope = result
+    if text.lstrip().startswith("{") and not (result.get("isError") or result.get("is_error")):
+        try:
+            parsed = json.loads(text)
+            if isinstance(parsed, dict):
+                envelope = parsed
+        except ValueError:
+            pass
+    if (envelope.get("isError") is True or envelope.get("is_error") is True
+            or envelope.get("ok") is False or envelope.get("success") is False
+            or envelope.get("status") in ("error", "failed", "denied", "forbidden", 401, 403)
+            or envelope.get("error") and not envelope.get("result")):
+        error = envelope.get("error")
+        code = envelope.get("code", envelope.get("statusCode"))
+        if isinstance(error, dict):
+            code = error.get("code", code)
+        signals = " ".join(str(envelope[key]) for key in (
+            "status", "statusCode", "code", "error", "message", "reason", "content", "textResultForLlm"
+        ) if key in envelope)
+        return signals, code if type(code) in (str, int) else None
+    return None
+
+
+def _failure_advice(tool: str, kind: str, text: str, exit_code: object, mcp: bool) -> tuple[str, str]:
+    diagnosis = diagnose_tool_result(tool, kind, text, exit_code=exit_code)
+    if not diagnosis:
+        return "", ""
+    if diagnosis["failure_evidence"] == "host-failure" or (
+        kind == "failure" and exit_code is None
+        and text.startswith("Permission denied because no interactive user response was available")
+    ):
+        return "host-denial", (
+            "Host observed-denial. Hold only the denied operation; do not retry or bypass it. "
+            "Use normal authorization for that exact operation. For optional guidance proceed "
+            "from loaded context; if state access failed report lifecycle unavailable. "
+            "Continue independent authorized work.")
+    signals = text.replace("_", " ").replace("-", " ")
+    if mcp and re.search(
+        r"\b(401|403|forbidden|unauthorized|denied|not authorized|policy refusal|"
+        r"insufficient (?:permissions?|scope)|authentication required|access refused)\b", signals, re.I
+    ):
+        return "provider-refusal", (
+            "Reported provider refusal, not a host grant. Preserve it; do not retry or switch routes. "
+            "Identify the exact scope and required authority; continue independent permitted work.")
+    category = diagnosis["failure_evidence"] + ":" + diagnosis["resource_kind"]
+    if diagnosis["resource_kind"] != "unknown":
+        return category, diagnostic_context(diagnosis)
+    if re.search(
+        r"\b(missing|required|requires|not found|not configured|no such file|bootstrap|ENOENT)\b", signals, re.I
+    ):
+        return "missing-prerequisite", (
+            "Missing prerequisite reported, not proof of provider denial. Trace its source, producer "
+            "and authority; check for circular bootstrap requirements. Use permitted discovery or "
+            "implement the missing local path. Report lifecycle unavailable if state access failed. "
+            "Continue independent work; do not retry blindly.")
+    return category, (
+        f"Failure evidence: {diagnosis['failure_evidence']}; cause unknown, runnable-preflight. "
+        "Inspect the exact failing operation and its prerequisites under existing grants. "
+        "Reconcile a possibly completed effect before retry. Respect refusals; do not retry blindly. "
+        "Continue independent authorized work.")
+
+
+def post_tool_use(payload: dict[str, object], *, failure_event: bool = False) -> dict[str, str]:
     """Diagnose reported obstacles first; nudge loops without denying or rewriting tools."""
+    advice = ""
     try:
         tool = _field(payload, "toolName", "tool_name")
         if not isinstance(tool, str):
             raise ValueError("Missing tool identity")
-        tool = tool.rsplit(".", 1)[-1]
+        tool = tool.removeprefix("functions.")
+        mcp = bool(re.fullmatch(r"[\w.]+-[\w.-]+|mcp__\w+__\w+", tool))
         tool = {"Read": "view", "Grep": "grep", "Glob": "glob",
                 "WebFetch": "web_fetch", "WebSearch": "web_search", "Bash": "bash"}.get(tool, tool)
-        if tool not in READ_TOOLS | SHELL_TOOLS:
+        if not mcp and tool not in READ_TOOLS | SHELL_TOOLS:
             return {}
         tool = {"read_file": "view", "rg": "grep"}.get(tool, tool)
         result = _field(payload, "toolResult", "tool_result")
+        if failure_event and not isinstance(result, dict):
+            result = {"textResultForLlm": payload.get("error", result)}
         if not isinstance(result, dict):
             raise ValueError("Missing read result")
         kind = _field(result, "resultType", "result_type")
         exit_code = _field(result, "exitCode", "exit_code")
-        failed = (kind == "failure" or tool in SHELL_TOOLS
-                  and type(exit_code) is int and exit_code != 0)
         text = _field(result, "textResultForLlm", "text_result_for_llm")
-        if isinstance(text, str) or failed:
-            diagnosis = diagnose_tool_result(tool, kind if isinstance(kind, str) else "unknown",
-                                             text if isinstance(text, str) else "", exit_code=exit_code)
-            if diagnosis:
-                return {"additionalContext": diagnostic_context(diagnosis)}
-        if kind != "success" or not isinstance(text, str):
+        if kind == "denied":
+            kind, text = "failure", "Tool execution denied by host"
+        elif failure_event or kind == "error":
+            kind = "failure"
+        if kind == "failure" and not isinstance(text, str):
+            error = result.get("error", payload.get("error", text))
+            text = error.get("message", "") if isinstance(error, dict) else error
+        message = text if isinstance(text, str) else ""
+        error_code = None
+        if mcp:
+            application_error = _mcp_error(result, message)
+            if application_error is not None:
+                # An application error is not a host permission decision.
+                signals, error_code = application_error
+                if kind != "failure" or not message:
+                    kind, message = "failure", "MCP error: " + signals
+        category, advice = _failure_advice(tool, kind if isinstance(kind, str) else "unknown",
+                                           message, exit_code, mcp)
+        if not advice and (kind != "success" or not isinstance(text, str) and not mcp):
             raise ValueError("Invalid successful read result")
         arguments = _field(payload, "toolArgs", "tool_input")
         if isinstance(arguments, str):
             arguments = json.loads(arguments)
+        if arguments is None and (advice or mcp):
+            arguments = {}
         if not isinstance(arguments, dict):
             raise ValueError("Invalid tool arguments")
-        standalone_wait = tool in SHELL_TOOLS
-        if standalone_wait:
-            command = arguments.get("command")
-            if not isinstance(command, str) or not STANDALONE_WAIT.fullmatch(command):
-                return {}
+        command = arguments.get("command")
+        standalone_wait = (not advice and tool in SHELL_TOOLS and isinstance(command, str)
+                           and STANDALONE_WAIT.fullmatch(command) is not None)
+        clear_only = not advice and not standalone_wait and (mcp or tool in SHELL_TOOLS)
         session = _field(payload, "sessionId", "session_id")
         if not isinstance(session, str) or str(UUID(session)) != session.lower():
             raise ValueError("Invalid session identity")
         cwd = payload.get("cwd")
         if not isinstance(cwd, str) or not Path(cwd).is_absolute():
             raise ValueError("Missing absolute cwd")
+        if tool in SHELL_TOOLS and isinstance(command, str):
+            arguments = {"command": command}
+        if mcp:
+            arguments = {k: v for k, v in arguments.items() if k not in
+                         ("requestId", "request_id", "traceId", "trace_id", "timestamp")}
+        result_key = "standalone-wait" if standalone_wait else text
+        if advice:
+            result_key = ["failure", category, exit_code if type(exit_code) is int else None, error_code]
         observation = {
             "request": _digest([os.path.normcase(str(Path(cwd).resolve())),
                                 _field(payload, "agentId", "agent_id"),
                                 "standalone-wait" if standalone_wait else tool,
                                 {} if standalone_wait else arguments]),
-            "result": _digest("standalone-wait" if standalone_wait else text),
+            "result": _digest(None if clear_only else result_key),
         }
         cache = _report_path(session.lower()).with_name("architrave-loop.json")
+        if clear_only and not cache.exists():
+            return {}
         cache.parent.mkdir(parents=True, exist_ok=True)
         with _loop_lock(cache.with_suffix(".lock")):
             state = _loop_state(cache)
-            # Changed output invalidates the old repetition count for this request.
+            # Distinct failure classes can interleave. Success clears this request.
             history = [
                 row for row in state["history"]
-                if row["request"] != observation["request"] or row["result"] == observation["result"]
+                if advice or row["request"] != observation["request"]
+                or not clear_only and row["result"] == observation["result"]
             ]
-            history = (history + [observation])[-LOOP_WINDOW:]
+            if clear_only and history == state["history"]:
+                return {}
+            if not clear_only:
+                history = (history + [observation])[-LOOP_WINDOW:]
             fingerprints = {_digest(row) for row in history}
             notified = [value for value in state["notified"] if value in fingerprints]
             since_notice = min(LOOP_COOLDOWN, state["since_notice"] + 1)
             count = history.count(observation)
             fingerprint = _digest(observation)
-            threshold = 1 if standalone_wait else LOOP_REPEATS
-            warn = count >= threshold and fingerprint not in notified and since_notice == LOOP_COOLDOWN
+            threshold = 2 if advice else 1 if standalone_wait else LOOP_REPEATS
+            warn = count >= threshold and fingerprint not in notified and (bool(advice) or since_notice == LOOP_COOLDOWN)
             if warn:
                 notified.append(fingerprint)
-                since_notice = 0
+                if not advice:
+                    since_notice = 0
             state = {"schema": "architrave.loop.v1", "history": history,
                      "notified": notified, "since_notice": since_notice}
             descriptor, temporary = tempfile.mkstemp(prefix="architrave-loop-", suffix=".tmp", dir=cache.parent)
@@ -224,6 +314,11 @@ def post_tool_use(payload: dict[str, object]) -> dict[str, str]:
                 os.replace(temporary, cache)
             finally:
                 Path(temporary).unlink(missing_ok=True)
+        if advice:
+            if warn:
+                return {"additionalContext": "Repeated failure. Change action: reconcile effects before "
+                        "any further attempt; use new evidence or route the exact hold. " + advice}
+            return {"additionalContext": advice} if count == 1 else {}
         if warn:
             if standalone_wait:
                 return {"additionalContext": (
@@ -253,8 +348,11 @@ def post_tool_use(payload: dict[str, object]) -> dict[str, str]:
                 "stages, claim completion, or repeat status merely to satisfy this reminder."
             )}
         return {}
-    except (OSError, ValueError, TypeError, UnicodeError) as error:
-        return _loop_failure(error)
+    except (OSError, ValueError, TypeError, RecursionError) as error:
+        limitation = _loop_failure(error)
+        if advice:
+            limitation["additionalContext"] = advice + " " + limitation["additionalContext"]
+        return limitation
 
 
 def pre_tool_use(
@@ -268,7 +366,7 @@ def pre_tool_use(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("event", choices=("session-start", "pre-tool-use", "post-tool-use"))
+    parser.add_argument("event", choices=("session-start", "pre-tool-use", "post-tool-use", "post-tool-use-failure"))
     args = parser.parse_args()
     sys.stdin.reconfigure(encoding="utf-8")
     sys.stdout.reconfigure(encoding="utf-8")
@@ -283,11 +381,11 @@ def main() -> int:
             payload = json.loads(raw)
             if not isinstance(payload, dict):
                 raise ValueError("Hook input must be an object")
-            result = post_tool_use(payload)
-    except (ValueError, UnicodeError, OSError) as error:
+            result = post_tool_use(payload, failure_event=args.event == "post-tool-use-failure")
+    except (ValueError, UnicodeError, OSError, RecursionError) as error:
         if args.event == "session-start":
             result = {"additionalContext": f"Architrave startup input failed ({type(error).__name__}); report this limitation."}
-        elif args.event == "post-tool-use":
+        elif args.event.startswith("post-tool-use"):
             result = _loop_failure(error)
         else:
             result = {}

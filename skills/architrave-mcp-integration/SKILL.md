@@ -3,7 +3,13 @@ name: architrave-mcp-integration
 description: Explicitly design or review an MCP integration when asked; not for routine tool use or changing a host's MCP configuration.
 ---
 
-Design the contract before wiring an MCP server or client. First establish the
+For an owner-requested implementation, start with the shortest permitted real
+read against the target. Discover available operations, inputs and actual
+responses before inventing application wrappers or scaffolding. Wire and verify
+the requested behavior from that evidence. If blocked, report the exact gap and
+continue independent work; never bypass host or provider permissions.
+
+For design or review, establish the
 user outcome, target host, available tools and data sensitivity from the
 repository and the user's request.
 

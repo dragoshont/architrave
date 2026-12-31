@@ -101,10 +101,11 @@ their unchanged nine/fifteen-case arms for this new 25-case scenario.
 ## Compact default-session bootstrap
 
 The Copilot plugin's `plugin.json` references root `hooks.json`. Its command
-registrations are `sessionStart` and a read/search-only `postToolUse` matcher,
-both running `gates/session_guard.py`. No `task_complete` matcher is registered.
-`sessionStart` returns only `additionalContext` (at most 140 words). It names
-the native skill and carries a fallback for hosts without a loader. It does
+registrations run `gates/session_guard.py` on `sessionStart`, matched
+`postToolUse` and `postToolUseFailure`. No `task_complete` matcher is registered.
+`sessionStart` returns only `additionalContext` (at most 140 words), reading
+the Startup section of the bundled native skill relative to the hook, not
+from the project. No lead or lifecycle file is needed for injection. It does
 not submit a prompt, start a board, change permissions or write state.
 The skill carries the lead's portable steering section directly. Loading it
 does not require a second read of a file outside the workspace. Detailed
@@ -124,16 +125,33 @@ without inventing observations or blocking independent authorized work.
 
 ## Automatic repeated-investigation detection
 
+Copilot CLI 1.0.130-20 documents model-facing MCP names as `<server>-<tool>`.
+The matcher and handler admit those names. The separate failure event has no
+matcher support, so the handler filters it. The adapter also recognizes MCP
+application errors inside successful transport results. An ordinary success
+mentioning an error is not a refusal. Treat host denials, reported provider
+refusals and missing local prerequisites differently: preserve exact permission
+boundaries, trace missing producers, and never retry an uncertain effect blindly.
+An absent event is not evidence of success. Whether a host delivers additional
+context for failure events requires native observation.
+
+For a failure, record only digests keyed by session scope, request and failure
+class/exit status, not raw output. Diagnose on first observation. On the second
+matching failure emit one changed-action advisory, independent of other failures
+and the read cooldown. Further matches stay quiet while retained. Success clears
+the request's failure history. Cache limits constrain metadata, never work.
+
 The `postToolUse` hook observes successful `view`/`read_file`, `glob`,
 `grep`/`rg`, `web_fetch`, `web_search` and `semantic_code_search` results.
-On the fourth identical request/result within the latest 24 observed reads or
-searches it returns **only** `additionalContext`. Copilot appends this nudge to
+On the fourth identical request/result within the latest 24 tracked observations
+it returns **only** `additionalContext`. Copilot appends this nudge to
 the tool result on the same turn; the original result remains unchanged.
 Interleaved reads count, and changed output resets the count for that request.
 A different query or range is a different request. An edit or file touch does
 not by itself prove progress or reset the detector.
 
-The same hook receives `powershell`/`bash` results but ignores ordinary commands.
+The same hook receives `powershell`/`bash` results but ignores ordinary successes
+except to clear a matching failure.
 Only a standalone `Start-Sleep -Seconds/-Milliseconds <number>` or
 `sleep <duration>` is an additional signal. The first such observation can
 emit an advisory to report readiness and yield for an ownership/host message,
@@ -151,7 +169,7 @@ another turn. Four repetitions is a heuristic signal, not proof of a stall or
 a deadline to produce code.
 
 One reminder is emitted per unchanged request/result while retained in the
-window, with at least 12 observed reads/searches between reminders. This avoids
+window, with a 12-observation cooldown for read/wait reminders. This avoids
 turning the remedy into another reminder loop. The per-session cache is
 `<COPILOT_HOME>/session-state/<uuid>/files/architrave-loop.json`, accompanied by
 a stable `.lock` file. Only SHA-256 fingerprints of cwd, agent identity, tool,

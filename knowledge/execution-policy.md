@@ -3,7 +3,7 @@
 ## Current task workflow
 
 Steer from the owner's goal, 2-4 lightweight outcome milestones, owners and the
-smallest real test-first slice. Learn from actual mistakes and recover from
+shortest real executable action against the requested behavior. Learn from actual mistakes and recover from
 compaction through recorded task state, not a formal development framework.
 Source tests and retrospective observation do not prove behavioral causality.
 Preserve ordinary user specification documents and actual safety consumers.
@@ -982,8 +982,10 @@ exact limitation without fabricating an observation or retrying unchanged.
 Continue independent authorized work. Preserve actual host permissions, owner
 stops, still-applicable original approvals, scoped holds and required evidence.
 
-The Copilot command hooks add compact `sessionStart` steering and an advisory
-`postToolUse` detector for repeated identical read/search results. Four matching
+The Copilot command hooks inject the skill's compact `sessionStart` core.
+Reported tool failures use advisory diagnosis and a per-fingerprint changed-action
+reminder on repetition. No reminder grants permission, cancels work or retries an
+operation. For repeated identical successful read/search results, four matching
 observations within the last 24 supported reads/searches inject one corrective
 nudge; changed output resets that request's count. The local fingerprint cache
 survives resume, is bounded and does not contain source text or arguments.

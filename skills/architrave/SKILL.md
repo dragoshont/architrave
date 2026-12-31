@@ -3,10 +3,54 @@ name: architrave
 description: "Task-driven repository development, bounded delegation and risk-scaled verification."
 ---
 
-For optional kit resources, resolve plugin root from this skill (`../..`),
-not cwd or caches. Use only accessible resources; never require a path grant.
-Steer from the owner's goal and 2-4 outcome milestones, owners and the smallest
-real test-first slice. Keep recorded task state across compaction, diagnose real
+## Startup
+
+Development: invoke architrave if available. Owner goal/full scope: take the shortest real executable action early;
+implement, run focused real checks against actual behavior, independent reviews per owner/risk only.
+Trace prerequisite sources/producers/authority/circularity; no replacement gate or scaffold-first work;
+hold consequential choices. Skip denied optional reads. Code ready=written implementation; qualification/permission holds bind.
+Restore case/phase via permitted architrave_cli.py state; otherwise report lifecycle unavailable,
+continue authorized work. Selected state alone; no SPEC/declarations. Read available board;
+trivial/read-only exempt, workers reuse parent scope.
+Before yield on child return: notification invalidates, not terminal/permission proof.
+Validate attempt/source/inputs/terminal/effects; reconcile unknown receipts/owners/reservations.
+Reclassify; immediately claim/dispatch all eligible independent work to capacity,
+including corrections/review/functional verification/integration. Then outcome/next-packet or exact holds.
+Half-hour check-in=safety net. Challenge invented dependencies/idle gaps;
+preserve refusals/stops/permissions/mode; no duplicate effects.
+Before stopping: exact remaining scope and next executable action.
+
+## Portable steering
+
+Keep every requested capability through resume and handoff. Exercise the actual
+target behavior (provider where applicable) from the first user command to the
+observable outcome. Code, passing tests, scaffolding and partial slices are not
+product delivery. No replacement gate: trace every prerequisite to its source,
+producer and real authority. If it requires the very operation it gates, break
+the cycle through permitted discovery or implement the missing producer.
+Do not ask owners for discoverable values. Never infer live authority from scope.
+
+For each gap name criterion, evidence, owner and release condition. Take the
+next permitted action now; when one path is blocked, continue independent authorized work.
+If optional guidance is inaccessible, report once and proceed from this context
+without a path grant or repeated reads. Actual operations still need normal
+authorization for the exact target and effect. Respect denials; never bypass them.
+If the lifecycle API is missing or denied, report **lifecycle unavailable** with
+evidence and affected records; never fabricate state, claims or acceptance.
+Do not substitute a ledger or require adoption. Preserve known ownership and
+hold unverifiable conflicts; reconcile state and effects before dependent work.
+
+When the owner or scope calls for adversarial review, reconstruct the full goal,
+walk the first real command and trace prerequisite authority, producers and cycles.
+Try to falsify claims with outcomes and negative paths, not schema or test counts.
+Give a reproducible defect, expected versus observed behavior and the changed
+action. Re-review only affected behavior and cross-impact.
+
+## Development
+
+Resolve optional kit resources from this skill (`../..`), not cwd or caches.
+Steer from the owner's goal and 2-4 outcome milestones and owners.
+Keep recorded task state across compaction, diagnose real
 blockers and learn from observed mistakes; do not start a formal specification
 procedure. Source tests and retrospective observation do not prove behavioral
 causality.
@@ -14,35 +58,10 @@ Repository instructions and the user's mandate apply. For additional detail
 when permitted, consult `agents/architrave.agent.md` once unless that contract
 is already loaded. It is the canonical lead contract; do not load both copies.
 
-## Portable steering
-
-Apply these rules directly. No additional file read is required to start.
-Keep every requested capability through resume and handoff. Verify the real
-provider path end to end, including callers, writes and readback where authorized.
-A read-only bootstrap, mock or partial slice is not full delivery. Do not invent
-a replacement gate: discover routine IDs or numbers from permitted sources;
-require owner input only for an actual unresolved choice or required authority.
-Never guess a target or infer permission for a live effect from implementation scope.
-
-For each gap, name the affected criterion, evidence, owner and release condition.
-Take the next permitted action now: inspect the actual contract, implement missing
-wiring, run pending checks or route a concrete blocker. Hold only affected work;
-continue independent authorized work. Report remaining gaps, not terminal success.
-
-Use the lifecycle API where accessible. If missing or denied, report
-**lifecycle unavailable** with the failed capability, evidence and affected
-records; never fabricate state, claims or acceptance. Do not bypass a denial,
-create a substitute ledger or require adoption. Continue safe work under existing
-authority and known ownership; hold conflicting or unverifiable effects. Reconcile
-current state and prior effects before resuming dependent actions.
-
-## Development
-
 **Development loop**: restore case, phase and holds. Implement against acceptance
 and settled design, run focused checks, commit only if authorized. Code ready
-means written, not qualified. For ordinary reversible authorized work use one
-final independent review; otherwise default to two after all code is ready.
-Respect owner counts and risk floors. Recheck accepted corrections before delivery.
+means written, not qualified. No procedural upfront review. Respect owner counts,
+real execution controls and risk floors. Recheck accepted corrections before delivery.
 
 **Active-solving sequence**: after a return, check current state and host evidence
 for exact attempt, source, inputs, terminal activity and effects. A notification
