@@ -45,6 +45,7 @@ def bootstrap_context() -> str:
             "Record emerging needs as a justified design amendment explaining the risk; no silent gate, no new approval ritual. "
             "No invented read-only/MVP scope or arbitrary count, size, time or format prerequisites; "
             "never require an operation's output to start it. Skip optional state, board and config reads. "
+            "No pretesting phase. Justify each guard and its value for the affected operation. "
             "Keep required safety checks before risky actions. Exercise the earliest safe supported producer through its actual "
             "consumer before test scaffolding or broad suites; use focused tests, then targeted regression or full acceptance as required. "
             "For selected work use architrave_cli.py state --repo <target> context; if inaccessible report lifecycle unavailable. "

@@ -1849,6 +1849,10 @@ class NativeHostTests(unittest.TestCase):
                           if line.startswith("Baseline revision: ")]
         self.assertEqual([f"Baseline revision: {head}"], baseline_lines)
         self.assertIn(DEFAULT_GUIDANCE, frames[0]["prompt"])
+        self.assertIn("Do not introduce gates, mandatory checks, timeouts, hash requirements or limits unless "
+                      "explicitly required by the design or a genuine underlying technical/security requirement.",
+                      frames[0]["prompt"])
+        self.assertIn("real producer and consumer, then run focused regressions", frames[0]["prompt"])
 
     def test_routed_attempt_lifecycle_holds_cancelled_conflicting_and_frees_owner(self):
         run_id = self.ownership_run()

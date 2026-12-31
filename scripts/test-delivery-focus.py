@@ -98,7 +98,14 @@ def scenario_supported(text, required_phrases, forbidden_phrases):
 def check_producer_continuation():
     startup = lead_skill.partition("## Startup\n")[2].partition("\n## ")[0]
     common = work_skill.partition("## Common contract\n")[2].partition("\n## ")[0]
+    kickoff = agent.partition("Include this reminder in implementation kickoffs")[2].partition("Reuse prepared decisions")[0]
+    rule = ("Do not introduce gates, mandatory checks, timeouts, hash requirements or limits unless "
+            "explicitly required by the design or a genuine underlying technical/security requirement.")
     cases = {
+        "direct specialist without inherited guidance": (
+            kickoff, (rule, "No pretesting phase", "real producer and consumer, then run focused regressions",
+                      "Keep required safety checks before the affected operation"),
+            ("Run the full suite before starting implementation",)),
         # Native ten-builder audit, 2026-12-31 19:56 EET: source rules, not model compliance.
         "handoff before dependent consumers (WA/FB/Amazon/LI)": (
             startup, ("earliest authorized benign request through the intended producer and actual consumer",
@@ -164,8 +171,7 @@ def check_producer_continuation():
     for route, text in (("startup", startup), ("lead", agent), ("worker", common),
                         ("adoption", stanza), ("backend", implementer)):
         cases[f"{route}: invented restrictions versus required guards"] = (
-            text, ("Do not introduce gates, mandatory checks, timeouts, hash requirements or limits unless "
-                   "explicitly required by the design or a genuine underlying technical/security requirement.",
+            text, (rule, "No pretesting phase", "justify their values",
                    "documented technical, security, protocol or correctness need",
                    "justified design amendment", "no new approval ritual",
                    "no invented read-only/MVP scope", "arbitrary count, size, time or format",

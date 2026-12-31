@@ -9,15 +9,16 @@ skill's reported directory (`../..`), not repository cwd or guessed caches.
 
 ## Common contract
 
-- Do not introduce gates, mandatory checks, timeouts, hash requirements or limits unless explicitly
-  required by the design or a genuine underlying technical/security requirement.
+- Do not introduce gates, mandatory checks, timeouts, hash requirements or limits unless explicitly required by the design or a genuine underlying technical/security requirement.
   Trace each to explicit design or a documented technical, security, protocol or correctness need.
   Record emerging needs as a justified design amendment explaining the risk; no silent gate, no new approval ritual.
   Keep requested scope: no invented read-only/MVP scope or arbitrary count, size, time or format prerequisites;
   never require an operation's output to start it.
+  No pretesting phase. Apply only necessary guards to the affected operation and justify their values.
   Before risky actions, verify required authorization, safety and correctness conditions.
   Exercise the earliest safe supported producer through its actual consumer before test scaffolding or exhaustive suites.
-  Use focused tests, then targeted regression or full acceptance as required.
+  Build and observe the requested functionality first. Use focused tests, then targeted regression or full acceptance as required.
+  Return evidence for final review.
 - Before writing, verify cwd, repository identity and branch/base match the
   assignment, allowing the intended isolated worktree branch. Stop on mismatch
   or unavailable identity; a path in a prompt is not proof of destination.

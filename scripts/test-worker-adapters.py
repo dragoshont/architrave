@@ -198,6 +198,7 @@ class WorkerAdapterTests(unittest.TestCase):
         self.assertIn("Baseline revision: (not supplied by the coordinator; report as unknown)", read_only)
         self.assertIn("Source and contract paths: README.md", read_only)
         self.assertIn("Mutable paths: (read-only)", read_only)
+        self.assertNotIn("Build and exercise", read_only)
 
     def test_failed_worker_retains_original_failure_and_read_only_resource_diagnosis(self) -> None:
         with socket.socket() as listener:

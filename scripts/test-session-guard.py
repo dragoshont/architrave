@@ -660,7 +660,9 @@ class SessionGuardTests(unittest.TestCase):
                          "report lifecycle unavailable", "continue authorized work", "next executable action"):
                 self.assertIn(rule, context)
             self.assertLess(context.index("implement"), context.index("focused real checks"))
-            self.assertIn("Do not introduce gates, mandatory checks, timeouts, hash requirements or limits", core)
+            self.assertIn("Do not introduce gates, mandatory checks, timeouts, hash requirements or limits unless "
+                          "explicitly required by the design or a genuine underlying technical/security requirement.", core)
+            self.assertIn("No pretesting phase", core)
             self.assertIn("Before risky actions, verify required authorization, safety and correctness conditions", core)
             self.assertIn("earliest safe supported producer through its actual consumer before test scaffolding", core)
             self.assertIn("hold consequential choices", context)

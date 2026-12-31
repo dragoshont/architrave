@@ -733,6 +733,13 @@ only when load evidence is required. Missing guidance is an explicit limitation,
 path or an excuse to reinstall. Skills change neither role scope nor permission.
 Writing context includes audience, format and author-provided example paths.
 
+For direct specialists and standalone builders, put this in the assignment itself:
+“Do not introduce gates, mandatory checks, timeouts, hash requirements or limits unless explicitly required by the design or a genuine underlying technical/security requirement.
+No pretesting phase. Build and exercise the full authorized behavior first, then
+return focused regression evidence for final review. Justify each guard and its
+value at the affected operation.” A provider page limit calls for pagination,
+not truncating the requested dataset. A denied write stays unsent.
+
 This portable handoff avoids assuming one client's frontmatter in another:
 [Claude subagents](https://code.claude.com/docs/en/sub-agents) support a `skills`
 preload field, while [Copilot custom agents](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/create-custom-agents-for-cli)

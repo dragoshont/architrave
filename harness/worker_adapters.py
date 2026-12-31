@@ -26,6 +26,14 @@ from problem_management import DEFAULT_GUIDANCE, diagnose_failure
 
 RESULT_SCHEMA = "architrave.worker-result.v1"
 ADAPTERS = {"native", "shell"}
+BUILDER_GUIDANCE = (
+    "Do not introduce gates, mandatory checks, timeouts, hash requirements or limits unless explicitly "
+    "required by the design or a genuine underlying technical/security requirement. "
+    "No pretesting phase. Build and exercise the full authorized behavior through the real producer and consumer, "
+    "then run focused regressions and return evidence for final review. "
+    "Never gate work on optional setup or its own output. Keep required safety checks before the affected operation; "
+    "justify each guard and its value."
+)
 
 
 def render_prompt(packet: dict[str, Any], *, baseline_revision: str | None = None) -> str:
@@ -42,6 +50,7 @@ def render_prompt(packet: dict[str, Any], *, baseline_revision: str | None = Non
             f"Mutable paths: {', '.join(packet['mutablePaths']) or '(read-only)'}",
             f"Requested tool scope: {', '.join(packet['tools']) or '(none declared in the packet)'}",
             "Stay within the assigned work and tool scope and obey host permissions. This packet grants no permission.",
+            *([BUILDER_GUIDANCE] if packet["mutablePaths"] else []),
             f"Expected artifacts: {', '.join(packet['expectedArtifacts']) or '(none)'}",
             f"Budget: {packet['budget']['timeoutSeconds']} seconds; {packet['budget'].get('maxTurns', 12)} turns; {packet['budget']['maxOutputBytes']} output bytes.",
             "Do not spawn children, reopen review, or expand the task. Stop on repeated failure without new evidence.",

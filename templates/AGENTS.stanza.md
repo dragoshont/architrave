@@ -15,12 +15,13 @@ Development loop: one case, take the shortest real executable action against
 the actual target, implement before scaffolding, run focused real checks, and
 use independent review per owner/risk only. Commit only when authorized.
 Trace prerequisites to their producer and authority; reject circular gates.
-Do not introduce gates, mandatory checks, timeouts, hash requirements or limits unless explicitly
-required by the design or a genuine underlying technical/security requirement.
+Do not introduce gates, mandatory checks, timeouts, hash requirements or limits unless explicitly required by the design or a genuine underlying technical/security requirement.
+Pass that sentence and the functionality-first order to standalone builders and direct specialists.
 Trace each to explicit design or a documented technical, security, protocol or correctness need.
 Record emerging needs as a justified design amendment explaining the risk; no silent gate, no new approval ritual.
 Keep requested scope: no invented read-only/MVP scope or arbitrary count, size, time or format prerequisites;
 never require an operation's output to start it.
+No pretesting phase. Apply only necessary guards to the affected operation and justify their values.
 Before risky actions, verify required authorization, safety and correctness conditions.
 Exercise the earliest safe supported producer through its actual consumer before test scaffolding or exhaustive suites.
 Use focused tests, then targeted regression or full acceptance as required.

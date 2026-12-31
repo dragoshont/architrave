@@ -11,15 +11,17 @@ Trace actual dependencies: producer/source, responsible owner, affected outcome 
 check prerequisite authority/circularity through permitted discovery;
 no replacement gate or scaffold-first work;
 hold consequential choices. Skip denied optional reads. Code ready=written implementation; qualification/permission holds bind.
-Do not introduce gates, mandatory checks, timeouts, hash requirements or limits unless explicitly
-required by the design or a genuine underlying technical/security requirement.
+Do not introduce gates, mandatory checks, timeouts, hash requirements or limits unless explicitly required by the design or a genuine underlying technical/security requirement.
+Include that sentence and the functionality-first order below in direct specialist and standalone builder assignments; parent context is not inherited.
 Trace each to explicit design or a documented technical, security, protocol or correctness need.
 Record emerging needs as a justified design amendment explaining the risk; no silent gate, no new approval ritual.
 Keep requested scope: no invented read-only/MVP scope or arbitrary count, size, time or format prerequisites;
 never require an operation's output to start it.
+No pretesting phase. Apply only necessary guards to the affected operation and justify their values.
 Before risky actions, verify required authorization, safety and correctness conditions.
 Exercise the earliest safe supported producer through its actual consumer before test scaffolding or exhaustive suites.
-Use focused tests, then targeted regression or full acceptance as required.
+Build and observe the requested functionality first. Use focused tests, then targeted regression or full acceptance as required.
+Bring the results to final review as applicable.
 For provider-backed work, exercise the earliest authorized benign request through the intended producer and actual consumer.
 Use the ordinary application entry first; only if missing or broken, make the smallest authorized SDK request,
 then recheck that entry. Never bypass a denied objective.

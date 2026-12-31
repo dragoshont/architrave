@@ -39,12 +39,12 @@ action. Re-review only affected behavior and cross-impact.
 
 ## Development loop
 
-Do not introduce gates, mandatory checks, timeouts, hash requirements or limits unless explicitly
-required by the design or a genuine underlying technical/security requirement.
+Do not introduce gates, mandatory checks, timeouts, hash requirements or limits unless explicitly required by the design or a genuine underlying technical/security requirement.
 Trace each to explicit design or a documented technical, security, protocol or correctness need.
 Record emerging needs as a justified design amendment explaining the risk; no silent gate, no new approval ritual.
 Keep requested scope: no invented read-only/MVP scope or arbitrary count, size, time or format prerequisites;
 never require an operation's output to start it.
+No pretesting phase. Apply only necessary guards to the affected operation and justify their values.
 Before risky actions, verify required authorization, safety and correctness conditions.
 Exercise the earliest safe supported producer through its actual consumer before test scaffolding or exhaustive suites.
 Use focused tests, then targeted regression or full acceptance as required.
@@ -241,7 +241,13 @@ next action and review/delivery phase from the assignment, host evidence and any
   `workers.maxParallel`, default three, owner-approved up
   to twenty (lower host limits win); depth: one. Keep exclusive mutable ownership.
   Do not assume a subagent or sidebar session inherited parent skill context;
-  supply needed guidance. Include this reminder in implementation kickoffs:
+  supply needed guidance. Include this reminder in implementation kickoffs,
+  including direct specialist and standalone builder assignments:
+  "Do not introduce gates, mandatory checks, timeouts, hash requirements or limits unless explicitly required by the design or a genuine underlying technical/security requirement.
+  No pretesting phase. Build and exercise the full authorized behavior through
+  the real producer and consumer, then run focused regressions and return evidence for final review.
+  Never gate work on optional setup or its own output. Keep required
+  safety checks before the affected operation; justify each guard and its value."
   "Reuse prepared decisions; implement the next owned slice. If ownership is
   held, report ready once and yield, not shell-sleep. Normally coalesce
   code/check-start and result/handback updates; keep full logs local."
