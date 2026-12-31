@@ -18,6 +18,28 @@ from problem_management import diagnose_failure, diagnose_session, diagnose_tool
 
 
 class ProblemManagementTests(unittest.TestCase):
+    def test_optional_read_does_not_require_or_clear_effect_evidence(self):
+        self.assertEqual("skip-optional-read", diagnose_session({"permission": "optional"})["next_action"])
+        unknown = dict(effect="unknown", permission="optional")
+        self.assertEqual("skip-optional-read", diagnose_session(unknown)["next_action"])
+        self.assertEqual("reconcile-without-replay", diagnose_session(unknown | {"permission": "granted"})["next_action"])
+
+    def test_crash_requires_verified_owner_exit_and_lock_release(self):
+        crash = dict(owner="stopped", binding="verified", permission="granted", effect="clear",
+                     shutdown=False, process_exit_verified=True, released=True)
+        for change, expected in [
+            ({}, "resume-same-id"),
+            (dict(owner="resumed", input="lost"), "hold-for-native-input"),
+            (dict(process_exit_verified=False), "confirm-shutdown-and-release"),
+            (dict(process_exit_verified="true"), "confirm-shutdown-and-release"),
+            (dict(released=False), "confirm-shutdown-and-release"),
+            (dict(binding="unknown"), "verify-owner-journal-and-operation"),
+            (dict(effect="unknown"), "reconcile-without-replay"),
+            (dict(permission="denied"), "hold-native-permission"),
+        ]:
+            with self.subTest(change=change):
+                self.assertEqual(expected, diagnose_session(crash | change)["next_action"])
+
     def test_lost_input_is_not_authority_or_unknown_external_effect(self):
         pending = dict(binding="verified", owner="live", input="lost", permission="pending",
                        effect="clear", operation="pending-read", interrupt="approved-native-unused")

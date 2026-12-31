@@ -228,10 +228,10 @@ def diagnose_session(evidence: dict) -> dict:
     owner = evidence.get("owner")
     if permission in ("denied", "review", "managed"):
         action = "hold-native-permission"
-    elif evidence.get("effect") != "clear":
-        action = "reconcile-without-replay"
     elif permission == "optional":
         action = "skip-optional-read"
+    elif evidence.get("effect") != "clear":
+        action = "reconcile-without-replay"
     elif evidence.get("shared") == "confirmed":
         action = "route-once-to-shared-producer"
     elif evidence.get("shared") == "repaired":
@@ -243,7 +243,8 @@ def diagnose_session(evidence: dict) -> dict:
     elif evidence.get("binding") != "verified" or permission not in ("pending", "granted"):
         action = "verify-owner-journal-and-operation"
     elif owner in ("stopped", "resumed") and not (
-            evidence.get("shutdown") is True and evidence.get("released") is True):
+            evidence.get("released") is True and
+            (evidence.get("shutdown") is True or evidence.get("process_exit_verified") is True)):
         action = "confirm-shutdown-and-release"
     elif owner == "stopped":
         action = "resume-same-id"

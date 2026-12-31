@@ -202,7 +202,8 @@ actual native permission hold. For multiple owners, match the exact failures,
 inputs and responsible component before grouping. Route a proven shared cause
 once to that component's owner, independently verify the fix on the original
 path, then resume only eligible work. No separate corrective prompts to peers.
-Continue independent local work, including required tests, throughout.
+Skip optional reads even when another effect is unknown. Reconcile that effect
+without replay; continue unrelated authorized reads and required tests.
 
 Keep the exact session ID, owner/attempt, worktree, host and native control
 reference together in private operator storage across handoff. Revalidate
@@ -217,8 +218,9 @@ graceful interruption may be used, once. Verify the pending read or local
 write has not started and there is no in-flight or uncertain effect (including
 children). Record dispatch; reconcile a lost receipt, never retry. If verified input
 returns to the same live owner after reconciliation, keep the sent marker
-and continue in place under current grants. Require terminal owner evidence,
-`session.shutdown` and lock release only when reopening
+and continue in place under current grants. Require terminal owner evidence
+(`session.shutdown` or verified exit of the exact owner process after a crash)
+and lock release only when reopening
 the **same full ID** in the **same worktree**. Rebind the new handle privately
 and verify actual supported input before sending work. Check consumed
 continuation and the first actual producer/read/test result, not just launch.
@@ -247,8 +249,9 @@ Here `binding` includes the identity, journal and operation checks above;
 `effect: clear` means reconciled, not merely silent. This example holds for
 input. Only `interrupt: approved-native-unused` represents the single unused
 authorized control for a `pending-read` or `pending-local-write`; use `sent`
-after dispatch. `owner: stopped` or `resumed` needs prior `shutdown` and
-`released` true. On resume, `input: verified` means fresh control, not the
+after dispatch. `owner: stopped` or `resumed` needs `released: true` and either
+`shutdown: true` or `process_exit_verified: true` for that prior owner.
+Lock release or a missing PID alone is insufficient. On resume, `input: verified` means fresh control, not the
 old reference. Check `grants: preserved`, `permission: granted`, `consumed`
 and `first_action` true from that continuation. Other permission observations:
 `optional`, `unbound`, `managed`, `review`, `denied`. For common faults use

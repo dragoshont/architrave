@@ -144,6 +144,8 @@ class QualityCadenceTests(unittest.TestCase):
         self.assertIn("completion barrier is retired", docs)
         self.assertIn("normal host permissions", docs)
         self.assertIn("not Claude compatibility", docs.replace("\n", " "))
+        self.assertIn("on request or for needed evidence, not as a startup step", " ".join(docs.split()))
+        self.assertNotIn("the lead opens and reads one scoped", " ".join(docs.split()))
 
     def test_agent_skill_cadence_and_local_coverage_are_explicit(self):
         text = " ".join((ROOT / "agents/architrave.agent.md").read_text().split())

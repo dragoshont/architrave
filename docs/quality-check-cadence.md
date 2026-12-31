@@ -117,8 +117,8 @@ command or store and the resulting gaps. Never infer an empty store from a
 denial, initialize over unknown state, or use a legacy file as a fallback.
 Continue independent work with known ownership and existing authority.
 
-For non-trivial direct or coordinated work, the lead opens and reads one scoped
-[board](program-board.md) when available. It reads the same lifecycle revision
+Use a scoped [board](program-board.md) on request or for needed evidence,
+not as a startup step. It reads the same lifecycle revision
 as scoped agent context. Read-only/trivial work needs no board, and assigned
 children/reviewers reuse the parent's scope. Report an unavailable canvas
 without inventing observations or blocking independent authorized work.
