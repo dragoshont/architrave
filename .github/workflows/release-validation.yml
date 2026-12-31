@@ -5,6 +5,15 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      source_ref:
+        description: Exact source ref to validate, or the workflow commit when empty
+        type: string
+        default: ""
+      history_correction:
+        description: Recheck only the five selectors that failed with shallow history
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -18,6 +27,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ inputs.source_ref || github.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -25,13 +37,30 @@ jobs:
         with:
           node-version: "22"
       - name: Full existing manifest and fixture suite
+        if: ${{ !inputs.history_correction }}
         run: python scripts/check_manifests.py
+      - name: Recheck three failed historical-source benchmark selectors
+        if: ${{ inputs.history_correction }}
+        run: >-
+          python scripts/test-benchmark-tools.py
+          BenchmarkExecutionTests.test_matched_summary_keeps_negative_and_replay_results_separate
+          BenchmarkExecutionTests.test_matched_summary_requires_governance_and_planned_identity
+          BenchmarkExecutionTests.test_current_arm_requires_pinned_source_and_loaded_identity
+      - name: Recheck two failed historical-source runtime selectors
+        if: ${{ inputs.history_correction }}
+        run: >-
+          python scripts/test-benchmark-runtime.py
+          BenchmarkRuntimeTests.test_matched_dry_run_counterbalances_every_variant_and_creates_no_output
+          BenchmarkRuntimeTests.test_matched_dry_run_refuses_current_plugin_version_mismatch
 
   package:
     needs: validate
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ inputs.source_ref || github.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
