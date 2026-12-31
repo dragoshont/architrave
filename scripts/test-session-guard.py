@@ -606,9 +606,16 @@ class SessionGuardTests(unittest.TestCase):
         self.assertRegex(metadata, r"(?m)^  allow_implicit_invocation: false$")
         for default in ("skills/architrave/SKILL.md", "skills/architrave-review/SKILL.md", "hooks.json"):
             self.assertNotIn(name, (ROOT / default).read_text(encoding="utf-8"))
-        failed, attempted = doctest.testfile(str(entry), module_relative=False, encoding="utf-8")
-        self.assertGreater(attempted, 0)
-        self.assertEqual(failed, 0)
+        example = doctest.DocTestParser().get_doctest(
+            entry.read_text(encoding="utf-8"), {}, name, str(entry), 0)
+        result = doctest.DocTestRunner().run(example, clear_globs=False)
+        self.assertEqual(result.failed, 0)
+        export_event = example.globs["export_event"]
+        for outcome in ("ok", "failed"):
+            self.assertEqual(export_event({"outcome": outcome, "note": "synthetic"}),
+                             {"event": "export", "outcome": outcome})
+        with self.assertRaisesRegex(ValueError, "^invalid outcome$"):
+            export_event({"outcome": "synthetic-invalid"})
 
     def test_start_is_compact_self_contained_context_only(self):
         for payload in (
