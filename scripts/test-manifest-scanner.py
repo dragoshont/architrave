@@ -155,8 +155,9 @@ def main():
                     'extensions/architrave-native/bridge.mjs'} <= served
             observed = subprocess.check_output(
                 [sys.executable, '-B', kit / 'harness/software_coordination.py',
-                 'subject', '--repo', ROOT], cwd=kit)
-            assert json.loads(observed)['version'] == f"{receipt['commit']}:{receipt['tree']}"
+                 'binding', '--repo', repo.resolve()], cwd=kit,
+                input=b'{"task":"fixture","attempt":"one","actor":"worker"}')
+            assert json.loads(observed) is None  # No lifecycle selected in the fixture.
             assert not (kit / 'assets').exists() and not (kit / 'benchmarks').exists()
             alias = Path(directory) / 'alias'
             for path in (kit / 'plugin.json', package / 'inventory.json', package / 'source.tar',

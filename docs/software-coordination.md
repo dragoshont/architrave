@@ -107,5 +107,6 @@ proof of no change. Bind `observe_operation` to the original receipt and use
 explicit reconciliation for an unknown outcome. Retain stale returns without
 applying them to a successor. Isolated commits do not authorize push or deploy.
 
-Run `python scripts/test-software-coordination.py` for local Git, lifecycle
-and synthetic provider cases. No live CI or peer service is required.
+In the full Architrave source checkout only, run
+`python scripts/test-software-coordination.py` for local Git, lifecycle and
+synthetic provider cases. No live CI or peer service is required.
