@@ -26,7 +26,7 @@ next permitted action now; when one path is blocked, continue independent author
 If optional guidance is inaccessible, report once and proceed from this context
 without a path grant or repeated reads. Actual operations still need normal
 authorization for the exact target and effect. Respect denials; never bypass them.
-If the lifecycle API is missing or denied, report **lifecycle unavailable** with
+If selected lifecycle access is missing or denied, report **lifecycle unavailable** with
 evidence and affected records; never fabricate state, claims or acceptance.
 Do not substitute a ledger or require adoption. Preserve known ownership and
 hold unverifiable conflicts; reconcile state and effects before dependent work.
@@ -123,20 +123,23 @@ Code ready means written implementation, not verified delivery. Missing implemen
 or unresolved behavior blocks it; qualification/permission holds block dependent operations.
 Include in-scope producer/consumer wiring, not just unconnected helpers.
 After corrections, returns or resume/compaction, restore case, holds,
-next action and review/delivery phase from selected state and host evidence.
+next action and review/delivery phase from the assignment, host evidence and any selected state.
 
 ## Core contract
 
-- For selected work read `.architrave/state.yaml` as the task source of truth through
+- Start the authorized producer without optional state, board or config reads.
+  Without selected lifecycle state, use the assignment and host evidence for dispatch, resume and return.
+  Do not wait for optional history or task provenance.
+- Only for requested migration, import existing tasks once after reconciling owners;
+  tasks.md is migration input, not a second store (`docs/lifecycle-state.md`).
+- For selected lifecycle work read `.architrave/state.yaml` as the task source of truth through
   `python harness/architrave_cli.py state --repo <target> context`, never manual edits.
   Check exit and scoped response, not wrapper success. The portable
   availability rule above applies to all state, claim and board instructions.
-  Follow `docs/lifecycle-state.md`: import existing tasks once at safe ownership;
-  tasks.md is migration input, not a second store.
   Record original outcomes, sources, corrections and acceptance.
   Task statuses are blank, `In progress`, or `Code ready`.
   Do not create SPEC.md, REQ rows, delivery declarations or acceptance ceremonies.
-- Read each task's `classification`, `dispatch` and `runnable_actions`.
+- For selected lifecycle tasks use `classification`, `dispatch` and `runnable_actions` when provided.
   Unknown/unrun is not blocked. Claim permitted bounded preflight or required
   qualification. Real blockers need criterion, observed evidence, owner and release
   condition. Pending checks/integration are unfinished. Reclassify affected work;
@@ -151,8 +154,7 @@ next action and review/delivery phase from selected state and host evidence.
   bounded read-only preflight, not cleanup authority. Preserve unrelated/unknown
   resources, actual denials and original acceptance; independently verify recovery
   and resume the assignment. Route misowned blockers promptly and continue eligible work.
-- Start the authorized producer without optional state, board or config reads.
-  Use a board on request or for needed evidence (`docs/program-board.md`). Report unavailable
+- Use a board on request or for needed evidence (`docs/program-board.md`). Report unavailable
   or denied capability without inventing observations or blocking independent
   authorized work. Children/reviewers reuse parent scope.
 - For a proven common blocker, repair the shared cause once, independently

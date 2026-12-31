@@ -68,7 +68,8 @@ defaults to deny; explicit Run policy may authorize a bounded target and operati
 On an actual child return, resume or integration, complete this sequence before
 yielding: the notification invalidates prior observations; it is not proof of
 terminal execution, acceptance or permission.
-1. Read current scoped canonical state and supported host evidence. Match the
+1. Use the assignment and supported host evidence. Read scoped canonical state
+   only for selected lifecycle work. Do not wait for optional history or task provenance. Match the
    exact task/attempt, returned source/base/inputs and consumed outputs; verify
    current applicability, terminal activity and effect scope. Retain stale
    returns; reconcile unknown receipts, live owners and reservations before any

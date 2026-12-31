@@ -17,7 +17,9 @@ then recheck that entry. Never bypass a denied objective.
 A missing handoff is owned work, not a new gate; source-only work needs no provider check.
 After repair, recheck that same path when permitted; retain typed failures and reconcile UNKNOWN, never replay.
 Start the authorized producer without optional state, board or config reads.
-Restore case/phase for selected work via architrave_cli.py state --repo <target> context;
+Without selected lifecycle state, use the assignment and host evidence for dispatch, resume and return.
+Do not wait for optional history or task provenance.
+Restore case/phase for selected lifecycle work via architrave_cli.py state --repo <target> context;
 if unavailable report lifecycle unavailable, continue authorized work.
 Selected state alone; no SPEC/declarations. Board on request;
 trivial/read-only exempt, workers reuse parent scope.
@@ -48,7 +50,7 @@ next permitted action now; when one path is blocked, continue independent author
 If optional guidance is inaccessible, report once and proceed from this context
 without a path grant or repeated reads. Actual operations still need normal
 authorization for the exact target and effect. Respect denials; never bypass them.
-If the lifecycle API is missing or denied, report **lifecycle unavailable** with
+If selected lifecycle access is missing or denied, report **lifecycle unavailable** with
 evidence and affected records; never fabricate state, claims or acceptance.
 Do not substitute a ledger or require adoption. Preserve known ownership and
 hold unverifiable conflicts; reconcile state and effects before dependent work.
@@ -76,7 +78,7 @@ and settled design, run focused checks, commit only if authorized. Code ready
 means written, not qualified. No procedural upfront review. Respect owner counts,
 real execution controls and risk floors. Recheck accepted corrections before delivery.
 
-**Active-solving sequence**: after a return, check current state and host evidence
+**Active-solving sequence**: after a return, check the assignment, host evidence and any selected state
 for exact attempt, source, inputs, terminal activity and effects. A notification
 is not permission or proof. Reconcile uncertain receipts and live owners before
 retry or integration. Act on eligible independent work to available capacity
@@ -88,11 +90,10 @@ source-backed meaning before contracts, proportional modeling, audit read-only.
 For selected lifecycle work use `python harness/architrave_cli.py state --repo <target> context`
 from the actual kit. Require exit zero and matching project, revision and scope,
 not usage or a wrapper success. Claim bounded paths before governed mutations.
-Only for requested adoption use `init --project <stable-id>` and include
-`--import-tasks` for existing tasks after reconciling owners.
-Track requests, corrections and progress through the canonical state API
-(`docs/lifecycle-state.md`). Import tasks.md once after ownership reconciliation;
-selected state never falls back to tasks/SPEC. Statuses are blank,
+For selected lifecycle work track requests, corrections and progress through the canonical state API
+(`docs/lifecycle-state.md`). Only for requested migration of existing tasks, reconcile
+owners and import tasks.md once with `init --project <stable-id> --import-tasks`.
+Selected state never falls back to tasks/SPEC. Statuses are blank,
 `In progress`, or `Code ready`. Do not create SPEC.md, REQ rows or delivery
 declarations. Retained requirements/Run interfaces serve existing compatibility
 and safety consumers, not a default development procedure or completion prerequisite.

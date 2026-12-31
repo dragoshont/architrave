@@ -19,13 +19,16 @@ Hold consequential choices, not independent work. Restore case/phase on resume.
 Report exact remaining scope and next executable action before stopping.
 
 Start the authorized producer without optional state, board or config reads.
-For selected work use `python harness/architrave_cli.py state --repo <target> context`
-and verify exit and scoped result (`docs/lifecycle-state.md`).
-Import tasks.md once after ownership reconciliation. Selected state alone
-governs tasks; never fall back to another ledger. If missing or denied, report
+Without selected lifecycle state, use the assignment and host evidence for dispatch, resume and return.
+Do not wait for optional history or task provenance.
+Only for requested migration, import tasks.md once after ownership reconciliation.
+For selected lifecycle work use `python harness/architrave_cli.py state --repo <target> context`
+at dispatch, resume and return; verify exit and scoped result (`docs/lifecycle-state.md`).
+Selected state alone governs tasks; never fall back to another ledger.
+If access to selected state is missing or denied, report
 lifecycle unavailable and continue independent authorized work with known
 ownership. Never invent claims or bypass conflicts, refusals or required evidence.
-Read scoped context before dispatch/resume; preserve owner-goal coverage, sources and acceptance.
+Always preserve owner-goal coverage, sources and acceptance.
 Statuses are blank, In progress and Code ready.
 Do not create SPEC.md, REQ rows or delivery declarations for routine work.
 Use a board on request or for needed evidence (`docs/program-board.md`).
@@ -34,8 +37,8 @@ do not steer each affected owner separately.
 Report unavailable/denied canvas without blocking independent authorized work;
 children/reviewers reuse parent scope.
 Before yielding after a child return, resume or integration: treat notifications
-as invalidation, not terminal/permission proof; read current scoped state and host
-evidence, match exact task/attempt/source/base/inputs and effect scope, and
+as invalidation, not terminal/permission proof; match current host evidence to
+the exact task/attempt/source/base/inputs and effect scope, and
 reconcile unknown receipts/live owners/reservations without duplicate effects.
 Reclassify remaining work; immediately claim/dispatch every eligible independent,
 nonconflicting packet to available configured/host capacity. Route corrections,

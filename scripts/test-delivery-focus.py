@@ -540,7 +540,7 @@ check_ordinary_milestones()
 
 required = {
     "lead unknown is not blocked": (agent, "Unknown/unrun is not blocked"),
-    "lead uses classification and runnable actions": (agent, "Read each task's `classification`, `dispatch` and `runnable_actions`"),
+    "lead uses classification and runnable actions": (agent, "For selected lifecycle tasks use `classification`, `dispatch` and `runnable_actions` when provided"),
     "worker unknown is not blocked": (work_skill, "Unknown/unrun is not blocked"),
     "worker keeps exact release condition": (work_skill, "responsible owner/decision path and release condition"),
     "policy preserves denial while independent review runs": (execution, "A paid-action denial holds that action, not permitted independent metadata/source review"),
@@ -636,7 +636,7 @@ required = {
     "spec local prerequisites": (execution, "exact criterion a missing input, permission or runtime"),
     "adoption observable acceptance": (stanza, "preserve owner-goal"),
     "spec independent semantic coverage": (rubric, "every distinct owner outcome is covered"),
-    "task guidance via skill": (lead_skill, "Track requests, corrections and progress through the canonical state API"),
+    "task guidance via skill": (lead_skill, "For selected lifecycle work track requests, corrections and progress through the canonical state API"),
     "lead keeps integration ownership": (agent, "until an explicit coordinator handoff"),
     "lead recovery triggers": (agent, "At corrections, handoffs, repeated failures or stalled rereads"),
     "lead next owner outcome": (agent, "next missing owner-visible outcome"),
@@ -826,14 +826,15 @@ required = {
     "visible-session parallelism": (agent, "Every lane and every independent review MUST run\n  as a visible sidebar session"),
     "lifecycle records current acceptance": (execution, "Record observable acceptance in the selected lifecycle state"),
     "requirements file is opt-in only": (execution, "Use the configured `requirements` file (or `SPEC.md`) only as the ledger for an explicitly selected legacy requirements operation"),
-    "tasks source of truth": (agent, "For selected work read `.architrave/state.yaml` as the task source of truth"),
+    "tasks source of truth": (agent, "For selected lifecycle work read `.architrave/state.yaml` as the task source of truth"),
     "task statuses": (agent, "Task statuses are blank, `In progress`, or `Code ready`"),
     "trace to tasks": (agent, "Commits, child kickoffs, handoffs and reports name the tasks they serve"),
     "corrections retained": (agent, "Preserve owner corrections and never silently narrow an ask"),
     "obsolete completion gate retired": (agent, "The retired SPEC/REQ completion hook is not a prerequisite"),
     "tasks skill": (lead_skill, "Do not create SPEC.md, REQ rows or delivery declarations"),
-    "tasks stanza": (stanza, "For selected work use `python harness/architrave_cli.py state --repo <target> context`"),
-    "worker task discipline": (work_skill, "Work to assigned task/attempt IDs and acceptance from canonical `state context`"),
+    "tasks stanza": (stanza, "For selected lifecycle work use `python harness/architrave_cli.py state --repo <target> context`"),
+    "worker task discipline": (work_skill, "For selected lifecycle work reuse the parent's scoped `state context` for assigned task/attempt IDs and acceptance"),
+    "ordinary worker dispatch": (work_skill, "Without selected lifecycle state, use the assignment and host evidence. Do not wait for optional history or task provenance"),
     "rubric grades source-backed tasks": (rubric, "current source-backed tasks and acceptance, not mandatory REQ rows"),
     "rubric missing behavior blocker": (rubric, "Claiming delivery while requested behavior is missing/unverified"),
     "rubric separates progress and acceptance": (rubric, "Code ready progress is not release/runtime acceptance"),
@@ -1354,6 +1355,27 @@ with tempfile.TemporaryDirectory(prefix="architrave-focus-profiles-") as tempora
         managed = installer["ManagedRoot"](target, f"delivery-focus {profile}")
         installer["install_agents"](managed, root, profile)
         installed = target / ".github/agents"
+        installer["update_agents_stanza"](managed, root)
+        # An ordinary assignment can start, dispatch and return without migration or state.
+        for surface, text in (
+            ("adoption", (target / "AGENTS.md").read_text(encoding="utf-8")),
+            ("lead", (installed / "architrave.agent.md").read_text(encoding="utf-8")),
+            ("skill", lead_skill),
+        ):
+            if not scenario_supported(text, (
+                "Start the authorized producer without optional state, board or config reads",
+                "Without selected lifecycle state, use the assignment and host evidence for dispatch, resume and return",
+                "Do not wait for optional history or task provenance",
+                "Only for requested migration",
+            ), (
+                "Import tasks.md once after ownership reconciliation",
+                "Read scoped context before dispatch/resume",
+                "read current scoped state and host evidence",
+                "- Read each task's `classification`",
+                "after a return, check current state and host evidence",
+                "Track requests, corrections and progress through the canonical state API",
+            )):
+                missing.append(f"{profile}/{surface}: optional lifecycle work on ordinary dispatch or return")
         observed = {path.name for path in installed.glob("*.agent.md")}
         if observed != expected:
             missing.append(f"installer agent selection differs for {profile} profile")

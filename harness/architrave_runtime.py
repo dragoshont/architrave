@@ -334,12 +334,14 @@ def run_command(args: Sequence[str], cwd: Path, *, strip_output: bool = True) ->
 
 
 class FileLock:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, *, create_parent: bool = True):
         self.path = path
+        self.create_parent = create_parent
         self.handle: Any = None
 
     def __enter__(self) -> "FileLock":
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if self.create_parent:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
         self.handle = self.path.open("a+b")
         if self.handle.tell() == 0:
             self.handle.write(b"0")

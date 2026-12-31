@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "harness"))
 from lifecycle import (StateError, StateStore, attempt_applicability, encode, evidence_applicability,
                        inputs, overlaps, parse, reported_machine, seal, snapshot, task_projection)
-from architrave_runtime import RunStore, RuntimeFailure, sha256_value
+from architrave_runtime import FileLock, RunStore, RuntimeFailure, sha256_value
 import program_board
 
 NOW = "2026-11-11T17:00:00Z"
@@ -1907,6 +1907,23 @@ StateStore(sys.argv[2]).apply(dict(project_id='project', command_id='crash', exp
         self.assertFalse(task["dispatch"]["eligible"])
         self.assertEqual("unavailable", task["acceptance"][0]["qualification"]["status"])
         self.assertEqual([], task["dispatch"]["blockers"])
+
+    def test_read_does_not_recreate_store_removed_before_lock_acquisition(self):
+        directory = self.store.path.parent
+        moved = self.root / "moved"
+        acquire = FileLock.__enter__
+
+        def move_before_acquire(lock):
+            directory.rename(moved)
+            return acquire(lock)
+
+        with patch.object(FileLock, "__enter__", move_before_acquire):
+            with self.assertRaises(FileNotFoundError):
+                self.store.read()
+        self.assertTrue(moved.is_dir())
+        self.assertFalse(directory.exists())
+        moved.rename(directory)
+        self.assertEqual("project", self.store.read()["project_id"])
 
     def test_skill_context_reads_selected_store_without_bootstrapping_missing_store(self):
         root = self.root / "empty"

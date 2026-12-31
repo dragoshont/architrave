@@ -55,7 +55,7 @@ sources, corrections, attempts, scoped evidence and idempotent receipts in one
 locked snapshot. Progress is blank, **In progress** or **Code ready**, separate
 from acceptance, disposition and permission.
 
-Import existing `tasks.md` once at a reconciled ownership boundary. After
+Only for requested migration, import existing `tasks.md` once at a reconciled ownership boundary. After
 selection it is historical input or a generated read-only compatibility view,
 never a competing writer. Malformed selected state fails explicitly rather
 than falling back to another task source. Do not edit the snapshot manually.
@@ -64,7 +64,7 @@ scoped context after compaction; the transcript is not the task database.
 Recorded state improves recoverability, not authenticated human provenance or
 a guarantee that an agent will consume it correctly.
 
-At a child return, reread current state and supported host evidence. Match the
+At a child return, check the assignment, supported host evidence and any selected state. Match the
 exact attempt, source, inputs, terminal activity and effects before integration
 or retry. A notification invalidates old observations; it is not completion or
 permission. Reconcile unknown receipts and live owners, then immediately execute

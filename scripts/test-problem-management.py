@@ -39,6 +39,23 @@ class ProblemManagementTests(unittest.TestCase):
             with self.subTest(change=change):
                 self.assertEqual(expected, diagnose_session(pending | change)["next_action"])
 
+    def test_sent_interrupt_does_not_strand_recovered_live_input(self):
+        live = dict(owner="live", binding="verified", input="verified", effect="clear",
+                    permission="granted", grants="preserved", consumed=True, first_action=True)
+        self.assertEqual("progress-observed", diagnose_session(live)["next_action"])
+        for change, expected in [
+            ({}, "progress-observed"),
+            (dict(input="lost"), "confirm-shutdown-and-release"),
+            (dict(owner="stopped"), "confirm-shutdown-and-release"),
+            (dict(effect="unknown"), "reconcile-without-replay"),
+            (dict(permission="denied"), "hold-native-permission"),
+            (dict(grants="missing"), "verify-prior-scoped-grants"),
+            (dict(consumed=False), "verify-consumed-continuation"),
+        ]:
+            with self.subTest(change=change):
+                result = diagnose_session(live | {"interrupt": "sent"} | change)
+                self.assertEqual(expected, result["next_action"])
+
     def test_resume_requires_release_fresh_handle_grants_and_actual_consumption(self):
         observation = dict(owner="stopped", permission="pending", effect="clear", binding="verified",
                            shutdown=True, released="false")

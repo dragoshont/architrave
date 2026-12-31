@@ -13,9 +13,11 @@ For shared software work under `portable-coordination` v1, use the kit's
 optional software overlay. Use the same host ledger, not another team or timer.
 Without that integration keep the normal workflow; never invent peer or provider receipts.
 
+Without selected lifecycle state, use the assignment and host evidence for dispatch, resume and return.
+Do not wait for optional history or task provenance.
 For selected lifecycle work use the canonical lifecycle API and `.architrave/state.yaml`
 (`docs/lifecycle-state.md`), with blank, In progress and Code ready progress.
-Existing tasks.md is imported once at a reconciled ownership boundary; after
+Only for requested migration, import tasks.md once at a reconciled ownership boundary; after
 selection it is historical or a generated compatibility view, not writable authority.
 Malformed selected state fails explicitly; do not fall back to tasks.md, SPEC
 or a legacy Run. Restore the case, phase and next action from scoped state
@@ -213,8 +215,10 @@ that operation; do not change hosts or widen access.
 If input is lost, only an explicitly approved, supported, narrowly targeted
 graceful interruption may be used, once. Verify the pending read or local
 write has not started and there is no in-flight or uncertain effect (including
-children). Record dispatch; reconcile a lost receipt, never retry. Require
-terminal owner evidence, `session.shutdown` and lock release before reopening
+children). Record dispatch; reconcile a lost receipt, never retry. If verified input
+returns to the same live owner after reconciliation, keep the sent marker
+and continue in place under current grants. Require terminal owner evidence,
+`session.shutdown` and lock release only when reopening
 the **same full ID** in the **same worktree**. Rebind the new handle privately
 and verify actual supported input before sending work. Check consumed
 continuation and the first actual producer/read/test result, not just launch.
@@ -850,7 +854,7 @@ that history. Already-authorized branch operations need no repeat approval.
 In progress reports separate inherited commits and base diff from changes
 produced by this session; qualify unpushed counts by observed remote freshness.
 
-Rehydrate a task slice, not the whole history on every turn:
+For selected lifecycle work rehydrate a task slice, not the whole history on every turn:
 `state context --tasks <ids>` gives scoped criteria, decisions, dependencies,
 phase, holds, active owners and the next action. Retrieve original owner
 sources, relevant corrections and changed code on demand. A returned research
@@ -1349,7 +1353,7 @@ the flow actually needs. Every failure carries its specific step and reason
 
 ## Durable records
 
-Persist lifecycle state and scoped evidence through the existing API. For an
+For selected lifecycle work persist state and scoped evidence through the existing API. For an
 explicitly adopted Run operation, persist Run state, authenticated typed events,
 compact evidence receipts and one rolling recovery snapshot. Render status, phase, handoff, and
 audit views on demand. Do not create per-agent plans, reports, status files, or

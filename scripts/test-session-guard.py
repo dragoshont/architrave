@@ -623,6 +623,8 @@ class SessionGuardTests(unittest.TestCase):
         context = self.invoke("session-start", {"sessionId": self.session, "cwd": str(repo),
                                                 "source": "startup"})["additionalContext"]
         self.assertIn("Start the authorized producer without optional state, board or config reads", context)
+        self.assertIn("Without selected lifecycle state, use the assignment and host evidence for dispatch, resume and return", context)
+        self.assertIn("Do not wait for optional history or task provenance", context)
         self.assertNotIn("Read available board", context)
         self.assertIn("repair the shared cause once", context)
         source = repo / "example.py"

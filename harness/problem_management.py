@@ -249,10 +249,10 @@ def diagnose_session(evidence: dict) -> dict:
         action = "resume-same-id"
     elif owner not in ("live", "resumed"):
         action = "reconcile-owner"
-    elif owner == "live" and evidence.get("interrupt") == "sent":
-        action = "confirm-shutdown-and-release"
     elif evidence.get("input") != "verified":
-        if (owner == "live" and evidence.get("input") == "lost" and permission == "pending"
+        if owner == "live" and evidence.get("interrupt") == "sent":
+            action = "confirm-shutdown-and-release"
+        elif (owner == "live" and evidence.get("input") == "lost" and permission == "pending"
                 and evidence.get("operation") in ("pending-read", "pending-local-write")
                 and evidence.get("interrupt") == "approved-native-unused"):
             action = "one-graceful-interrupt"

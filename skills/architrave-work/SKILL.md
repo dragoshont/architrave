@@ -15,9 +15,11 @@ skill's reported directory (`../..`), not repository cwd or guessed caches.
   Missing sources on another ref do not authorize changing the assigned base.
   Report denied host authorization without bypassing it or retrying unchanged.
 - Start the assigned producer without optional state, board or config reads.
-  For selected work reuse the parent's scoped lifecycle. Work to assigned task/attempt IDs and acceptance from canonical `state context`.
+  Without selected lifecycle state, use the assignment and host evidence.
+  Do not wait for optional history or task provenance.
   Report shared failure evidence to the responsible owner once; continue independent work.
   Do not interrupt peers, duplicate owners or retry rejected or uncertain effects.
+- For selected lifecycle work reuse the parent's scoped `state context` for assigned task/attempt IDs and acceptance.
   If missing or denied, report lifecycle unavailable; continue independent
   authorized work within the known assignment. Never invent ownership or claims.
   Use the parent's state API with `--worker <assigned-id>` only for that
@@ -25,8 +27,7 @@ skill's reported directory (`../..`), not repository cwd or guessed caches.
   writes shared authority: do not rewrite state, revise intent, select outputs
   or integrate candidates yourself.
   Consult `docs/lifecycle-state.md` if accessible when using that protocol.
-  Without selected state, existing tasks.md is migration input only. Read current
-  corrections and failed approaches first. Report actual progress and evidence;
+- Use supplied corrections and failed approaches. Report actual progress and evidence;
   never edit tasks outside your assignment or recreate the retired SPEC workflow.
   Compare the original owner messages and attached reference assets with that
   scope; report missing sources or narrowed acceptance to the parent.
