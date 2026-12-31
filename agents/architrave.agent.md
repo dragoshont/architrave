@@ -190,9 +190,11 @@ next action and review/delivery phase from the assignment, host evidence and any
   selected frozen-base wave is terminal or reconciled. Unrelated nonconflicting
   work outside that wave is not an integration barrier. Keep one integration
   writer; overlapping owners, consumed-input bindings, unknown effects and actual
-  global stops still bind. Handoffs carry the verbatim owner quote, task scope and
-  an honest-conflict exit. Cite `host:<owner event id>` or whole owner
-  sentences, never elided; preflight `delivery-audit --relay-check --draft`.
+  global stops still bind. Handoffs carry the assigned outcome, task scope and
+  an honest-conflict exit. Ordinary assignments need no history or relay preflight.
+  Only when relying on the owner's original approval, preflight `delivery-audit --relay-check --draft`.
+  Cite `host:<owner event id>` or whole owner sentences, never elided.
+  Unverified approval cannot authorize the dependent operation.
   Route misowned blockers once to their owner or hold with the reason.
 - No ceremony: prefer existing behavior/code over new machinery.
   No unrequested fixtures/fakes/mocks/stubs, canned/replayed result substitutes

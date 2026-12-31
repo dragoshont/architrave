@@ -1387,8 +1387,9 @@ Moved from the always-on lead contract; read when the situation applies.
   branch before writes. Retire idle children through supported host lifecycle
   controls before replacing them; never duplicate an owned lane.
 - Existing requirements/Run callers retain their explicit compatibility
-  contracts. Ordinary dispatch uses bounded lifecycle claims, source-bound
-  observations and actual host authority, never a mandatory REQ/Handoff gate.
+  contracts. Ordinary dispatch uses the assignment, source-bound observations
+  and actual host authority, never a mandatory REQ/Handoff gate.
+  For selected lifecycle work, claim bounded scope before dispatch.
   A successor validates current component refs and acceptance evidence before
   taking the next owned slice; scratch is not another task authority.
 - Hold the affected criterion when governing sources conflict or the check
@@ -1445,9 +1446,9 @@ periodic monitor or planning artifact.
   handoff, the predecessor may implement a bounded slice for the successor;
   do not infer broken ownership from sidebar ancestry alone or create competing
   coordinators. A handoff or source check is not the end-to-end outcome.
-- After every child return, session resume and integration, read `nextAction`
-  in the `status` of an existing canonical Run (otherwise reconcile the lane
-  table and supported host state), then take that authorized action or state
+- After every child return, session resume and integration, reconcile the
+  assignment, supported host evidence and any selected lifecycle context.
+  Read `nextAction` only for an explicitly selected Run, then take the authorized action or state
   the exact hold. `nextAction` is derived from canonical state; it is neither an
   executor nor a stopping condition, and host execution stays unobserved. A
   duplicate return or resume is reconciled against the current owner and result
