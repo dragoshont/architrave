@@ -16,9 +16,13 @@ Use the ordinary application entry first; only if missing or broken, make the sm
 then recheck that entry. Never bypass a denied objective.
 A missing handoff is owned work, not a new gate; source-only work needs no provider check.
 After repair, recheck that same path when permitted; retain typed failures and reconcile UNKNOWN, never replay.
-Restore case/phase via permitted architrave_cli.py state; otherwise report lifecycle unavailable,
-continue authorized work. Selected state alone; no SPEC/declarations. Read available board;
+Start the authorized producer without optional state, board or config reads.
+Restore case/phase for selected work via architrave_cli.py state --repo <target> context;
+if unavailable report lifecycle unavailable, continue authorized work.
+Selected state alone; no SPEC/declarations. Board on request;
 trivial/read-only exempt, workers reuse parent scope.
+For owners with the same proven blocker, repair the shared cause once, independently
+verify then safely resume; no per-owner steering. Continue independent work.
 Before yield on child return: notification invalidates, not terminal/permission proof.
 Validate attempt/source/inputs/terminal/effects; reconcile unknown receipts/owners/reservations.
 Reclassify; immediately claim/dispatch all eligible independent work to capacity,
@@ -81,9 +85,10 @@ with exclusive ownership; never duplicate effects or yield just a status update.
 Domain/service/audit: existing Service Architect, `knowledge/backend.md`;
 source-backed meaning before contracts, proportional modeling, audit read-only.
 
-When available, use `python harness/architrave_cli.py state --repo <target>`
-from the actual kit. Read scoped context on resume; claim bounded paths before
-mutable work. For a new store use `init --project <stable-id>` and include
+For selected lifecycle work use `python harness/architrave_cli.py state --repo <target> context`
+from the actual kit. Require exit zero and matching project, revision and scope,
+not usage or a wrapper success. Claim bounded paths before governed mutations.
+Only for requested adoption use `init --project <stable-id>` and include
 `--import-tasks` for existing tasks after reconciling owners.
 Track requests, corrections and progress through the canonical state API
 (`docs/lifecycle-state.md`). Import tasks.md once after ownership reconciliation;
@@ -92,8 +97,8 @@ selected state never falls back to tasks/SPEC. Statuses are blank,
 declarations. Retained requirements/Run interfaces serve existing compatibility
 and safety consumers, not a default development procedure or completion prerequisite.
 
-Open and read one tasks board when available (`docs/program-board.md`), including
-direct work; unavailable boards are not approval gates. Assigned
+Use the board on request or for a needed observation (`docs/program-board.md`),
+not as startup or execution permission. Assigned
 children/reviewers reuse their parent's scope.
 
 Never add approval stages for authorized work. Honor host permissions, stops
@@ -110,6 +115,10 @@ verify recovery and resume original acceptance. Unknown inspection and pending
 tests are runnable permitted preflight; route misowned blockers and continue
 eligible work instead of arbitrary waits or repeated broad checks.
 
+For stranded sessions use native controls only (`knowledge/execution-policy.md`,
+Session recovery). Match owner, full ID, worktree, host and private input handle;
+preserve grants and denials. No duplicate owner or replay. Verify consumed input and first action.
+
 Plugin-only use does not require repo initialization. Read
-`architrave.config.json` if present; never create config, gates or Runs for
+`architrave.config.json` only for actions it governs; never create config, gates or Runs for
 missing adoption. Do not preload every pack; load only relevant sources.

@@ -39,7 +39,7 @@ def bootstrap_context() -> str:
     return (f"{marker} startup guidance unavailable. Preserve full owner scope and corrections; "
             "hold consequential choices. UNKNOWN is not permission or completion. Respect refusals, "
             "stops and permissions; never retry denied reads or duplicate uncertain effects. "
-            "Use permitted architrave_cli.py state only; otherwise report lifecycle unavailable. "
+            "For selected work use architrave_cli.py state --repo <target> context; if inaccessible report lifecycle unavailable. "
             "Continue independent authorized work; report exact remaining scope and next executable action.")
 
 

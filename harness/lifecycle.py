@@ -935,6 +935,8 @@ class StateStore:
 
     def read(self) -> dict:
         self._safe()
+        # Do not bootstrap a directory and lock just to report an absent store.
+        self.path.stat()
         with FileLock(self.lock):
             return copy.deepcopy(self._read())
 

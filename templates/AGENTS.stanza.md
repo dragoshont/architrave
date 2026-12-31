@@ -18,7 +18,9 @@ Trace prerequisites to their producer and authority; reject circular gates.
 Hold consequential choices, not independent work. Restore case/phase on resume.
 Report exact remaining scope and next executable action before stopping.
 
-Use `python harness/architrave_cli.py state` when available (`docs/lifecycle-state.md`).
+Start the authorized producer without optional state, board or config reads.
+For selected work use `python harness/architrave_cli.py state --repo <target> context`
+and verify exit and scoped result (`docs/lifecycle-state.md`).
 Import tasks.md once after ownership reconciliation. Selected state alone
 governs tasks; never fall back to another ledger. If missing or denied, report
 lifecycle unavailable and continue independent authorized work with known
@@ -26,7 +28,9 @@ ownership. Never invent claims or bypass conflicts, refusals or required evidenc
 Read scoped context before dispatch/resume; preserve owner-goal coverage, sources and acceptance.
 Statuses are blank, In progress and Code ready.
 Do not create SPEC.md, REQ rows or delivery declarations for routine work.
-Open/read one tasks board when available (`docs/program-board.md`).
+Use a board on request or for needed evidence (`docs/program-board.md`).
+Repair a proven shared cause once, independently verify then safely resume;
+do not steer each affected owner separately.
 Report unavailable/denied canvas without blocking independent authorized work;
 children/reviewers reuse parent scope.
 Before yielding after a child return, resume or integration: treat notifications

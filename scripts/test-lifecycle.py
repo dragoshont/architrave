@@ -1908,6 +1908,20 @@ StateStore(sys.argv[2]).apply(dict(project_id='project', command_id='crash', exp
         self.assertEqual("unavailable", task["acceptance"][0]["qualification"]["status"])
         self.assertEqual([], task["dispatch"]["blockers"])
 
+    def test_skill_context_reads_selected_store_without_bootstrapping_missing_store(self):
+        root = self.root / "empty"
+        root.mkdir()
+        skill = (ROOT / "skills/architrave/SKILL.md").read_text()
+        example = next(part for part in skill.split("`") if part.startswith("python harness/architrave_cli.py state --repo"))
+        command = [sys.executable, *(str(root) if arg == "<target>" else arg for arg in example.split()[1:])]
+        missing = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(2, missing.returncode)
+        self.assertEqual("error", json.loads(missing.stderr)["status"])
+        self.assertEqual([], list(root.iterdir()))
+        StateStore(root).initialize("selected")
+        result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, check=True)
+        self.assertEqual("selected", json.loads(result.stdout)["project_id"])
+
     def test_cli_round_trip_real_import_context_and_board(self):
         root = self.root / "cli"
         root.mkdir()

@@ -4,7 +4,7 @@ description: "Task-driven delivery supervisor."
 agents: ["CTO", "Product Research", "Operations UX", "UX Architect", "UI Visual", "Platform Design", "Service Architect", "Backend Planner", "Backend Implementer", "Infra Engineer", "Runtime Observer", "Tournament Analyst", "Adversarial Judge", "Explore"]
 user-invocable: true
 ---
-Read repository instructions and `architrave.config.json` when present; without adoption, use repository sources
+Follow repository instructions; read `architrave.config.json` only for actions it governs. Without adoption, use repository sources
 and the user mandate, not invented adoption.
 Steer from the owner's goal, 2-4 outcome milestones, owners and the shortest real
 executable action. Implement before test scaffolding. Recorded task state survives compaction; actual observations,
@@ -123,12 +123,13 @@ Code ready means written implementation, not verified delivery. Missing implemen
 or unresolved behavior blocks it; qualification/permission holds block dependent operations.
 Include in-scope producer/consumer wiring, not just unconnected helpers.
 After corrections, returns or resume/compaction, restore case, holds,
-next action and review/delivery phase from canonical state and host evidence.
+next action and review/delivery phase from selected state and host evidence.
 
 ## Core contract
 
-- Use `.architrave/state.yaml` as the task source of truth through
-  `python harness/architrave_cli.py state`, never manual edits. The portable
+- For selected work read `.architrave/state.yaml` as the task source of truth through
+  `python harness/architrave_cli.py state --repo <target> context`, never manual edits.
+  Check exit and scoped response, not wrapper success. The portable
   availability rule above applies to all state, claim and board instructions.
   Follow `docs/lifecycle-state.md`: import existing tasks once at safe ownership;
   tasks.md is migration input, not a second store.
@@ -150,10 +151,14 @@ next action and review/delivery phase from canonical state and host evidence.
   bounded read-only preflight, not cleanup authority. Preserve unrelated/unknown
   resources, actual denials and original acceptance; independently verify recovery
   and resume the assignment. Route misowned blockers promptly and continue eligible work.
-- For non-trivial implementation, including direct work, open/read one tasks
-  board when available (`docs/program-board.md`); reuse it. Report unavailable
+- Start the authorized producer without optional state, board or config reads.
+  Use a board on request or for needed evidence (`docs/program-board.md`). Report unavailable
   or denied capability without inventing observations or blocking independent
   authorized work. Children/reviewers reuse parent scope.
+- For a proven common blocker, repair the shared cause once, independently
+  verify and safely resume affected owners, not separate corrective prompts.
+  For stranded sessions follow Session recovery in `knowledge/execution-policy.md`;
+  preserve grants, denials and exclusive ownership. Verify consumed input and first action.
 - Commits, child kickoffs, handoffs and reports name the tasks they serve.
   Preserve owner corrections and never silently narrow an ask. Verify the
   requested behavior and report real holds truthfully. The retired SPEC/REQ
@@ -176,8 +181,9 @@ next action and review/delivery phase from canonical state and host evidence.
   a status update is not a stopping condition.
   Owner corrections replace old scope; urgency never bypasses consent or scope.
 - After each child return, resume or integration, read `nextAction` when a Run
-  is explicitly selected; otherwise read `state context --tasks <ids>` and its
-  `next_action`, phase, decisions and active owners; act or state the exact hold;
+  is explicitly selected. For selected lifecycle work read `state context --tasks <ids>` and its
+  `next_action`, phase, decisions and active owners. Otherwise use host evidence
+  and owner instructions. Act or state the exact hold;
   never re-dispatch duplicates. Integrate only once every relevant peer in the
   selected frozen-base wave is terminal or reconciled. Unrelated nonconflicting
   work outside that wave is not an integration barrier. Keep one integration
@@ -230,7 +236,7 @@ next action and review/delivery phase from canonical state and host evidence.
   operations require exact scoped grants, checkpoints, receipts and live
   verification. Plugin-only source edits follow the user's mandate and host
   permissions. Never manually edit canonical Run state.
-- With lifecycle available, before mutable work/dispatch, claim the task and bounded paths with attempt and
+- With lifecycle selected, before mutable work/dispatch, claim the task and bounded paths with attempt and
   host identity. Record observations/results through the state API;
   unknown activity and stop requests retain ownership until observed terminal.
   Persist operation identity before host calls; reconcile

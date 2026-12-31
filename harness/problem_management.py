@@ -220,23 +220,80 @@ def diagnostic_context(diagnosis: dict) -> str:
     )
 
 
+def diagnose_session(evidence: dict) -> dict:
+    """Advise from operator observations only; never accept or return a control handle."""
+    if not isinstance(evidence, dict):
+        raise ValueError("Expected session observations")
+    permission = evidence.get("permission")
+    owner = evidence.get("owner")
+    if permission in ("denied", "review", "managed"):
+        action = "hold-native-permission"
+    elif evidence.get("effect") != "clear":
+        action = "reconcile-without-replay"
+    elif permission == "optional":
+        action = "skip-optional-read"
+    elif evidence.get("shared") == "confirmed":
+        action = "route-once-to-shared-producer"
+    elif evidence.get("shared") == "repaired":
+        action = "independently-verify-repair"
+    elif evidence.get("shared") not in (None, "verified"):
+        action = "trace-shared-cause"
+    elif permission == "unbound":
+        action = "bind-original-producer"
+    elif evidence.get("binding") != "verified" or permission not in ("pending", "granted"):
+        action = "verify-owner-journal-and-operation"
+    elif owner in ("stopped", "resumed") and not (
+            evidence.get("shutdown") is True and evidence.get("released") is True):
+        action = "confirm-shutdown-and-release"
+    elif owner == "stopped":
+        action = "resume-same-id"
+    elif owner not in ("live", "resumed"):
+        action = "reconcile-owner"
+    elif owner == "live" and evidence.get("interrupt") == "sent":
+        action = "confirm-shutdown-and-release"
+    elif evidence.get("input") != "verified":
+        if (owner == "live" and evidence.get("input") == "lost" and permission == "pending"
+                and evidence.get("operation") in ("pending-read", "pending-local-write")
+                and evidence.get("interrupt") == "approved-native-unused"):
+            action = "one-graceful-interrupt"
+        else:
+            action = "hold-for-native-input"
+    elif evidence.get("grants") != "preserved":
+        action = "verify-prior-scoped-grants"
+    elif permission == "pending":
+        action = "request-exact-native-scope"
+    elif evidence.get("consumed") is not True:
+        action = "verify-consumed-continuation"
+    elif evidence.get("first_action") is not True:
+        action = "verify-first-producer-result"
+    else:
+        action = "progress-observed"
+    return {"resource_kind": "session", "classification": "advisory", "next_action": action,
+            "guidance": "Not authority. Preserve denials and grants; never duplicate owners or replay effects. "
+                        "Continue independent authorized work."}
+
+
 def cli(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--kind", choices=RESOURCE_KINDS)
+    parser.add_argument("--kind", choices=(*RESOURCE_KINDS, "session"),
+                        help="session takes redacted JSON observations on stdin; see execution-policy.md")
     parser.add_argument("--port", type=int)
     parser.add_argument("--host", choices=tuple(_LOOPBACK), default="127.0.0.1")
     parser.add_argument("--path", type=Path, help="explicit metadata-only target; no path inferred from tool output")
     args = parser.parse_args(argv)
     if args.port is not None and args.kind != "port":
         parser.error("--port requires --kind port")
-    if args.path is not None and (args.kind is None or args.kind == "port"):
+    if args.path is not None and args.kind in (None, "port", "session"):
         parser.error("--path requires an explicit non-port kind")
     try:
         text = sys.stdin.read(65537)
         if len(text) > 65536:
             raise ValueError("Diagnostic input exceeds 65536 characters")
-        result = diagnose_failure(text, failed=True, kind=args.kind, port=args.port,
-                                  host=args.host, path=args.path)
+        if args.kind == "session":
+            result = diagnose_session(json.loads(text))
+        else:
+            result = diagnose_failure(text, failed=True, kind=args.kind, port=args.port,
+                                      host=args.host, path=args.path)
     except (ValueError, OSError, UnicodeError) as error:
         print(json.dumps({"classification": "runnable-preflight", "inspection": type(error).__name__,
                           "guidance": "Inspection unavailable, not observed denial. Report the exact limitation; "

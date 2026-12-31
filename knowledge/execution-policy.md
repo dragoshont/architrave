@@ -13,7 +13,7 @@ For shared software work under `portable-coordination` v1, use the kit's
 optional software overlay. Use the same host ledger, not another team or timer.
 Without that integration keep the normal workflow; never invent peer or provider receipts.
 
-When available, use the canonical lifecycle API and `.architrave/state.yaml`
+For selected lifecycle work use the canonical lifecycle API and `.architrave/state.yaml`
 (`docs/lifecycle-state.md`), with blank, In progress and Code ready progress.
 Existing tasks.md is imported once at a reconciled ownership boundary; after
 selection it is historical or a generated compatibility view, not writable authority.
@@ -26,7 +26,7 @@ Original owner requests and later corrections govern scope; tasks,
 observable behavior and actual evidence govern progress. Do not create SPEC.md,
 REQ rows, delivery declarations or new approval stages to perform ordinary work.
 The program board reads the same immutable lifecycle revision as agent context;
-open and read one when available, including for direct non-trivial work.
+use it on request or for a needed observation, not as a startup step.
 Unavailable boards do not block independently authorized actions.
 Copilot's SPEC/REQ completion barrier is retired. Retained pre-tool-use commands
 are compatibility no-ops; never delete or rewrite historical evidence to get
@@ -191,6 +191,64 @@ readiness checks, scoped stops and real ownership constraints. The advisory hook
 can flag supported standalone waits, not infer semantic lack of progress or
 guarantee that a worker responds. No arbitrary coding deadline, read quota,
 forced reset, permission override or new approval stage follows.
+
+### Session recovery
+
+Start the authorized producer without optional metadata. Distinguish an
+optional read (skip), a wrong or unbound producer (fix the binding), and an
+actual native permission hold. For multiple owners, match the exact failures,
+inputs and responsible component before grouping. Route a proven shared cause
+once to that component's owner, independently verify the fix on the original
+path, then resume only eligible work. No separate corrective prompts to peers.
+Continue independent local work, including required tests, throughout.
+
+Keep the exact session ID, owner/attempt, worktree, host and native control
+reference together in private operator storage across handoff. Revalidate
+against the current journal, live owner, pending operation and effects. A live
+PTY, session listing, history sync or `remote_steerable:false` is not input.
+Use verified native input in place. Never guess a handle, inject OS input,
+edit locks or spawn a replacement owner. Missing host controls hold only
+that operation; do not change hosts or widen access.
+
+If input is lost, only an explicitly approved, supported, narrowly targeted
+graceful interruption may be used, once. Verify the pending read or local
+write has not started and there is no in-flight or uncertain effect (including
+children). Record dispatch; reconcile a lost receipt, never retry. Require
+terminal owner evidence, `session.shutdown` and lock release before reopening
+the **same full ID** in the **same worktree**. Rebind the new handle privately
+and verify actual supported input before sending work. Check consumed
+continuation and the first actual producer/read/test result, not just launch.
+
+Copilot CLI (check installed help): `copilot sessions list --local --cwd . --json`
+is discovery only; `/remote show` reports status. Use `copilot --resume <full-id>`
+after release, not latest, prefix or a new ID. A turn interrupt need not exit
+the session or stop children. Preserve prior valid repo/session grants, mode
+and denials; check `/list-dirs` for paths and native approval evidence for
+commands. Restore only previously authorized missing scope through native
+prompts; request only the exact additional permission needed. Never reset
+approvals, force approval, grant unrestricted shell, machine or secret access,
+or retry a rejected action. `/permissions assisted` is optional only for an
+authorized session where native policy permits, never to evade a review.
+Pending automated review, rejection and managed blocks remain exact holds.
+
+Optional read-only aid: `python harness/architrave_cli.py diagnose --kind session`
+reads redacted JSON on stdin. It cannot authenticate evidence, send input,
+interrupt, resume or grant permissions. Use current observations only, e.g.:
+
+```json
+{"binding":"verified","owner":"live","input":"lost","permission":"pending","operation":"pending-local-write","effect":"clear"}
+```
+
+Here `binding` includes the identity, journal and operation checks above;
+`effect: clear` means reconciled, not merely silent. This example holds for
+input. Only `interrupt: approved-native-unused` represents the single unused
+authorized control for a `pending-read` or `pending-local-write`; use `sent`
+after dispatch. `owner: stopped` or `resumed` needs prior `shutdown` and
+`released` true. On resume, `input: verified` means fresh control, not the
+old reference. Check `grants: preserved`, `permission: granted`, `consumed`
+and `first_action` true from that continuation. Other permission observations:
+`optional`, `unbound`, `managed`, `review`, `denied`. For common faults use
+`shared: confirmed`, `repaired` or `verified`; no identifiers or handles.
 
 ### Ownership-aware problem management
 
@@ -968,11 +1026,10 @@ or product acceptance.
 
 ### Non-trivial startup and completion
 
-For non-trivial work, including ordinary direct work in a default session,
-reconcile scoped lifecycle context with original owner sources. Resolve the
-kit from the invoked skill's reported path, not a guessed cache. Follow
-`docs/program-board.md`: reuse or start one scoped board, then open and read
-it through the host when available. A watcher process, generated HTML or an
+For selected work reconcile scoped lifecycle context with original owner
+sources. Resolve the kit from the invoked skill's reported path, not a guessed
+cache. Only when board observation is requested or needed, follow
+`docs/program-board.md` and reuse or start a scoped board. A watcher process, generated HTML or an
 unobserved open request is not an observation. The board is not an approval
 stage or completion check.
 

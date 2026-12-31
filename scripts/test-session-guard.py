@@ -617,6 +617,22 @@ class SessionGuardTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "^invalid outcome$"):
             export_event({"outcome": "synthetic-invalid"})
 
+    def test_ordinary_start_without_project_metadata(self):
+        repo = self.home / "plain"
+        repo.mkdir()
+        context = self.invoke("session-start", {"sessionId": self.session, "cwd": str(repo),
+                                                "source": "startup"})["additionalContext"]
+        self.assertIn("Start the authorized producer without optional state, board or config reads", context)
+        self.assertNotIn("Read available board", context)
+        self.assertIn("repair the shared cause once", context)
+        source = repo / "example.py"
+        source.write_text("print('ready')\n")
+        call = self.read_payload(cwd=str(repo), toolArgs={"path": str(source)})
+        self.assertEqual({}, self.invoke("pre-tool-use", call))
+        call["toolResult"]["textResultForLlm"] = source.read_text()
+        self.assertEqual({}, self.invoke("post-tool-use", call))
+        self.assertEqual([source], list(repo.iterdir()))
+
     def test_start_is_compact_self_contained_context_only(self):
         for payload in (
             {"sessionId": self.session, "cwd": str(ROOT), "source": "startup",

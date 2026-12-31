@@ -14,7 +14,10 @@ skill's reported directory (`../..`), not repository cwd or guessed caches.
   or unavailable identity; a path in a prompt is not proof of destination.
   Missing sources on another ref do not authorize changing the assigned base.
   Report denied host authorization without bypassing it or retrying unchanged.
-- When available, use the parent's scoped lifecycle. Work to assigned task/attempt IDs and acceptance from canonical `state context`.
+- Start the assigned producer without optional state, board or config reads.
+  For selected work reuse the parent's scoped lifecycle. Work to assigned task/attempt IDs and acceptance from canonical `state context`.
+  Report shared failure evidence to the responsible owner once; continue independent work.
+  Do not interrupt peers, duplicate owners or retry rejected or uncertain effects.
   If missing or denied, report lifecycle unavailable; continue independent
   authorized work within the known assignment. Never invent ownership or claims.
   Use the parent's state API with `--worker <assigned-id>` only for that

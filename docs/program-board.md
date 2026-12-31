@@ -27,8 +27,8 @@ python "<kit-root>/harness/program_board.py" --ledger "<repo-root>" --session <s
 
 Use stable IDs for selected lifecycle scope; omit `--tasks` for a project-wide
 or pre-migration tasks view. Add `--collect-observations` only for explicitly
-selected session observations. Open/read one board when available for
-non-trivial work; unavailable rendering is not an approval gate. Children and
+selected session observations. Use a board on request or for needed evidence,
+not as a startup step or approval gate. Children and
 reviewers reuse the parent's scope; trivial/read-only work needs no board.
 
 Reuse existing watcher ownership rather than starting duplicates. The session

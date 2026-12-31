@@ -48,8 +48,8 @@ makes the decision material, not for every edit.
 
 ## Recorded task state
 
-When available, structured work lives in **`.architrave/state.yaml`**, maintained through
-`python harness/architrave_cli.py state`. The
+For selected lifecycle work, read **`.architrave/state.yaml`** through
+`python harness/architrave_cli.py state --repo <target> context`. The
 [lifecycle API](docs/lifecycle-state.md) keeps goals, tasks, criteria, original
 sources, corrections, attempts, scoped evidence and idempotent receipts in one
 locked snapshot. Progress is blank, **In progress** or **Code ready**, separate
@@ -72,8 +72,10 @@ or dispatch eligible work. A half-hour oversight check is a safety net, not the
 next dispatch trigger.
 
 The [program board](docs/program-board.md) and
-[dashboard](docs/dashboard.md) read the same revision. Open/read one available
-board for non-trivial work; unavailable rendering is not an approval gate.
+[dashboard](docs/dashboard.md) read the same revision. Use them on request or
+for needed observations, not as startup steps. Start the authorized producer
+without optional metadata reads. See [session recovery](knowledge/execution-policy.md#session-recovery)
+for shared blockers, lost controls and native approvals.
 Children reuse the parent's scope. Read-only questions and trivial edits need
 no board or initialization.
 
@@ -161,8 +163,9 @@ history, not plugin discovery. This does not remove selected Run compatibility.
 
 ## Install the plugin
 
-Use your host's plugin manager. The release package version is **v1.2.9**;
-tagged publication, local installation and actual loaded context are separate receipts.
+Use your host's plugin manager. The local candidate is **v1.2.10**; public
+examples still target **v1.2.9**.
+Tagged publication, local installation and actual loaded context are separate receipts.
 
 ```bash
 copilot plugin marketplace add dragoshont/architrave#v1.2.9

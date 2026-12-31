@@ -14,10 +14,60 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "harness"))
-from problem_management import diagnose_failure, diagnose_tool_result, inspect_path, inspect_port
+from problem_management import diagnose_failure, diagnose_session, diagnose_tool_result, inspect_path, inspect_port
 
 
 class ProblemManagementTests(unittest.TestCase):
+    def test_lost_input_is_not_authority_or_unknown_external_effect(self):
+        pending = dict(binding="verified", owner="live", input="lost", permission="pending",
+                       effect="clear", operation="pending-read", interrupt="approved-native-unused")
+        for change, expected in [
+            ({}, "one-graceful-interrupt"),
+            (dict(operation="pending-local-write"), "one-graceful-interrupt"),
+            (dict(operation="external"), "hold-for-native-input"),
+            (dict(effect="unknown"), "reconcile-without-replay"),
+            (dict(effect="in-flight"), "reconcile-without-replay"),
+            (dict(binding="wrong-worktree"), "verify-owner-journal-and-operation"),
+            (dict(interrupt=None), "hold-for-native-input"),
+            (dict(interrupt="sent"), "confirm-shutdown-and-release"),
+            (dict(permission="review"), "hold-native-permission"),
+            (dict(permission="managed"), "hold-native-permission"),
+            (dict(permission="denied"), "hold-native-permission"),
+            (dict(permission="optional"), "skip-optional-read"),
+            (dict(permission="unbound"), "bind-original-producer"),
+        ]:
+            with self.subTest(change=change):
+                self.assertEqual(expected, diagnose_session(pending | change)["next_action"])
+
+    def test_resume_requires_release_fresh_handle_grants_and_actual_consumption(self):
+        observation = dict(owner="stopped", permission="pending", effect="clear", binding="verified",
+                           shutdown=True, released="false")
+        for update, expected in [
+            ({}, "confirm-shutdown-and-release"),
+            (dict(released=True), "resume-same-id"),
+            (dict(owner="resumed", input="lost"), "hold-for-native-input"),
+            (dict(input="verified", grants="missing"), "verify-prior-scoped-grants"),
+            (dict(grants="preserved"), "request-exact-native-scope"),
+            (dict(permission="granted"), "verify-consumed-continuation"),
+            (dict(consumed=True), "verify-first-producer-result"),
+            (dict(first_action=True), "progress-observed"),
+            (dict(permission="review"), "hold-native-permission"),
+        ]:
+            observation.update(update)
+            self.assertEqual(expected, diagnose_session(observation)["next_action"])
+
+    def test_shared_root_cli_not_per_owner_restart(self):
+        for shared, expected in [("confirmed", "route-once-to-shared-producer"),
+                                 ("repaired", "independently-verify-repair"),
+                                 ("verified", "bind-original-producer")]:
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "harness/architrave_cli.py"), "diagnose", "--kind", "session"],
+                input=json.dumps(dict(shared=shared, effect="clear", permission="unbound",
+                                      owners=["private-a", "private-b"])),
+                capture_output=True, text=True, check=True)
+            self.assertNotIn("private-", result.stdout)
+            self.assertEqual(expected, json.loads(result.stdout)["next_action"])
+
     def listener(self):
         resource = self.enterContext(socket.socket())
         resource.bind(("127.0.0.1", 0))
