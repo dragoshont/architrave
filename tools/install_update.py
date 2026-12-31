@@ -39,6 +39,7 @@ GUIDANCE_FILES = (
     "docs/dashboard.md",
     "docs/lifecycle-state.md",
     "docs/lifecycle-evidence.md",
+    "docs/software-coordination.md",
     "docs/program-board.md",
     "docs/delivery-authenticity.md",
     "docs/native-semantic-review.md",

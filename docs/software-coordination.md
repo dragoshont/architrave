@@ -7,6 +7,14 @@ Do not initialize another Team, synchronize boards, or install a background
 process. No portable host? Continue ordinary authorized Architrave work;
 report unavailable peer delivery or provider operations, not simulated success.
 
+Before loading or reusing the portable integration, the host must run
+`python harness/software_coordination.py contract --repo <portable-core-checkout>`
+against the actual dependency. Require both the full core commit
+`987327f796c8f280f1457095947bb2e6e45e35ef` and the loaded skill's SHA-256
+`053ae63639cb6288c32174ca34164c18a326dc53f454ff6bc1a7b1e5f42779e9`.
+The v1 label alone is insufficient. If either cannot be verified, hold only
+the portable integration, not ordinary development.
+
 ## Work and ownership
 
 The lead maps the existing outcome and criterion to the task, implementer
@@ -42,7 +50,7 @@ worker. Keep independent work moving.
 ## Trusted host bridge
 
 `python harness/software_coordination.py <operation> --repo <owned-checkout>`
-reads one JSON object on stdin (except `subject`) and returns JSON. It runs
+reads one JSON object on stdin (except `subject` and `contract`) and returns JSON. It runs
 only local observations, not arbitrary commands, a provider or the ledger.
 Use only a dedicated, isolated candidate branch; the host establishes this
 and enforces grants, stops and permissions. Never send secrets or private
@@ -69,7 +77,7 @@ message bodies. This is a projection, not authentication or an atomic lock.
 | Action | Additional `args` | Required native observation |
 | --- | --- | --- |
 | `commit` | literal owned `paths`, exact staged `tree` from `git write-tree` | Exact resulting SHA and tree, single original parent, same ref and only owned changes |
-| `test` | non-secret `argv` | Host run on the exact clean candidate, integer `exit_code`, unchanged subject |
+| `test` | non-secret `argv` | Run in the exact checkout checked by preflight: no staged, unstaged, untracked or dirty submodule changes, excluding generated root `.architrave/`. Record integer `exit_code` and unchanged subject. |
 | `ci` | `provider`, `workflow` | Exact repository/head and workflow run, string `run_id`, positive integer `run_attempt`, terminal `conclusion`, unchanged subject |
 
 `applied` means the effect occurred, **not** that the check passed. Use

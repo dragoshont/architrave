@@ -1,4 +1,5 @@
 """Exercise the software overlay in a disposable, local-only Git checkout."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -6,9 +7,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "harness"))
 from lifecycle import StateError, StateStore
+import software_coordination as software
 from software_coordination import binding, preflight, receipt, subject
 
 
@@ -70,6 +73,61 @@ class Software(unittest.TestCase):
         proof = receipt(self.root, ci, event)
         self.assertEqual(json.loads(proof["evidence"])["conclusion"], "failure")
         self.assertEqual(proof["status"], "applied")  # execution, not qualification
+
+    def test_uncommitted_fix_cannot_qualify_failing_commit(self):
+        check = self.root / "check.py"
+        check.write_text("raise SystemExit(1)\n")
+        self.git("add", "check.py")
+        self.git("commit", "-qm", "failing check")
+        argv = [sys.executable, "check.py"]
+        intent = dict(self.intent, before=subject(self.root), action="test",
+                      args=dict(argv=argv, attempt="a", binding=None))
+        (self.root / ".architrave").mkdir()
+        (self.root / ".architrave" / "board.html").write_text("generated")
+        preflight(self.root, intent)
+        self.assertEqual(subprocess.run(argv, cwd=self.root).returncode, 1)
+        check.write_text("raise SystemExit(0)\n")
+        self.assertEqual(subprocess.run(argv, cwd=self.root).returncode, 0)
+        with self.assertRaisesRegex(ValueError, "dirty"):
+            preflight(self.root, intent)
+        self.git("add", "check.py")
+        with self.assertRaisesRegex(ValueError, "dirty"):
+            preflight(self.root, intent)
+
+    def test_untracked_and_dirty_submodule(self):
+        self.git("config", "status.showUntrackedFiles", "no")
+        self.git("config", "diff.ignoreSubmodules", "all")
+        self.git("-c", "protocol.file.allow=always", "submodule", "add", "-q", str(self.root), "lib")
+        self.git("commit", "-qm", "local submodule")
+        intent = dict(self.intent, before=subject(self.root), action="test",
+                      args=dict(argv=["check"], attempt="a", binding=None))
+        preflight(self.root, intent)
+        for directory in (self.root, self.root / "lib"):
+            with self.subTest(directory=directory):
+                extra = directory / "unexpected.py"
+                extra.write_text("pass\n")
+                try:
+                    with self.assertRaisesRegex(ValueError, "dirty"):
+                        preflight(self.root, intent)
+                finally:
+                    extra.unlink()
+
+    def test_contract_rejects_changed_skill_or_commit(self):
+        skill = self.root / "skills/portable-coordination/SKILL.md"
+        skill.parent.mkdir(parents=True)
+        skill.write_bytes(b"v1\n")
+        self.git("add", "skills")
+        self.git("commit", "-qm", "frozen")
+        with patch.object(software, "CORE_COMMIT", self.git("rev-parse", "HEAD")), \
+                patch.object(software, "SKILL_SHA256", hashlib.sha256(skill.read_bytes()).hexdigest()):
+            software.contract(self.root)
+            skill.write_bytes(b"v1\nchanged\n")
+            with self.assertRaisesRegex(ValueError, "skill"):
+                software.contract(self.root)
+            skill.write_bytes(b"v1\n")
+            self.git("commit", "--allow-empty", "-qm", "different core")
+            with self.assertRaisesRegex(ValueError, "commit"):
+                software.contract(self.root)
 
     def test_preflight_rejects_ignored_staged_gitlink(self):
         self.git("config", "diff.ignoreSubmodules", "all")

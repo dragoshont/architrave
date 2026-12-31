@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,9 @@ import subprocess
 import sys
 
 from lifecycle import StateStore, attempt_applicability, holds, location, parse, text, validate_paths
+
+CORE_COMMIT = "987327f796c8f280f1457095947bb2e6e45e35ef"
+SKILL_SHA256 = "053ae63639cb6288c32174ca34164c18a326dc53f454ff6bc1a7b1e5f42779e9"
 
 
 def binding(root: Path, task: str, attempt: str, actor: str) -> dict | None:
@@ -39,11 +43,28 @@ def _git(root, *args):
                                    env=env, stderr=subprocess.PIPE).decode("utf-8").rstrip("\n")
 
 
-def subject(root: Path) -> dict:
-    """Only a dedicated local candidate branch, never a delivery observation."""
+def _checkout(root: Path) -> Path:
     root = root.resolve()
     if Path(_git(root, "rev-parse", "--show-toplevel")).resolve() != root:
         raise ValueError("expected checkout root")
+    return root
+
+
+def contract(root: Path) -> dict:
+    root = _checkout(root)
+    commit = _git(root, "rev-parse", "HEAD")
+    if commit != CORE_COMMIT:
+        raise ValueError("portable core commit mismatch")
+    skill = root / "skills/portable-coordination/SKILL.md"
+    digest = hashlib.sha256(skill.read_bytes()).hexdigest()
+    if digest != SKILL_SHA256:
+        raise ValueError("portable skill SHA-256 mismatch")
+    return dict(commit=commit, skill_sha256=digest)
+
+
+def subject(root: Path) -> dict:
+    """Only a dedicated local candidate branch, never a delivery observation."""
+    root = _checkout(root)
     return dict(target=f"git:{root}", scope=_git(root, "symbolic-ref", "HEAD"),
                 version=_git(root, "log", "-1", "--format=%H:%T"), visibility="isolated")
 
@@ -69,6 +90,9 @@ def preflight(root: Path, intent: dict) -> None:
     elif intent["action"] == "test":
         if not isinstance(args["argv"], list) or not args["argv"] or not all(map(text, args["argv"])):
             raise ValueError("expected test command")
+        if _git(root, "--no-optional-locks", "status", "--porcelain=v1", "-z",
+                "--untracked-files=all", "--ignore-submodules=none", "--", ".", ":(top,exclude).architrave"):
+            raise ValueError("dirty test checkout; use the exact clean candidate")
     elif intent["action"] != "ci" or not text(args["provider"]) or not text(args["workflow"]):
         raise ValueError("unsupported effect or missing CI target")
 
@@ -128,11 +152,13 @@ def receipt(root: Path, intent: dict, event: dict | None) -> dict:
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("operation", choices=["subject", "binding", "preflight", "receipt"])
+    cli.add_argument("operation", choices=["contract", "subject", "binding", "preflight", "receipt"])
     cli.add_argument("--repo", type=Path, required=True)
     options = cli.parse_args()
     try:
-        if options.operation == "subject":
+        if options.operation == "contract":
+            result = contract(options.repo)
+        elif options.operation == "subject":
             result = subject(options.repo)
         else:
             request = parse(sys.stdin.buffer.read(4194305))
