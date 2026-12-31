@@ -1,5 +1,8 @@
 # Roadmap
 
+- [x] Add an opt-in, plugin-only security control audit with a local telemetry
+  example, without changing default reviews, permissions or gates.
+
 ## Serving distribution
 
 Keep the verified Git archive and source tests separate from the local Copilot

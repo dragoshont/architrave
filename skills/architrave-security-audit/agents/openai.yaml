@@ -1,0 +1,6 @@
+interface:
+  display_name: "Architrave Security Audit"
+  short_description: "Check documented security controls against scoped evidence"
+  default_prompt: "Use $architrave-security-audit to review the requested controls and distinguish local evidence from live observations."
+policy:
+  allow_implicit_invocation: false

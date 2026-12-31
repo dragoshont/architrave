@@ -139,8 +139,13 @@ observation, option comparison and independent judgment. They are contexts, not
 a mandatory team. See [`agents/`](agents/).
 
 The plugin exposes `architrave`, `architrave-work`, `architrave-cto`,
-`architrave-tournament`, `architrave-review` and explicit agent/skill/MCP authoring
-skills. Vendored third-party skills retain their upstream licenses:
+`architrave-tournament`, `architrave-review`, explicit agent/skill/MCP authoring
+skills and [architrave-security-audit](skills/architrave-security-audit/SKILL.md).
+Request the latter explicitly to check documented controls, for example
+“Audit export telemetry against our log field policy.” It is read-only and
+does not run as part of ordinary review or release checks.
+
+Vendored third-party skills retain their upstream licenses:
 
 | Skill | Source / license |
 | --- | --- |

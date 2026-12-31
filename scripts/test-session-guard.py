@@ -2,6 +2,7 @@
 """Copilot hook protocol/process checks, not live-host or provider acceptance."""
 from __future__ import annotations
 
+import doctest
 import json
 import os
 from pathlib import Path
@@ -591,6 +592,23 @@ class SessionGuardTests(unittest.TestCase):
             self.assertIn(rule, " ".join(section.split()))
         mcp = " ".join((ROOT / "skills/architrave-mcp-integration/SKILL.md").read_text(encoding="utf-8").split())
         self.assertLess(mcp.index("shortest permitted real read"), mcp.index("wrappers"))
+
+    def test_security_audit_opt_in(self):
+        name = "architrave-security-audit"
+        manifest = json.loads((ROOT / ".codex-plugin/plugin.json").read_text(encoding="utf-8"))
+        folder = ROOT / manifest["skills"] / name
+        entry = folder / "SKILL.md"
+        header = entry.read_text(encoding="utf-8").split("---", 2)[1]
+        self.assertIn(f"name: {name}\n", header)
+        self.assertIn("explicitly requests a security audit", header)
+        self.assertIn("not for routine", header)
+        metadata = (folder / "agents/openai.yaml").read_text(encoding="utf-8")
+        self.assertRegex(metadata, r"(?m)^  allow_implicit_invocation: false$")
+        for default in ("skills/architrave/SKILL.md", "skills/architrave-review/SKILL.md", "hooks.json"):
+            self.assertNotIn(name, (ROOT / default).read_text(encoding="utf-8"))
+        failed, attempted = doctest.testfile(str(entry), module_relative=False, encoding="utf-8")
+        self.assertGreater(attempted, 0)
+        self.assertEqual(failed, 0)
 
     def test_start_is_compact_self_contained_context_only(self):
         for payload in (
