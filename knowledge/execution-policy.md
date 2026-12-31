@@ -8,6 +8,11 @@ compaction through recorded task state, not a formal development framework.
 Source tests and retrospective observation do not prove behavioral causality.
 Preserve ordinary user specification documents and actual safety consumers.
 
+For shared software work under `portable-coordination` v1, use the kit's
+`docs/software-coordination.md` and `harness/software_coordination.py` as an
+optional software overlay. Use the same host ledger, not another team or timer.
+Without that integration keep the normal workflow; never invent peer or provider receipts.
+
 When available, use the canonical lifecycle API and `.architrave/state.yaml`
 (`docs/lifecycle-state.md`), with blank, In progress and Code ready progress.
 Existing tasks.md is imported once at a reconciled ownership boundary; after

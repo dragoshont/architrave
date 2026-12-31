@@ -12,6 +12,13 @@ atomic persistence and identity helpers; prove lifecycle Run migration,
 board snapshots, CLI routing, recovery and native bridge compatibility before
 deferring any imports. Measure ordinary lifecycle startup separately from disk size.
 
+## Optional portable coordination
+
+The [software overlay](docs/software-coordination.md) supplies local Git and
+lifecycle observations for portable-coordination v1. The host supplies the
+shared contract, actual dispatch and provider evidence; no default gate or
+new scheduler. Live host and CI qualification remain separate from local checks.
+
 ## Steering-only cleanup candidate
 
 Architrave is a well-tested steering mechanism based on experience gained over a year of spec-driven development.

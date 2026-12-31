@@ -138,6 +138,10 @@ service architecture, backend planning/implementation, infrastructure, runtime
 observation, option comparison and independent judgment. They are contexts, not
 a mandatory team. See [`agents/`](agents/).
 
+For shared software work, the optional [software overlay](docs/software-coordination.md)
+uses the external `portable-coordination` skill and existing host records.
+Solo development needs neither the skill nor a new ledger.
+
 The plugin exposes `architrave`, `architrave-work`, `architrave-cto`,
 `architrave-tournament`, `architrave-review`, explicit agent/skill/MCP authoring
 skills and [architrave-security-audit](skills/architrave-security-audit/SKILL.md).
