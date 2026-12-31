@@ -7,6 +7,27 @@ Releases at or before **v0.8.12** are on the
 
 ## Unreleased
 
+## 1.2.9
+
+### Changed
+
+- Delivered Startup and worker guidance name the actual producer, owner,
+  affected outcome and shortest permitted action. Exercise the ordinary
+  application entry before a narrowly authorized SDK fallback, then recheck
+  that same entry. Source-only work requires no provider check.
+- Continue eligible authorized work without reminder-only handbacks; retain
+  exclusive ownership, parent integration, full qualification and required
+  cross-impact checks. Preserve typed failures, refusals and UNKNOWN effects
+  without replay or fabricated prerequisite evidence.
+
+### Fixed
+
+- Deliver and verify the whole whitespace-normalized Startup section without
+  an arbitrary word cap; keep its documentation consistent with the real hook.
+- Add nine failure-linked source controls. Independent native Claude and Astra
+  accepted the exact implementation and isolated local stdio repair/recheck
+  receipts; these are not real-site acceptance or causal model-compliance proof.
+
 ## 1.2.7
 
 ### Changed

@@ -1,0 +1,57 @@
+name: Release validation
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Full existing manifest and fixture suite
+        run: python scripts/check_manifests.py
+
+  package:
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Archive exact checked commit and record provenance
+        run: |
+          python - <<'PY'
+          import hashlib, json, pathlib, subprocess
+          commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+          tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True).strip()
+          archive = pathlib.Path("architrave-source.tar")
+          subprocess.run(["git", "-c", "tar.umask=0022", "archive", "--format=tar",
+                          "--output", str(archive), commit], check=True)
+          pathlib.Path("architrave-provenance.json").write_text(json.dumps(
+              {"commit": commit, "tree": tree,
+               "archive_sha256": hashlib.sha256(archive.read_bytes()).hexdigest()},
+              indent=2) + "\n")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: architrave-${{ github.sha }}
+          path: |
+            architrave-source.tar
+            architrave-provenance.json

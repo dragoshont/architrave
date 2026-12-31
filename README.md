@@ -161,11 +161,11 @@ history, not plugin discovery. This does not remove selected Run compatibility.
 
 ## Install the plugin
 
-Use your host's plugin manager. The published compatible baseline is **v1.2.5**;
-an untagged cleanup candidate is not a new public release.
+Use your host's plugin manager. The release package version is **v1.2.9**;
+tagged publication, local installation and actual loaded context are separate receipts.
 
 ```bash
-copilot plugin marketplace add dragoshont/architrave#v1.2.5
+copilot plugin marketplace add dragoshont/architrave#v1.2.9
 copilot plugin install architrave@architrave
 ```
 
@@ -175,7 +175,7 @@ claude plugin install architrave@architrave
 ```
 
 ```bash
-codex plugin marketplace add dragoshont/architrave --ref v1.2.5
+codex plugin marketplace add dragoshont/architrave --ref v1.2.9
 codex plugin add architrave@architrave
 ```
 
