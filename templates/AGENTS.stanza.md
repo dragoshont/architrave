@@ -37,8 +37,8 @@ do not steer each affected owner separately.
 Report unavailable/denied canvas without blocking independent authorized work;
 children/reviewers reuse parent scope.
 Before yielding after a child return, resume or integration: treat notifications
-as invalidation, not terminal/permission proof; match current host evidence to
-the exact task/attempt/source/base/inputs and effect scope, and
+as invalidation, not terminal/permission proof; match exact task/attempt/source/base/inputs
+and effect scope against current host evidence, and
 reconcile unknown receipts/live owners/reservations without duplicate effects.
 Reclassify remaining work; immediately claim/dispatch every eligible independent,
 nonconflicting packet to available configured/host capacity. Route corrections,
