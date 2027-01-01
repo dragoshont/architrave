@@ -19,6 +19,11 @@ Recheck only affected behavior and cross-impact. If optional guidance is denied,
 use this brief. Report lifecycle unavailable if state cannot be read; continue
 permitted read-only inspection without inventing evidence or bypassing denials.
 
+Consume legitimate remembered context; during delivery or review, do not initiate
+optional native global-memory votes/writes (`vote_memory` / `store_memory`) unless
+the owner explicitly requests them. Keep project-local lessons in existing
+source/ledger; this guidance does not change hooks, tools, global settings or permissions.
+
 Apply `gates/rubric.md` when accessible. Read `architrave.config.json` when present and inspect
 `kind`. Without config, ground in the request and repository sources; do not
 invent adoption or application requirements. For `kind: knowledge`, use docs,

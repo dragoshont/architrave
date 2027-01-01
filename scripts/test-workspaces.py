@@ -187,6 +187,43 @@ class WorkspaceManagerTests(unittest.TestCase):
                 self.assertEqual(b"unrelated\r\n", sentinel.read_bytes())
                 self.assertFalse(self.store.load(run_id)["tasks"][0]["workspace"])
 
+    def test_interrupted_recovery_reuses_attempt_bound_receipt(self) -> None:
+        for control in ("unchanged", "dirty", "replaced"):
+            with self.subTest(control=control):
+                run_id = self.create_run()
+                self.add_task(run_id, "retry", ["README.md"], max_attempts=2)
+                original = self.manager.create(run_id, "retry")["workspace"]
+                self.store.start_task(run_id, "retry", worker_id="first-worker")
+                self.store.fail_task(run_id, "retry", "Recover after the failed first attempt")
+                with patch.object(self.manager.store, "assign_workspace", side_effect=InterruptedError):
+                    with self.assertRaises(InterruptedError):
+                        self.manager.create(run_id, "retry")
+                receipt_path = self.store.run_dir(run_id) / "workspaces/retry/creation.json"
+                before = receipt_path.read_bytes()
+                receipt = json.loads(before)
+                workspace = Path(receipt["workspace"])
+                self.assertEqual(1, receipt["attempts"])
+                self.assertNotEqual(original, str(workspace))
+                if control == "dirty":
+                    (workspace / "README.md").write_bytes(b"owned changes\r\n")
+                elif control == "replaced":
+                    self.git("worktree", "move", str(workspace), str(workspace.with_name("preserved")))
+                    self.git("worktree", "add", "--detach", str(workspace), "HEAD")
+                listed = self.git("worktree", "list", "--porcelain")
+                if control == "unchanged":
+                    recovered = WorkspaceManager(self.repo).create(run_id, "retry")
+                    self.assertEqual(str(workspace), recovered["workspace"])
+                    self.store.start_task(run_id, "retry", worker_id="second-worker",
+                                          retry_hypothesis="Reuse the exact authenticated recovery worktree")
+                    self.assertEqual(str(workspace), self.store.load(run_id)["tasks"][0]["workspace"])
+                    self.store.fail_task(run_id, "retry", "Finish the fixture's admitted retry")
+                else:
+                    with self.assertRaises(RuntimeFailure) as refused:
+                        WorkspaceManager(self.repo).create(run_id, "retry")
+                    self.assertEqual("WORKSPACE_EXISTS", refused.exception.code)
+                self.assertEqual(before, receipt_path.read_bytes())
+                self.assertEqual(listed, self.git("worktree", "list", "--porcelain"))
+
     def test_killed_creator_recovers_before_task_admission(self) -> None:
         run_id = self.create_run()
         self.add_task(run_id, "killed", ["README.md"])

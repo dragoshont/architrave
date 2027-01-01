@@ -108,7 +108,25 @@ class WorkspaceManager:
         # isolation: a worker may forge canonical Run state or read secrets (e.g. the runtime
         # signing key) if it can reach the coordinator's real working tree.
         path = (self.worktree_root / run_id / task_id).resolve()
-        if path.exists() and task["attempts"] > 0:
+        try:
+            receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+            if (not isinstance(receipt, dict)
+                    or not hmac.compare_digest(str(receipt.get("attestation", "")),
+                                               self.store._artifact_attestation(receipt))
+                    or receipt.get("runId") != run_id or receipt.get("taskId") != task_id
+                    or receipt.get("commit") != state["baseline"]["commit"]):
+                raise ValueError("creation receipt does not belong to this task")
+        except FileNotFoundError:
+            receipt = None
+        except (OSError, ValueError, RuntimeFailure) as exc:
+            raise RuntimeFailure("WORKSPACE_EXISTS", "cannot authenticate existing creation receipt") from exc
+        same_attempt = receipt is not None and receipt.get("attempts") == task["attempts"]
+        if same_attempt:
+            path = Path(receipt["workspace"])
+        elif path.exists() and task["attempts"] > 0:
+            if task.get("workspace") != str(path) and (
+                    receipt is None or task.get("workspace") != receipt.get("workspace")):
+                raise RuntimeFailure("WORKSPACE_EXISTS", f"workspace already exists: {path}")
             path = path.with_name(f"{task_id}-recovery-{uuid.uuid4().hex[:8]}")
         try:
             path.relative_to(self.worktree_root)
@@ -116,16 +134,10 @@ class WorkspaceManager:
             raise RuntimeFailure("PATH_ESCAPE", "worktree path escapes configured root") from exc
         if path.exists():
             try:
-                receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
                 owned = (
-                    isinstance(receipt, dict)
-                    and hmac.compare_digest(str(receipt.get("attestation", "")),
-                                            self.store._artifact_attestation(receipt))
-                    and receipt.get("runId") == run_id and receipt.get("taskId") == task_id
+                    same_attempt
                     and receipt.get("workspace") == str(path)
-                    and receipt.get("commit") == state["baseline"]["commit"]
-                    and receipt.get("attempts") == task["attempts"]
-                    and task.get("workspace") in {None, str(path)}
+                    and (task["attempts"] > 0 or task.get("workspace") in {None, str(path)})
                 )
                 if owned:
                     self._validate_creation(path, receipt)
@@ -134,6 +146,8 @@ class WorkspaceManager:
             if not owned:
                 raise RuntimeFailure("WORKSPACE_EXISTS", f"workspace already exists: {path}")
         else:
+            if same_attempt:
+                raise RuntimeFailure("WORKSPACE_EXISTS", f"recorded created workspace is missing: {path}")
             path.parent.mkdir(parents=True, exist_ok=True)
             git(self.repository, ["worktree", "add", "--detach", str(path), state["baseline"]["commit"]])
             receipt = {

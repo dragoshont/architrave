@@ -9,6 +9,10 @@ skill's reported directory (`../..`), not repository cwd or guessed caches.
 
 ## Common contract
 
+- Consume legitimate remembered context; during delivery or review, do not initiate
+  optional native global-memory votes/writes (`vote_memory` / `store_memory`) unless
+  the owner explicitly requests them. Keep project-local lessons in existing
+  source/ledger; this guidance does not change hooks, tools, global settings or permissions.
 - Do not introduce gates, mandatory checks, timeouts, hash requirements or limits unless explicitly required by the design or a genuine underlying technical/security requirement.
   Trace each to explicit design or a documented technical, security, protocol or correctness need.
   Record emerging needs as a justified design amendment explaining the risk; no silent gate, no new approval ritual.

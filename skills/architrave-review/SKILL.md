@@ -3,6 +3,11 @@ name: architrave-review
 description: Explicitly run a read-only Architrave rubric review of a frozen proposal or implementation and return PASS, REVISE, or FAIL with evidence.
 ---
 
+Consume legitimate remembered context; during delivery or review, do not initiate
+optional native global-memory votes/writes (`vote_memory` / `store_memory`) unless
+the owner explicitly requests them. Keep project-local lessons in existing
+source/ledger; this guidance does not change hooks, tools, global settings or permissions.
+
 For a frozen candidate, stay read-only. Reconstruct the full owner goal and
 walk the shortest real executable action from the first user command. Trace
 each prerequisite to its producer and authority, including circular gates.
