@@ -352,14 +352,15 @@ class FileLock:
             if os.name == "nt":
                 import msvcrt
 
-                # LK_LOCK stops after its built-in retries; keep the POSIX blocking contract.
+                # Avoid LK_LOCK's one-second polling while preserving blocking acquisition.
                 while True:
                     try:
-                        msvcrt.locking(self.handle.fileno(), msvcrt.LK_LOCK, 1)
+                        msvcrt.locking(self.handle.fileno(), msvcrt.LK_NBLCK, 1)
                         break
                     except OSError as exc:
                         if exc.errno not in {errno.EACCES, errno.EDEADLK}:
                             raise
+                        time.sleep(0.01)
             else:
                 import fcntl
 

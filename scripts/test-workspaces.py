@@ -339,16 +339,19 @@ manager.create(sys.argv[3], 'killed')
 
     def test_windows_lock_retries_only_contention_and_closes_on_failure(self) -> None:
         lock = FileLock(self.repo / ".architrave/test.lock")
-        fake = SimpleNamespace(LK_LOCK=1, LK_UNLCK=0)
-        with patch.dict(sys.modules, {"msvcrt": fake}), patch.object(os, "name", "nt"):
+        fake = SimpleNamespace(LK_NBLCK=2, LK_UNLCK=0)
+        with patch.dict(sys.modules, {"msvcrt": fake}), patch.object(os, "name", "nt"), \
+                patch("architrave_runtime.time.sleep") as sleep:
             with patch.object(fake, "locking", create=True, side_effect=[
                 OSError(errno.EACCES, "lock contention"),
                 OSError(errno.EDEADLK, "lock contention"), None, None,
             ]) as locking:
                 with lock:
                     self.assertFalse(lock.handle.closed)
-                self.assertEqual([fake.LK_LOCK] * 3 + [fake.LK_UNLCK],
+                self.assertEqual([fake.LK_NBLCK] * 3 + [fake.LK_UNLCK],
                                  [call.args[1] for call in locking.call_args_list])
+                self.assertEqual(2, sleep.call_count)
+            sleep.reset_mock()
             with patch.object(fake, "locking", create=True,
                               side_effect=OSError(errno.EBADF, "invalid descriptor")) as locking:
                 with self.assertRaises(OSError) as failed:
@@ -356,6 +359,7 @@ manager.create(sys.argv[3], 'killed')
                 self.assertEqual(errno.EBADF, failed.exception.errno)
                 self.assertEqual(1, locking.call_count)
                 self.assertIsNone(lock.handle)
+                sleep.assert_not_called()
 
     def test_collect_rejects_out_of_scope_change(self) -> None:
         run_id = self.create_run()
