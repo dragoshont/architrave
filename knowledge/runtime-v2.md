@@ -191,13 +191,16 @@ Correction phrases such as “stay focused”, “you lost my ask”, “do not 
 reset signals. Status messages and cross-session evidence updates cannot replace
 the objective without explicit user direction.
 
-When a working baseline is identified, `reuseBaseline` must record its path,
-registered test/diff evidence, and the exact difference being evaluated before a
-replacement architecture or compatibility constraint can enter the TaskGraph.
-`reuse-verify` executes the declared baseline test and binds its path digest and
-difference. A replacement or port task records that baseline as its
-`reference`; the first gate is a parity test against the reference on the real
-flow, before any hardening. `objective-replace` requires a `HUMAN_JUDGMENT_REQUIRED` challenge;
+In a selected Run, `replacement-architecture` and `new-compatibility-constraint`
+tasks bind the recorded `reuseBaseline` as their `reference`; normal tasks do not.
+Reuse an applicable baseline directly. To bind a retained receipt without
+execution, use `reuse-verify --evidence artifact:<id>` with the matching `--path`
+and `--difference` in the same Run. `--test-command` instead executes the
+declared check under the runner's actual budget. This baseline is not proof of
+replacement compatibility: build with necessary safeguards and verify required
+behavior on the real flow before switchover.
+
+`objective-replace` requires a `HUMAN_JUDGMENT_REQUIRED` challenge;
 `target-resolve` requires a `SAFE_WRITE_TARGET_REQUIRED` challenge bound to the
 provider/principal. Neither flow accepts a repository-authored self-attestation.
 

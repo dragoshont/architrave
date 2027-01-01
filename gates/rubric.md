@@ -141,12 +141,9 @@ Score each **Pass / Concern / Fail** with a severity and cite evidence (a spec l
    acceptance through the selected API, is a Blocker. Code ready progress is
    not release/runtime acceptance. Missing other planning documents
    are not findings; scope mistakes and unverified claims are.
-   Required non-trivial board startup includes direct work: verify one scoped
-   board was opened and read before implementation, or an explicit unavailable/
-   denied outcome without a fabricated panel. Assigned children/reviewers do not
-   create recursive boards. An explicit, reviewed unavailable-board outcome is
-   acceptable without claiming display. Unavailable required delivery, visual
-   or integration observation cannot count as PASS.
+   Review board observations only when requested or needed for the outcome.
+   Otherwise require neither a board nor proof of denial. Missing required
+   delivery, visual or integration evidence cannot count as PASS.
 2. **Option comparison & recommended-plan quality** — one bounded comparison
    only when viable options genuinely differ on material architecture,
    dependency, migration, data-loss, security or deployment risk, or when a
@@ -204,8 +201,9 @@ Score each **Pass / Concern / Fail** with a severity and cite evidence (a spec l
     functional check, repeated full gates on unchanged source without a hypothesis, or
     status reporting led by artifact counts is a Major concern and becomes a
     Blocker when it displaces an available product acceptance criterion.
-    Rewriting known-working behavior without a recorded reference and a parity
-    test on the real flow before hardening is a Major concern.
+    Losing the known-good reference or failing to verify required compatibility
+    on the real flow before switchover is a Major concern. Apply necessary
+    safeguards from the first affected operation.
     Invented precaution gates (fresh VM backups for routine authorized experiments,
     evidence of creation before authorized creation, duplicate phase approvals)
     are Major, and Blockers when they displace an available acceptance action.

@@ -2190,7 +2190,6 @@ class RunStore:
             cwd=self.repository,
             text=True,
             capture_output=True,
-            timeout=300,
             check=False,
         )
         if completed.returncode != 0:
@@ -2916,7 +2915,8 @@ class RunStore:
                 if not reuse or reuse.get("status") != "TESTED" or not reuse.get("difference"):
                     raise RuntimeFailure(
                         "REUSE_FIRST_REQUIRED",
-                        "existing working implementation must be inspected, diffed, and tested before replacement",
+                        "this change kind requires a registered baseline and difference; "
+                        "reuse matching evidence with reuse-verify --evidence or run the declared check",
                     )
             lane = str(task.get("lane") or "product")
             active_lane_ids = {item["id"] for item in state["lanes"]["active"]}
@@ -3026,11 +3026,10 @@ class RunStore:
                     raise RuntimeFailure("INVALID_TASK", "effort must be low, default, or high")
                 normalized["effort"] = task["effort"]
             if change_kind != "normal":
-                # Reference parity is the first gate: the replacement is bound to the tested baseline.
                 normalized["reference"] = {
-                    "path": state["reuseBaseline"]["path"],
-                    "difference": state["reuseBaseline"]["difference"],
-                    "evidenceRefs": list(state["reuseBaseline"]["evidenceRefs"]),
+                    "path": reuse["path"],
+                    "difference": reuse["difference"],
+                    "evidenceRefs": list(reuse["evidenceRefs"]),
                 }
             packet_reqs = (task.get("workPacket") or {}).get("reqs")
             reqs = self.validate_requirement_binding(task.get("reqs", packet_reqs))
@@ -8070,7 +8069,9 @@ def build_parser() -> argparse.ArgumentParser:
     reuse.add_argument("run_id")
     reuse.add_argument("--path", required=True)
     reuse.add_argument("--difference", required=True)
-    reuse.add_argument("--test-command", nargs=argparse.REMAINDER, required=True)
+    source = reuse.add_mutually_exclusive_group(required=True)
+    source.add_argument("--evidence", help="registered reuse-baseline artifact reference from this Run")
+    source.add_argument("--test-command", nargs=argparse.REMAINDER)
 
     target = subparsers.add_parser("target-resolve")
     target.add_argument("run_id")
@@ -8272,6 +8273,15 @@ def cli(argv: Sequence[str] | None = None) -> int:
             output = state_summary(
                 store.set_primary_criterion(
                     args.run_id, criterion_id=args.criterion, paths=args.path, threshold=args.threshold,
+                )
+            )
+        elif command == "reuse-verify" and args.evidence is not None:
+            output = state_summary(
+                store.record_reuse_baseline(
+                    args.run_id,
+                    path=args.path,
+                    difference=args.difference,
+                    evidence_refs=[args.evidence],
                 )
             )
         elif command == "reuse-verify":

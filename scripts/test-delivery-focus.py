@@ -165,6 +165,15 @@ def check_producer_continuation():
                         "verify the target and authority before a destructive write"),
             ("Try the destructive write first", "Require the broad suite before a safe read")),
     }
+    cases["review: optional board versus required observation"] = (
+        rubric, ("only when requested or needed", "neither a board nor proof of denial",
+                 "integration evidence cannot count as PASS"),
+        ("Required non-trivial board startup", "board was opened and read before implementation"))
+    for route, text in (("backend pack", backend), ("rubric", rubric),
+                        ("execution", execution), ("selected Run", runtime_pack)):
+        cases[f"{route}: replacement compatibility at switchover"] = (
+            text, ("real flow before switchover",),
+            ("before any hardening", "before hardening", "harden only after parity passes"))
     for route, text in (("backend pack", backend), ("rubric", rubric)):
         cases[f"{route}: edge coverage follows behavior, not a quota"] = (
             text, ("relevant adversarial and edge cases",), ("≥ 1 adversarial/edge case",))
@@ -809,7 +818,6 @@ required = {
     "execution host-native delegation": (execution, "use the\nclient's native agent/subagent tool for a bounded independent packet"),
     "execution no nested agent CLI": (execution, "Do not shell out to another agent harness"),
     "roadmap bounded tournament": (roadmap, "a Tournament of Options only for materially ambiguous or high-risk choices"),
-    "on-demand reference parity": (execution, "parity test against that\nreference on the real flow, before any hardening"),
     "on-demand primary stall": (runtime_pack, "`STALLED_PRIMARY_CRITERION`"),
     "on-demand diagnostic specificity": (execution, "Collapsing distinct causes into one generic failure code is a gate"),
     "execution lenient parsing": (execution, "Default-deny is not a parsing policy"),

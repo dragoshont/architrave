@@ -1497,8 +1497,9 @@ existing design, not a new approval step. A supporting task does not
 independently trigger a full gate. Full checks run at integration/release/Outcome
 boundaries or the configured risk floor, never on unchanged source without a
 new reason. Collapsing distinct causes into one generic failure code is a gate
-finding. For replacement work the first gate is a parity test against that
-reference on the real flow, before any hardening.
+finding. Preserve the known-good reference when replacing working behavior.
+Build safely from the start; verify required compatibility on the real flow
+before switchover. Reuse applicable evidence rather than requiring a fresh pretest.
 
 A broad check finding unrelated baseline failures does not expand the mandate.
 Report the baseline failure separately; repair it only when a necessary

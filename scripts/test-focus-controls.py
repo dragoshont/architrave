@@ -363,6 +363,31 @@ class FocusControlTests(unittest.TestCase):
         if os.name != "nt":
             path.chmod(0o600)
 
+    def test_retained_baseline_binds_without_rerunning_the_command(self) -> None:
+        run_id = self.create()
+        self.add_task(run_id, "ordinary")
+        baseline = "existing-login.txt"
+        command = [sys.executable, "-c", "from pathlib import Path; Path('once').touch(exist_ok=False)"]
+        with mock.patch.object(subprocess, "run", wraps=subprocess.run) as runner:
+            state = self.store.verify_reuse_baseline(
+                run_id, path=baseline, difference="port", test_command=command,
+            )
+        recorded = state["reuseBaseline"]
+        calls = [call for call in runner.call_args_list if call.args and call.args[0] == command]
+        self.assertEqual(1, len(calls))
+        self.assertIsNone(calls[0].kwargs.get("timeout"))
+        args = ("reuse-verify", run_id, "--path", baseline, "--evidence", recorded["evidenceRefs"][0])
+        self.cli(*args, "--difference", "port")
+        self.add_task(run_id, "port", changeKind="new-compatibility-constraint")
+        tasks = self.store.load(run_id)["tasks"]
+        self.assertNotIn("reference", tasks[0])
+        self.assertEqual(recorded["evidenceRefs"], tasks[1]["reference"]["evidenceRefs"])
+        mismatch = self.cli(*args, "--difference", "other", expected=1)
+        self.assertEqual("REUSE_EVIDENCE", mismatch["code"])
+        (self.repo / baseline).write_text("changed\n", encoding="utf-8")
+        stale = self.cli(*args, "--difference", "port", expected=1)
+        self.assertEqual("REUSE_EVIDENCE", stale["code"])
+
     def test_existing_working_login_blocks_diagnostic_redesign(self) -> None:
         run_id = self.create("Keep the existing working login and verify the smallest difference.")
         error = self.cli(
