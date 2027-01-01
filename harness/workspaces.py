@@ -124,8 +124,9 @@ class WorkspaceManager:
         if same_attempt:
             path = Path(receipt["workspace"])
         elif path.exists() and task["attempts"] > 0:
-            if task.get("workspace") != str(path) and (
-                    receipt is None or task.get("workspace") != receipt.get("workspace")):
+            prior_attempt = (receipt is not None and isinstance(receipt.get("attempts"), int)
+                             and 0 <= receipt["attempts"] < task["attempts"])
+            if not prior_attempt and task.get("workspace") != str(path):
                 raise RuntimeFailure("WORKSPACE_EXISTS", f"workspace already exists: {path}")
             path = path.with_name(f"{task_id}-recovery-{uuid.uuid4().hex[:8]}")
         try:
