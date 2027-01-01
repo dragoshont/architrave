@@ -1471,11 +1471,12 @@ for t,p in [('origin','b'),('owner','a'),('spare','c')]:
             const { agentId: id } = await running(args);
             const fingerprint = /Routed correction ([0-9a-f]{64})/.exec(args.prompt)?.[1];
             if (fingerprint) { routedStarts++; finish(id, args.agentType, "idle", `fixed\nARCHITRAVE-ROUTED ${fingerprint} resolved`); }
-            else if (args.prompt.includes("autoroute/owner")) {
+            // Task identity is explicit in the prompt; workspace separators are platform-dependent.
+            else if (args.prompt.includes("\nTask: owner\n")) {
                 ownerHost = { id, agentType: args.agentType };
                 acknowledgeOwner(ownerHost);
             }
-            else if (args.prompt.includes("autoroute/origin")) finish(id, args.agentType, "idle", blockerLine("a/start.py"));
+            else if (args.prompt.includes("\nTask: origin\n")) finish(id, args.agentType, "idle", blockerLine("a/start.py"));
             else finish(id, args.agentType, "idle", blockerLine("a/other.py"));
             return { agentId: id };
         };
