@@ -133,6 +133,16 @@ class ProblemManagementTests(unittest.TestCase):
             original_assignment.listen()
             self.assert_listening(port)
 
+    def test_windows_address_in_use_report_remains_uninspected_and_unowned(self):
+        result = diagnose_failure(
+            "OSError: [WinError 10048] Only one usage of each socket address is normally permitted",
+            failed=True)
+        self.assertEqual("port", result["resource_kind"])
+        self.assertEqual("unknown", result["ownership"])
+        self.assertEqual("uninspected", result["observation"]["state"])
+        self.assertEqual("investigate-exact-resource", result["next_action"])
+        self.assertNotIn("listener_pids", result["observation"])
+
     def test_unrelated_port_is_preserved_and_contract_permitted_alternative_resumes(self):
         unrelated, port = self.listener()
         diagnosis = diagnose_failure(f"EADDRINUSE 127.0.0.1:{port}", port=port)

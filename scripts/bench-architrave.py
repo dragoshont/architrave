@@ -639,21 +639,23 @@ def copilot_command(arm: dict[str, Any], worktree: Path, prompt: str, session_md
         prompt,
     ]
     if domain:
+        scope = worktree.as_posix()
         cmd.extend(["--no-auto-update", "--sync-session=off", "--disable-builtin-mcps",
                     "--disallow-temp-dir",
                     "--available-tools=view,glob,rg,apply_patch,ask_user,skill",
-                    f"--allow-tool=read({worktree}/**)", f"--allow-tool=write({worktree}/**)",
-                    f"--deny-tool=write({worktree}/.git)", f"--deny-tool=write({worktree}/.git/**)",
+                    f"--allow-tool=read({scope}/**)", f"--allow-tool=write({scope}/**)",
+                    f"--deny-tool=write({scope}/.git)", f"--deny-tool=write({scope}/.git/**)",
                     "--deny-tool=shell", "--deny-tool=url", "--deny-tool=memory",
                     "--deny-url=*", "--usage-output-file", str(session_md.parent / "usage.json")])
         for path in domain.get("privatePaths", []):
-            cmd.append(f"--deny-tool=read({path})")
-            cmd.append(f"--deny-tool=read({path}/**)")
+            private = Path(path).as_posix()
+            cmd.append(f"--deny-tool=read({private})")
+            cmd.append(f"--deny-tool=read({private}/**)")
         if arm.get("pluginDir"):
             for name in ("knowledge", "skills"):
                 resource = Path(arm["pluginDir"]).expanduser().resolve() / name
                 if resource.is_dir():
-                    cmd.extend(["--add-dir", str(resource), f"--allow-tool=read({resource}/**)"])
+                    cmd.extend(["--add-dir", str(resource), f"--allow-tool=read({resource.as_posix()}/**)"])
         if domain.get("session_id"):
             cmd.append(f"--{'resume' if domain.get('resume') else 'session-id'}={domain['session_id']}")
     elif arm.get("allowAll"):

@@ -442,7 +442,7 @@ def observe_path_policy(root: Path, paths: list) -> dict:
                             continue
                         alternate = directory / entry.name.swapcase()
                         try:
-                            same = os.path.samestat(entry.stat(follow_symlinks=False), alternate.lstat())
+                            same = os.path.samestat((directory / entry.name).lstat(), alternate.lstat())
                         except FileNotFoundError:
                             same = False
                         mode = "insensitive" if same else "sensitive"
@@ -927,9 +927,9 @@ class StateStore:
         for record in state["imports"]:
             if record["kind"] == "tasks":
                 path = self.root / "tasks.md"
-                raw = path.read_bytes()
-                require(sha256_value(raw.decode("utf-8-sig")) in {record["digest"], *record["projections"]}
-                        or raw == task_projection(state).encode(), "DUAL_WRITE",
+                raw = path.read_text(encoding="utf-8-sig")
+                require(sha256_value(raw) in {record["digest"], *record["projections"]}
+                        or raw == task_projection(state), "DUAL_WRITE",
                         "tasks.md changed outside the canonical store; reconcile explicitly, never import over state")
         return state
 

@@ -462,12 +462,7 @@ def main() -> int:
                 (ROOT / "scripts/fixtures/codex_fake.py").read_text(encoding="utf-8"),
                 encoding="utf-8",
             )
-            if os.name == "nt":
-                fake = base / "codex.cmd"
-                fake.write_text(f'@echo off\n"{sys.executable}" "{fixture}" %*\n', encoding="utf-8")
-                CODEX_COMMAND = [str(fake)]
-            else:
-                CODEX_COMMAND = [sys.executable, str(fixture)]
+            CODEX_COMMAND = [sys.executable, str(fixture)]
         plugin_checks(base, args.live)
         gate_checks(base, args.live)
         role_checks(base, args.live)

@@ -1942,7 +1942,7 @@ StateStore(sys.argv[2]).apply(dict(project_id='project', command_id='crash', exp
     def test_cli_round_trip_real_import_context_and_board(self):
         root = self.root / "cli"
         root.mkdir()
-        (root / "tasks.md").write_text("| Task | Status |\n| --- | --- |\n| CLI behavior | |\n")
+        (root / "tasks.md").write_bytes(b"| Task | Status |\r\n| --- | --- |\r\n| CLI behavior | |\r\n")
         command = [sys.executable, str(ROOT / "harness/architrave_cli.py"), "state", "--repo", str(root)]
         result = subprocess.run(command + ["init", "--project", "cli", "--import-tasks"], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -2047,7 +2047,7 @@ StateStore(sys.argv[2]).apply(dict(project_id='project', command_id='crash', exp
         (root / "tasks.md").write_text("| Task | Status |\n| --- | --- |\n| First | |\n")
         store = StateStore(root)
         original = store.initialize("projection", import_tasks=True)
-        (root / "tasks.md").write_text(task_projection(original))
+        (root / "tasks.md").write_bytes(task_projection(original).replace("\n", "\r\n").encode("utf-8"))
         store.apply(dict(project_id="projection", command_id="progress", expected_revision=0,
                          operation="record_progress", payload={"task_id": next(iter(original["tasks"])),
                                                                "progress": "In progress"}))
@@ -2127,15 +2127,21 @@ StateStore(sys.argv[2]).apply(dict(project_id='project', command_id='crash', exp
             revision = self.store.read()["revision"]
             self.store.path.write_text("invalid YAML")
             deadline = time.monotonic() + 40
-            while time.monotonic() < deadline and "Refresh failed; STALE" not in output.read_text():
+            while time.monotonic() < deadline and "Refresh failed; STALE" not in output.read_text(encoding="utf-8"):
                 time.sleep(.2)
-            page = output.read_text()
+            page = output.read_text(encoding="utf-8")
             self.assertIn("Refresh failed; STALE", page)
             self.assertIn(f"revision {revision}", page)
         finally:
             process.terminate()
             process.communicate(timeout=10)
-        self.assertIn("Stopped watcher", output.read_text())
+        page = output.read_text(encoding="utf-8")
+        if os.name == "nt":
+            # TerminateProcess does not run Python signal handlers or the graceful final render.
+            self.assertIn("Refresh failed; STALE", page)
+            self.assertIn(f"revision {revision}", page)
+        else:
+            self.assertIn("Stopped watcher", page)
 
 
 if __name__ == "__main__":

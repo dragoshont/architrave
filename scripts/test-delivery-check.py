@@ -1596,13 +1596,13 @@ class RelayedOwnerDirection(DeliveryFixture):
         self.assertIn("RELAY-VERIFIED", result.stdout)
         self.assertIn(OWNER_WORDS, result.stdout)
         draft = self.root / "draft.txt"
-        draft.write_text(self.kickoff)
+        draft.write_text(self.kickoff, encoding="utf-8")
         coordinator = subprocess.run(
             [sys.executable, "-B", str(ROOT / "gates" / "gate_runner.py"), "delivery-audit",
              "--relay-check", "--session", COORDINATOR, "--draft", str(draft)],
             capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(coordinator.returncode, 0, coordinator.stderr)
-        draft.write_text("The owner approved the Windows installation.")
+        draft.write_text("The owner approved the Windows installation.", encoding="utf-8")
         coordinator = subprocess.run(
             [sys.executable, "-B", str(ROOT / "gates" / "gate_runner.py"), "delivery-audit",
              "--relay-check", "--session", COORDINATOR, "--draft", str(draft)],

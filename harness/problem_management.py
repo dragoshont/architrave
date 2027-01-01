@@ -32,7 +32,7 @@ DEFAULT_GUIDANCE = (
 )
 
 _PATTERNS = (
-    ("port", r"\beaddrinuse\b|address already in use|bind conflict"),
+    ("port", r"\beaddrinuse\b|\[winerror 10048\]|address already in use|bind conflict"),
     ("profile-lock", r"singletonlock|(?:browser |user data |user-data )?profile.{0,60}(?:lock|in use)|user data directory.{0,60}in use"),
     ("container", r"container.{0,100}(?:conflict|already in use|already exists)|(?:conflict|already in use).{0,100}container"),
     ("lease", r"\blease\b.{0,60}(?:stale|expired|held|conflict|busy)|(?:stale|expired|held)\s+lease"),

@@ -1202,12 +1202,12 @@ class DomainHostTests(unittest.TestCase):
             before = BENCH.git_metadata_snapshot(target)
             for name in ("HEAD", "config"):
                 metadata = target / ".git" / name
-                original = metadata.read_text()
-                metadata.write_text(original + "\nchanged\n")
+                original = metadata.read_bytes()
+                metadata.write_bytes(original + b"\nchanged\n")
                 with patch.object(BENCH, "run", side_effect=AssertionError("Git must not run before admission")):
                     with self.assertRaisesRegex(ValueError, "metadata changed"):
                         BENCH.check_domain_boundary(target, before, True, False, [])
-                metadata.write_text(original)
+                metadata.write_bytes(original)
             with self.assertRaisesRegex(ValueError, "inputs changed"):
                 BENCH.check_domain_boundary(target, before, False, False, [])
             if os.name == "posix":
@@ -1303,18 +1303,23 @@ class DomainHostTests(unittest.TestCase):
             self.assertNotIn("175", prompt)
 
     def test_domain_controls_do_not_grant_shell_external_paths_or_disable_questions(self) -> None:
+        target = Path.cwd() / "owned" / "target"
+        session = target.parent / "session.md"
+        oracle = target.parent / "private" / "oracle"
         command = BENCH.copilot_command(
             {"runner": "copilot", "allowAll": False, "noAskUser": False, "pluginDir": "/plugin"},
-            Path("/owned/target"), "task", Path("/owned/session.md"),
-            {"privatePaths": ["/private/oracle"], "session_id": "uuid"})
+            target, "task", session,
+            {"privatePaths": [str(oracle)], "session_id": "uuid"})
         for forbidden in ("--allow-all", "--allow-all-tools", "--allow-all-paths", "--no-ask-user"):
             self.assertNotIn(forbidden, command)
         self.assertIn("--deny-tool=shell", command)
         self.assertIn("--disallow-temp-dir", command)
-        self.assertIn("--allow-tool=write(/owned/target/**)", command)
-        self.assertIn("--deny-tool=read(/private/oracle/**)", command)
+        self.assertIn(f"--allow-tool=write({target.as_posix()}/**)", command)
+        self.assertIn(f"--deny-tool=write({target.as_posix()}/.git/**)", command)
+        self.assertIn(f"--deny-tool=read({oracle.as_posix()}/**)", command)
+        self.assertEqual(str(target), command[command.index("-C") + 1])
         self.assertIn("--session-id=uuid", command)
-        resumed = BENCH.copilot_command({}, Path("/owned/target"), "new instruction", Path("/owned/session.md"),
+        resumed = BENCH.copilot_command({}, target, "new instruction", session,
                                        {"session_id": "uuid", "resume": True})
         self.assertIn("--resume=uuid", resumed)
         self.assertNotIn("--session-id=uuid", resumed)
