@@ -387,6 +387,16 @@ class FocusControlTests(unittest.TestCase):
         (self.repo / baseline).write_text("changed\n", encoding="utf-8")
         stale = self.cli(*args, "--difference", "port", expected=1)
         self.assertEqual("REUSE_EVIDENCE", stale["code"])
+        for kind in ("replacement-architecture", "new-compatibility-constraint"):
+            error = self.cli(
+                "task-add", run_id, "--id", "stale", "--title", "stale",
+                "--objective", "Port login.", "--criteria", "ACCEPT-001",
+                "--change-kind", kind, "--pushback", "KEEP:test fixture", expected=1,
+            )
+            self.assertEqual("REUSE_EVIDENCE", error["code"])
+            if kind == "replacement-architecture":
+                (self.repo / baseline).unlink()
+        self.add_task(run_id, "unrelated")
 
     def test_existing_working_login_blocks_diagnostic_redesign(self) -> None:
         run_id = self.create("Keep the existing working login and verify the smallest difference.")

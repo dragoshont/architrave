@@ -193,7 +193,8 @@ the objective without explicit user direction.
 
 In a selected Run, `replacement-architecture` and `new-compatibility-constraint`
 tasks bind the recorded `reuseBaseline` as their `reference`; normal tasks do not.
-Reuse an applicable baseline directly. To bind a retained receipt without
+Admission reuses the receipt directly if the reference still matches; changed
+or missing bytes no longer establish the tested baseline. To bind a retained receipt without
 execution, use `reuse-verify --evidence artifact:<id>` with the matching `--path`
 and `--difference` in the same Run. `--test-command` instead executes the
 declared check under the runner's actual budget. This baseline is not proof of

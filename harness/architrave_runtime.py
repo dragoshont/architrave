@@ -2120,6 +2120,30 @@ class RunStore:
 
         return self._transaction(run_id, mutate, event_type="focus.primary_declared", actor=actor)
 
+    def _validate_reuse_baseline(
+        self, state: dict[str, Any], relative: str, difference: str, evidence_refs: Sequence[str],
+    ) -> None:
+        require_evidence_refs(state, evidence_refs, allowed={"artifact"})
+        artifacts = [
+            artifact
+            for artifact in state["artifacts"]
+            if f"artifact:{artifact['id']}" in evidence_refs
+            and artifact["kind"] == "reuse-baseline"
+            and artifact["producer"] == "deterministic"
+        ]
+        if not artifacts:
+            raise RuntimeFailure("REUSE_EVIDENCE", "dedicated reuse baseline evidence is required")
+        receipt = self._read_json_receipt(artifacts[-1]["path"], "reuse baseline")
+        baseline = self.repository / relative
+        if not baseline.exists():
+            raise RuntimeFailure("REUSE_EVIDENCE", f"reuse baseline does not exist: {relative}")
+        if (
+            receipt.get("baselinePath") != relative
+            or receipt.get("difference") != difference.strip()
+            or receipt.get("sha256") != sha256_path(baseline)
+        ):
+            raise RuntimeFailure("REUSE_EVIDENCE", "reuse receipt does not match the requested baseline")
+
     def record_reuse_baseline(
         self,
         run_id: str,
@@ -2132,28 +2156,9 @@ class RunStore:
         relative = safe_relative_path(path, "reuse baseline path")
         if not difference.strip():
             raise RuntimeFailure("REUSE_EVIDENCE", "reuse baseline requires the specific difference being tested")
-        baseline = self.repository / relative
-        if not baseline.exists():
-            raise RuntimeFailure("REUSE_EVIDENCE", f"reuse baseline does not exist: {relative}")
 
         def mutate(state: dict[str, Any]) -> dict[str, Any]:
-            require_evidence_refs(state, evidence_refs, allowed={"artifact"})
-            artifacts = [
-                artifact
-                for artifact in state["artifacts"]
-                if f"artifact:{artifact['id']}" in evidence_refs
-                and artifact["kind"] == "reuse-baseline"
-                and artifact["producer"] == "deterministic"
-            ]
-            if not artifacts:
-                raise RuntimeFailure("REUSE_EVIDENCE", "dedicated reuse baseline evidence is required")
-            receipt = self._read_json_receipt(artifacts[-1]["path"], "reuse baseline")
-            if (
-                receipt.get("baselinePath") != relative
-                or receipt.get("difference") != difference.strip()
-                or receipt.get("sha256") != sha256_path(baseline)
-            ):
-                raise RuntimeFailure("REUSE_EVIDENCE", "reuse receipt does not match the requested baseline")
+            self._validate_reuse_baseline(state, relative, difference, evidence_refs)
             state["reuseBaseline"] = {
                 "path": relative,
                 "difference": difference.strip(),
@@ -2918,6 +2923,7 @@ class RunStore:
                         "this change kind requires a registered baseline and difference; "
                         "reuse matching evidence with reuse-verify --evidence or run the declared check",
                     )
+                self._validate_reuse_baseline(state, reuse["path"], reuse["difference"], reuse["evidenceRefs"])
             lane = str(task.get("lane") or "product")
             active_lane_ids = {item["id"] for item in state["lanes"]["active"]}
             deferred_lane_ids = {item["id"] for item in state["lanes"]["deferred"]}
