@@ -8,6 +8,12 @@ compaction through recorded task state, not a formal development framework.
 Source tests and retrospective observation do not prove behavioral causality.
 Preserve ordinary user specification documents and actual safety consumers.
 
+Builders and reviewers may consume legitimate remembered context. During delivery
+or review, do not initiate optional native global-memory votes or writes
+(`vote_memory` / `store_memory`) unless the owner explicitly requests them.
+Keep project-local lessons in existing source or ledger. This is guidance, not
+an Architrave hook, tool exclusion, global configuration change or permission waiver.
+
 For shared software work under `portable-coordination` v1, use the kit's
 `docs/software-coordination.md` and `harness/software_coordination.py` as an
 optional software overlay. Use the same host ledger, not another team or timer.
