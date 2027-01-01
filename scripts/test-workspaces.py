@@ -2,24 +2,29 @@
 
 from __future__ import annotations
 
+import errno
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "harness"))
 
-from architrave_runtime import RunStore, RuntimeFailure, state_summary
+from architrave_runtime import FileLock, RunStore, RuntimeFailure, state_summary
 
 _fixture_add_task = RunStore.add_task
 RunStore.add_task = lambda self, run_id, task, actor="coordinator": _fixture_add_task(
     self, run_id, {"pushback": "KEEP:test fixture", **task}, actor)
 from workspaces import WorkspaceManager
+import workspaces
 from worker_adapters import execute_work_packet
 
 
@@ -140,6 +145,180 @@ class WorkspaceManagerTests(unittest.TestCase):
         self.assertTrue((Path(one["workspace"]) / ".git").is_file())
         state = self.store.load(run_id)
         self.assertEqual(2, len({task["workspace"] for task in state["tasks"]}))
+
+    def test_interrupted_assignment_recovers_exact_created_worktree(self) -> None:
+        for failure in (InterruptedError("interrupted"), OSError("lock contention")):
+            with self.subTest(failure=type(failure).__name__):
+                run_id = self.create_run()
+                self.add_task(run_id, "recover", ["README.md"], [
+                    sys.executable, "-c", "from pathlib import Path; Path('README.md').write_text('after\\n')",
+                ])
+                with patch("workspaces.git", wraps=workspaces.git) as commands:
+                    with patch.object(self.manager.store, "assign_workspace", side_effect=failure):
+                        with self.assertRaises(type(failure)):
+                            self.manager.create(run_id, "recover")
+                    target = self.manager.worktree_root / run_id / "recover"
+                    self.assertTrue(target.is_dir())
+                    self.assertFalse(self.store.load(run_id)["tasks"][0]["workspace"])
+                    recovered = WorkspaceManager(self.repo).create(run_id, "recover")
+                    self.assertEqual(str(target), recovered["workspace"])
+                    self.assertEqual(1, sum(call.args[1][:2] == ["worktree", "add"]
+                                            for call in commands.call_args_list))
+                self.store.start_task(run_id, "recover", worker_id="recovered-worker")
+                result = execute_work_packet(self.store, run_id, "recover", "recovered-worker")
+                self.assertEqual("candidate", result["status"], result)
+
+    def test_existing_unproven_workspace_is_not_adopted(self) -> None:
+        for linked in (False, True):
+            with self.subTest(linked=linked):
+                run_id = self.create_run()
+                self.add_task(run_id, "unrelated", ["README.md"])
+                target = self.manager.worktree_root / run_id / "unrelated"
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if linked:
+                    self.git("worktree", "add", "--detach", str(target), "HEAD")
+                else:
+                    target.mkdir()
+                sentinel = target / "unrelated.txt"
+                sentinel.write_bytes(b"unrelated\r\n")
+                with self.assertRaises(RuntimeFailure) as refused:
+                    self.manager.create(run_id, "unrelated")
+                self.assertEqual("WORKSPACE_EXISTS", refused.exception.code)
+                self.assertEqual(b"unrelated\r\n", sentinel.read_bytes())
+                self.assertFalse(self.store.load(run_id)["tasks"][0]["workspace"])
+
+    def test_killed_creator_recovers_before_task_admission(self) -> None:
+        run_id = self.create_run()
+        self.add_task(run_id, "killed", ["README.md"])
+        source = """
+import sys
+sys.path.insert(0, sys.argv[1])
+from workspaces import WorkspaceManager
+manager = WorkspaceManager(sys.argv[2])
+assign = manager.store.assign_workspace
+def assigning(*args, **kwargs):
+    print('created', flush=True)
+    return assign(*args, **kwargs)
+manager.store.assign_workspace = assigning
+manager.create(sys.argv[3], 'killed')
+"""
+        with FileLock(self.store.runs_root / ".requirements.lock"):
+            child = subprocess.Popen(
+                [sys.executable, "-c", source, str(ROOT / "harness"), str(self.repo), run_id],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            )
+            try:
+                self.assertEqual("created\n", child.stdout.readline())
+            finally:
+                if child.poll() is None:
+                    child.terminate()
+                child.communicate()
+            self.assertNotEqual(0, child.returncode)
+        recovered = WorkspaceManager(self.repo).create(run_id, "killed")
+        self.assertEqual(str(self.manager.worktree_root / run_id / "killed"), recovered["workspace"])
+        self.store.start_task(run_id, "killed", worker_id="recovered-worker")
+        self.assertEqual("RUNNING", self.store.load(run_id)["tasks"][0]["status"])
+
+    def test_assignment_revalidates_resource_after_waiting_for_run_lock(self) -> None:
+        run_id = self.create_run()
+        self.add_task(run_id, "replaced", ["README.md"])
+        assign = self.manager.store.assign_workspace
+
+        def replace_before_assignment(*args, **kwargs):
+            target = Path(args[2])
+            self.git("worktree", "move", str(target), str(target.with_name("original")))
+            self.git("worktree", "add", "--detach", str(target), "HEAD")
+            return assign(*args, **kwargs)
+
+        with patch.object(self.manager.store, "assign_workspace", side_effect=replace_before_assignment):
+            with self.assertRaises(RuntimeFailure) as refused:
+                self.manager.create(run_id, "replaced")
+        self.assertEqual("WORKSPACE_EXISTS", refused.exception.code)
+        self.assertFalse(self.store.load(run_id)["tasks"][0]["workspace"])
+
+    def test_assignment_cannot_cache_transient_symlink_destination(self) -> None:
+        probe = self.repo / "symlink-probe"
+        try:
+            probe.symlink_to(self.repo, target_is_directory=True)
+        except OSError as exc:
+            self.skipTest(f"directory symlinks unavailable: {exc}")
+        else:
+            probe.unlink()
+        run_id = self.create_run()
+        self.add_task(run_id, "redirected", ["README.md"])
+        unrelated = self.manager.worktree_root / run_id / "unrelated"
+        unrelated.parent.mkdir(parents=True, exist_ok=True)
+        self.git("worktree", "add", "--detach", str(unrelated), "HEAD")
+        before = (unrelated / "README.md").read_bytes()
+        assign = self.manager.store.assign_workspace
+        transaction = self.manager.store._transaction
+        target = self.manager.worktree_root / run_id / "redirected"
+        original = target.with_name("original")
+
+        def redirect_before_assignment(*args, **kwargs):
+            target.rename(original)
+            target.symlink_to(unrelated, target_is_directory=True)
+            return assign(*args, **kwargs)
+
+        def restore_before_transaction(*args, **kwargs):
+            target.unlink()
+            original.rename(target)
+            return transaction(*args, **kwargs)
+
+        with patch.object(self.manager.store, "assign_workspace", side_effect=redirect_before_assignment), \
+             patch.object(self.manager.store, "_transaction", side_effect=restore_before_transaction):
+            created = self.manager.create(run_id, "redirected")
+        self.assertEqual(str(target), created["workspace"])
+        self.assertEqual(str(target), self.store.load(run_id)["tasks"][0]["workspace"])
+        self.assertEqual(before, (unrelated / "README.md").read_bytes())
+
+    def test_interrupted_assignment_refuses_changed_or_unproven_resource(self) -> None:
+        for control in ("dirty", "replacement", "tampered", "missing"):
+            with self.subTest(control=control):
+                run_id = self.create_run()
+                self.add_task(run_id, "recover", ["README.md"])
+                with patch.object(self.manager.store, "assign_workspace", side_effect=InterruptedError):
+                    with self.assertRaises(InterruptedError):
+                        self.manager.create(run_id, "recover")
+                target = self.manager.worktree_root / run_id / "recover"
+                receipt_path = self.store.run_dir(run_id) / "workspaces/recover/creation.json"
+                if control == "dirty":
+                    (target / "README.md").write_bytes(b"owned changes\r\n")
+                elif control == "replacement":
+                    self.git("worktree", "move", str(target), str(target.with_name("original")))
+                    self.git("worktree", "add", "--detach", str(target), "HEAD")
+                elif control == "tampered":
+                    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+                    receipt["attestation"] = "forged"
+                    receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
+                else:
+                    receipt_path.unlink()
+                before = (target / "README.md").read_bytes()
+                with self.assertRaises(RuntimeFailure) as refused:
+                    WorkspaceManager(self.repo).create(run_id, "recover")
+                self.assertEqual("WORKSPACE_EXISTS", refused.exception.code)
+                self.assertEqual(before, (target / "README.md").read_bytes())
+                self.assertFalse(self.store.load(run_id)["tasks"][0]["workspace"])
+
+    def test_windows_lock_retries_only_contention_and_closes_on_failure(self) -> None:
+        lock = FileLock(self.repo / ".architrave/test.lock")
+        fake = SimpleNamespace(LK_LOCK=1, LK_UNLCK=0)
+        with patch.dict(sys.modules, {"msvcrt": fake}), patch.object(os, "name", "nt"):
+            with patch.object(fake, "locking", create=True, side_effect=[
+                OSError(errno.EACCES, "lock contention"),
+                OSError(errno.EDEADLK, "lock contention"), None, None,
+            ]) as locking:
+                with lock:
+                    self.assertFalse(lock.handle.closed)
+                self.assertEqual([fake.LK_LOCK] * 3 + [fake.LK_UNLCK],
+                                 [call.args[1] for call in locking.call_args_list])
+            with patch.object(fake, "locking", create=True,
+                              side_effect=OSError(errno.EBADF, "invalid descriptor")) as locking:
+                with self.assertRaises(OSError) as failed:
+                    lock.__enter__()
+                self.assertEqual(errno.EBADF, failed.exception.errno)
+                self.assertEqual(1, locking.call_count)
+                self.assertIsNone(lock.handle)
 
     def test_collect_rejects_out_of_scope_change(self) -> None:
         run_id = self.create_run()

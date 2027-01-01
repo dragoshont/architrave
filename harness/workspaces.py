@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import hashlib
+import hmac
 import json
 import os
 from pathlib import Path
@@ -16,7 +17,7 @@ import tempfile
 import uuid
 from typing import Any, Sequence
 
-from architrave_runtime import RunStore, RuntimeFailure, find_task, redact, worker_result_registered
+from architrave_runtime import FileLock, RunStore, RuntimeFailure, find_task, redact, worker_result_registered
 from worker_adapters import git_status, path_allowed, workspace_fingerprint
 
 
@@ -65,6 +66,39 @@ class WorkspaceManager:
             raise RuntimeFailure("PATH_ESCAPE", "workers.worktreeRoot escapes the repository") from exc
 
     def create(self, run_id: str, task_id: str) -> dict[str, Any]:
+        find_task(self.store.load(run_id), task_id)
+        receipt_path = self.store.run_dir(run_id) / "workspaces" / task_id / "creation.json"
+        with FileLock(receipt_path.with_suffix(".lock")):
+            return self._create(run_id, task_id, receipt_path)
+
+    def _creation_identity(self, path: Path) -> dict[str, Any]:
+        pointer = path / ".git"
+        if path.is_symlink() or pointer.is_symlink() or not pointer.is_file():
+            raise RuntimeFailure("WORKSPACE_EXISTS", f"workspace is not an owned linked worktree: {path}")
+        git_dir = Path(git(path, ["rev-parse", "--absolute-git-dir"]).strip()).resolve()
+        common = Path(git(path, ["rev-parse", "--git-common-dir"]).strip())
+        common = (path / common).resolve()
+        expected = Path(git(self.repository, ["rev-parse", "--git-common-dir"]).strip())
+        if common != (self.repository / expected).resolve():
+            raise RuntimeFailure("WORKSPACE_EXISTS", f"workspace belongs to another repository: {path}")
+        directory = path.lstat()
+        metadata = git_dir.lstat()
+        return {
+            "directory": [directory.st_dev, directory.st_ino],
+            "gitDirectory": str(git_dir),
+            "gitDirectoryIdentity": [metadata.st_dev, metadata.st_ino],
+            "gitPointer": pointer.read_bytes().decode("utf-8"),
+        }
+
+    def _validate_creation(self, path: Path, receipt: dict[str, Any]) -> None:
+        if (str(path) != receipt["workspace"]
+                or receipt["identity"] != self._creation_identity(path)
+                or git(path, ["rev-parse", "HEAD"]).strip() != receipt["commit"]
+                or git(path, ["rev-parse", "--abbrev-ref", "HEAD"]).strip() != "HEAD"
+                or git_status(path)):
+            raise RuntimeFailure("WORKSPACE_EXISTS", f"created workspace changed before assignment: {path}")
+
+    def _create(self, run_id: str, task_id: str, receipt_path: Path) -> dict[str, Any]:
         state = self.store.load(run_id)
         task = find_task(state, task_id)
         if task["status"] not in {"NOT_READY", "READY"}:
@@ -81,10 +115,40 @@ class WorkspaceManager:
         except ValueError as exc:
             raise RuntimeFailure("PATH_ESCAPE", "worktree path escapes configured root") from exc
         if path.exists():
-            raise RuntimeFailure("WORKSPACE_EXISTS", f"workspace already exists: {path}")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        git(self.repository, ["worktree", "add", "--detach", str(path), state["baseline"]["commit"]])
-        self.store.assign_workspace(run_id, task_id, str(path))
+            try:
+                receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+                owned = (
+                    isinstance(receipt, dict)
+                    and hmac.compare_digest(str(receipt.get("attestation", "")),
+                                            self.store._artifact_attestation(receipt))
+                    and receipt.get("runId") == run_id and receipt.get("taskId") == task_id
+                    and receipt.get("workspace") == str(path)
+                    and receipt.get("commit") == state["baseline"]["commit"]
+                    and receipt.get("attempts") == task["attempts"]
+                    and task.get("workspace") in {None, str(path)}
+                )
+                if owned:
+                    self._validate_creation(path, receipt)
+            except (OSError, ValueError, KeyError, RuntimeFailure):
+                owned = False
+            if not owned:
+                raise RuntimeFailure("WORKSPACE_EXISTS", f"workspace already exists: {path}")
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            git(self.repository, ["worktree", "add", "--detach", str(path), state["baseline"]["commit"]])
+            receipt = {
+                "runId": run_id, "taskId": task_id, "workspace": str(path),
+                "commit": state["baseline"]["commit"], "attempts": task["attempts"],
+                "identity": self._creation_identity(path),
+            }
+            receipt["attestation"] = self.store._artifact_attestation(receipt)
+            # Persist creation ownership before assignment can block or be interrupted.
+            self.store._atomic_write(receipt_path, receipt)
+        if task.get("workspace") != str(path):
+            self.store.assign_workspace(
+                run_id, task_id, str(path),
+                validate_workspace=lambda workspace: self._validate_creation(workspace, receipt),
+            )
         status = "created" if task["mutablePaths"] else "created-disposable"
         return {"status": status, "workspace": str(path), "taskId": task_id, "commit": state["baseline"]["commit"]}
 

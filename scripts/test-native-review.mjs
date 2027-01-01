@@ -1250,15 +1250,6 @@ print(json.dumps({'status': next(t for t in state['tasks'] if t['id'] == sys.arg
         // #41: the listing uses 20 s of the 30 s preflight bound, capacity reads the Run normally and a
         // concurrent transaction delays the prepared reply; the dispatch must fail at preflight within the
         // one bound, not 20 s plus a fresh 30 s (after which this prepared reply would have succeeded).
-        // Assign the real worktree before blocking the transaction: otherwise the close deadline can
-        // interrupt assignment after Git creates the directory, which tests partial creation instead.
-        const workspace = spawnSync(python, ["-c", `
-import sys
-sys.path.insert(0,sys.argv[1]+'/harness')
-from workspaces import WorkspaceManager
-WorkspaceManager(sys.argv[2]).create('dispatch','t16')
-`, ROOT, repo], { encoding: "utf8" });
-        assert.equal(workspace.status, 0, workspace.stderr);
         const lock = holdRunLock(33000, "transaction");
         await lock.locked;
         let delayed = false, starts = 0;

@@ -12,6 +12,7 @@ import argparse
 import contextlib
 import copy
 import datetime as dt
+import errno
 import fnmatch
 import hashlib
 import hmac
@@ -347,14 +348,26 @@ class FileLock:
             self.handle.write(b"0")
             self.handle.flush()
         self.handle.seek(0)
-        if os.name == "nt":
-            import msvcrt
+        try:
+            if os.name == "nt":
+                import msvcrt
 
-            msvcrt.locking(self.handle.fileno(), msvcrt.LK_LOCK, 1)
-        else:
-            import fcntl
+                # LK_LOCK stops after its built-in retries; keep the POSIX blocking contract.
+                while True:
+                    try:
+                        msvcrt.locking(self.handle.fileno(), msvcrt.LK_LOCK, 1)
+                        break
+                    except OSError as exc:
+                        if exc.errno not in {errno.EACCES, errno.EDEADLK}:
+                            raise
+            else:
+                import fcntl
 
-            fcntl.flock(self.handle.fileno(), fcntl.LOCK_EX)
+                fcntl.flock(self.handle.fileno(), fcntl.LOCK_EX)
+        except BaseException:
+            self.handle.close()
+            self.handle = None
+            raise
         return self
 
     def __exit__(self, exc_type: Any, exc: Any, traceback: Any) -> None:
@@ -3083,14 +3096,14 @@ class RunStore:
         workspace: str,
         *,
         actor: str = "coordinator",
+        validate_workspace: Callable[[Path], None] | None = None,
     ) -> dict[str, Any]:
-        workspace_path = Path(workspace).resolve()
-
         def mutate(state: dict[str, Any]) -> dict[str, Any]:
             self._assert_repository_baseline(state)
             task = find_task(state, task_id)
             if task["status"] not in {"NOT_READY", "READY"}:
                 raise RuntimeFailure("WORKSPACE_LATE_ASSIGNMENT", "workspace must be assigned before task start")
+            workspace_path = Path(workspace).resolve()
             if any(
                 other["id"] != task_id
                 and other.get("workspace")
@@ -3101,6 +3114,8 @@ class RunStore:
                 for other in state["tasks"]
             ):
                 raise RuntimeFailure("WORKSPACE_COLLISION", "workspace is already assigned to another active task")
+            if validate_workspace is not None:
+                validate_workspace(workspace_path)
             task["workspace"] = str(workspace_path)
             task["workPacket"]["repoScope"] = str(workspace_path)
             return {"taskId": task_id, "workspace": str(workspace_path)}

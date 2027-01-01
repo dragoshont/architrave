@@ -867,7 +867,7 @@ class DomainHostTests(unittest.TestCase):
         fixture = root / "source"
         shutil.copytree(ROOT / "benchmarks/fixtures/domain-host/source", fixture)
         for name, text in (source_files or {}).items():
-            (fixture / name).write_text(text, encoding="utf-8")
+            (fixture / name).write_bytes(text.encode("utf-8"))
         options = {"oracle": str(ROOT / "benchmarks/fixtures/domain-host/oracle.py"),
                    **({"audit": True, "readonly": True} if audit else {"behavior": "handling"}),
                    **(extra_options or {})}
