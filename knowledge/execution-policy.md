@@ -334,6 +334,10 @@ Keep the final feature review after the coding pass. Recheck accepted fixes on
 the actual integrated candidate before calling the review satisfied. If later
 integration or a relevant dependency changes a reviewed producer/consumer path,
 refresh only affected findings and paths; retain unchanged review evidence.
+Batch connected accepted findings and their directly coupled failure paths into
+one correction before the required affected recheck. A checkpoint preserves work;
+it does not imply another full review. Use the current reviewer when the transport
+supports follow-up; otherwise carry the existing findings into the narrow replacement.
 Do not replace a reviewer result with a worker claim, passing tests or matching
 file hashes, and do not add full reviews after every task or harmless merge.
 Unavailable review remains a review hold, not permission to invent a PASS.

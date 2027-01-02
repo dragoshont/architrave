@@ -138,6 +138,10 @@ next action and review/delivery phase from the assignment, host evidence and any
 ## Core contract
 
 - Start the authorized producer without optional state, board or config reads.
+  When a concrete authorized application entry and first-read recipe are supplied,
+  use them before optional lifecycle/history/config or generic browser discovery.
+  Check the exact destination and live-owner conflict; do not rediscover a separate
+  connection. Source-only exclusions, denials and UNKNOWN/no-resend still bind.
   Without selected lifecycle state, use the assignment and host evidence for dispatch, resume and return.
   Do not wait for optional history or task provenance.
 - Only for requested migration, import existing tasks once after reconciling owners;

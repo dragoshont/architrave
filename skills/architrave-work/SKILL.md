@@ -177,7 +177,11 @@ Ordinary work follows the owner's goal and outcome milestones, not a formal SDD 
 recorded task criteria, receipts and active consumer contracts.
 
 Exercise the consequential integration through the ordinary application entry
-first. If missing or broken, make the smallest authorized real SDK call in the
+first. When a concrete authorized entry and first-read recipe are supplied, use
+them before optional lifecycle/history/config or generic browser discovery.
+Check the exact destination and live-owner conflict; do not rediscover a separate
+connection. Source-only exclusions, denials and UNKNOWN/no-resend still bind.
+If missing or broken, make the smallest authorized real SDK call in the
 intended runtime immediately while the responsible owner wires the smallest
 real entry. Then exercise the integration through that entry. Verify provider
 identity, request and result from actual evidence.

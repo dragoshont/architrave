@@ -87,8 +87,138 @@ def usage_values(usage: dict) -> dict:
     return values
 
 
+def interval_union(intervals: list[tuple[datetime, datetime]]) -> list[tuple[datetime, datetime]]:
+    merged = []
+    for start, stop in sorted(intervals):
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(stop, merged[-1][1]))
+        else:
+            merged.append((start, stop))
+    return merged
+
+
+def interval_seconds(intervals: list[tuple[datetime, datetime]]) -> float:
+    return sum((stop - start).total_seconds() for start, stop in interval_union(intervals))
+
+
+def permission_decision(data: dict) -> str:
+    result = data.get("result")
+    kind = result.get("kind") if isinstance(result, dict) else None
+    return kind if isinstance(kind, str) and kind else "unknown"
+
+
+def collect_activity(events: list[dict], warnings: list[str]) -> dict:
+    """Measure recorded intervals only, never infer activity or authority."""
+    review_roles = {"code-review", "rubber-duck", "security-review",
+                    "architrave:adversarial-judge", "adversarial-judge"}
+    implementation_roles = {"general-purpose", "architrave:backend-implementer",
+                            "backend-implementer", "tizen-tv-builder:tizen-tv-builder"}
+    tool_roles = {}
+    for event in events:
+        data = event["data"]
+        if event["type"] == "tool.execution_start" and data.get("toolName") == "task":
+            args = data.get("arguments")
+            role = args.get("agent_type") if isinstance(args, dict) else None
+            call = data.get("toolCallId")
+            if isinstance(call, str) and call:
+                tool_roles.setdefault(call, []).append(role)
+    groups = {}
+    intervals = {}
+    for label, prefix, identity in (("permissions", "permission", "requestId"),
+                                    ("children", "subagent", "toolCallId")):
+        starts, stops = {}, {}
+        start_kind = prefix + (".requested" if label == "permissions" else ".started")
+        stop_kind = prefix + ".completed"
+        records = []
+        for event in events:
+            if event["type"] not in {start_kind, stop_kind}:
+                continue
+            key = event["data"].get(identity)
+            if not isinstance(key, str) or not key:
+                warnings.append(f"{label} identity unavailable for {event['id']}")
+                record = {"start_event": event["id"] if event["type"] == start_kind else None,
+                          "completion_event": event["id"] if event["type"] == stop_kind else None,
+                          "status": "unknown_identity", "seconds": None}
+                if label == "permissions" and event["type"] == stop_kind:
+                    record["decision"] = permission_decision(event["data"])
+                records.append(record)
+                continue
+            target = starts if event["type"] == start_kind else stops
+            target.setdefault(key, []).append(event)
+        for key in dict.fromkeys([*starts, *stops]):
+            first, last = starts.get(key, []), stops.get(key, [])
+            record = {"identity": key, "start_events": [e["id"] for e in first],
+                      "completion_events": [e["id"] for e in last], "seconds": None}
+            if len(first) > 1 or len(last) > 1:
+                record["status"] = "ambiguous_identity"
+                warnings.append(f"{label} repeated identity {key}; interval unavailable")
+            elif not first:
+                record["status"] = "unmatched_completion"
+            elif not last:
+                record["status"] = "unresolved"
+            else:
+                record["status"] = "matched"
+                try:
+                    a, b = (datetime.fromisoformat(e.get("timestamp", "").replace("Z", "+00:00"))
+                            for e in (first[0], last[0]))
+                    if a.tzinfo is None or b.tzinfo is None or b < a:
+                        raise ValueError("missing timezone or negative interval")
+                except (ValueError, TypeError, AttributeError):
+                    warnings.append(f"{label} invalid timestamps for {key}; interval unavailable")
+                else:
+                    record["seconds"] = (b - a).total_seconds()
+                    intervals.setdefault(label, []).append((a, b))
+            if label == "permissions":
+                record["decision"] = permission_decision(last[0]["data"]) if len(last) == 1 else "unknown"
+            else:
+                data = first[0]["data"] if len(first) == 1 else {}
+                roles = tool_roles.get(key, [])
+                role = roles[0] if len(roles) == 1 else None
+                if not isinstance(role, str) or not role:
+                    role = data.get("agentName") or data.get("agentType")
+                record["role"] = role if isinstance(role, str) else None
+                record["category"] = ("semantic_review" if record["role"] in review_roles else
+                                      "implementation" if record["role"] in implementation_roles else
+                                      "unclassified")
+                if record["seconds"] is not None:
+                    intervals.setdefault(record["category"], []).append((a, b))
+            records.append(record)
+        groups[label] = {"records": records,
+                         "matched": sum(r["status"] == "matched" for r in records),
+                         "unresolved": sum(r["status"] == "unresolved" for r in records),
+                         "unmatched_completions": sum(r["status"] == "unmatched_completion" for r in records),
+                         "unknown_intervals": sum(r["seconds"] is None and r["status"] != "unresolved"
+                                                  for r in records)}
+    permissions = groups["permissions"]
+    permissions["decisions"] = {}
+    for event in events:
+        if event["type"] == "permission.completed":
+            decision = permission_decision(event["data"])
+            permissions["decisions"][decision] = permissions["decisions"].get(decision, 0) + 1
+    permissions["cancelled"] = sum(permissions["decisions"].get(k, 0) for k in ("cancelled", "canceled"))
+    permissions["observed_union_seconds"] = interval_seconds(intervals.get("permissions", []))
+    permissions["union_seconds"] = (permissions["observed_union_seconds"]
+                                    if not permissions["unknown_intervals"] else None)
+    children = groups["children"]
+    for category in ("semantic_review", "implementation", "unclassified"):
+        selected = [r for r in children["records"] if r.get("category", "unclassified") == category]
+        observed = interval_union(intervals.get(category, []))
+        unknown = any(r["seconds"] is None and r["status"] != "unresolved" for r in selected)
+        overlap = [(max(a, c), min(b, d)) for a, b in observed
+                   for c, d in interval_union(intervals.get("permissions", []))
+                   if max(a, c) < min(b, d)]
+        seconds = interval_seconds(observed)
+        children[category] = {
+            "matched": sum(r["status"] == "matched" for r in selected),
+            "unresolved": sum(r["status"] == "unresolved" for r in selected),
+            "observed_union_seconds": seconds, "union_seconds": None if unknown else seconds,
+            "outside_permission_seconds": (None if unknown or permissions["unknown_intervals"]
+                                            else seconds - interval_seconds(overlap))}
+    return groups
+
+
 def collect_session(sid: str, turn: str | None = None, snapshot_bytes: int | None = None,
-                    *, include_compaction: bool = True) -> dict:
+                    *, include_compaction: bool = True, include_activity: bool = True) -> dict:
     path = session_path(sid) / "events.jsonl"
     raw = path.read_bytes()
     if snapshot_bytes is not None:
@@ -253,6 +383,11 @@ def collect_session(sid: str, turn: str | None = None, snapshot_bytes: int | Non
                 item["command_exit_code"] = int(code)
         elif kind in {"assistant.message", "user.message", "session.task_complete"}:
             item["content"] = excerpt(data.get("content", data.get("summary", "")))
+        elif include_activity and kind in {"permission.requested", "permission.completed",
+                                           "subagent.started", "subagent.completed"}:
+            item.update(request_id=data.get("requestId"), tool_call_id=data.get("toolCallId"))
+            if kind == "permission.completed":
+                item["decision"] = permission_decision(data)
         else:
             continue
         trace.append(item)
@@ -294,6 +429,8 @@ def collect_session(sid: str, turn: str | None = None, snapshot_bytes: int | Non
             "latest_tool_schema_tokens": tool_tokens[-1] if tool_tokens else None},
             "turn_ids": turns, "failures": failures, "repeats": repeats, "command_exits": command_exits, "trace": trace,
             "warnings": warnings}
+    if include_activity:
+        result["activity"] = collect_activity(selected, warnings)
     if include_compaction:
         completed = [item for item in compaction_records if item["type"] == "session.compaction_complete"]
         result["compactions"] = {
@@ -342,7 +479,8 @@ def validate_packet(packet: dict) -> None:
         if type(size) is not int or size < 0 or hashlib.sha256(raw[:size]).hexdigest() != row["source"]["sha256"]:
             raise ValueError("audited log prefix changed or disappeared; recollect")
         if row != collect_session(row["session"], row["turn"], size,
-                                  include_compaction=packet["schema"] == PACKET):
+                                  include_compaction=packet["schema"] == PACKET,
+                                  include_activity="activity" in row):
             raise ValueError("packet measurements or trace differ from the actual source; recollect")
 
 

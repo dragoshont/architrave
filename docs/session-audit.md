@@ -156,6 +156,40 @@ into compaction metadata. Do not sum cumulative checkpoint snapshots as usage
 or add the two usage groups when request-identity coverage/overlap is unresolved.
 Legacy packets remain readable with their original ordinary-only coverage.
 
+## Recorded permission and child intervals
+
+New packets add `sessions[].activity` without changing existing metrics or packet
+versions. Previously collected v1/v2 packets remain valid on their original log
+prefix and coverage. This is retrospective diagnosis only, not a scheduler,
+timer, permission change or execution prerequisite.
+
+Permission requests and completions match native `requestId`; child starts and
+completions match `toolCallId`. Records retain source event IDs, decisions and
+explicit unresolved, unmatched or ambiguous identities. `cancelled` counts
+explicit cancelled/canceled decisions, not inferred aborts. Missing, invalid,
+timezone-free or negative timestamps leave the affected interval unknown.
+`observed_union_seconds` is the union of valid matched intervals, not their sum;
+`union_seconds` is null when completed interval coverage is unknown. Unresolved
+starts contribute no guessed duration and are reported separately. All values
+cover only the selected turn or immutable log prefix, not later activity.
+
+Children separate `semantic_review`, `implementation` and `unclassified` using
+the matching task's explicit `agent_type`, or native `agentName`/`agentType` when
+task metadata is unavailable. Known review roles and implementation roles are
+classified; custom/unknown roles stay unclassified, never inferred from prompts.
+`outside_permission_seconds` subtracts the permission union from each category's
+valid child union; it is null when completed interval coverage is unknown.
+Unresolved permission requests may still overlap these intervals, so this value
+does not establish time free of permission waiting.
+
+Permission latency can overlap native tools and child execution; these groups
+are not additive. A decision does not establish when a prompt was displayed or
+whether human availability, host presentation or bridge delivery caused delay.
+An unresolved record is neither proof of a still-live prompt nor permission to
+retry. Review/implementation elapsed intervals are not model-active time, and
+the remainder of wall time is not automatically idle or wasted. Compressed or
+out-of-order imported timestamps cannot establish actual active-work duration.
+
 ## Analysis shape
 
 The analysis is a JSON object with exactly these fields:

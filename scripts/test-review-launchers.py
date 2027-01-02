@@ -6,6 +6,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -127,6 +128,120 @@ class ReviewLauncherTests(unittest.TestCase):
             session_audit.validate_packet({})
         with self.assertRaises(ValueError):
             session_audit.validate_packet({"schema": session_audit.PACKET, "packet_sha256": "0" * 64})
+
+    def audit_events(self, events: list[dict]) -> tuple[dict, Path]:
+        sid = "00000000-0000-0000-0000-000000000001"
+        home = str(Path(self.temp.name) / "copilot")
+        previous = os.environ.get("COPILOT_HOME")
+        os.environ["COPILOT_HOME"] = home
+        def restore() -> None:
+            if previous is None:
+                os.environ.pop("COPILOT_HOME", None)
+            else:
+                os.environ["COPILOT_HOME"] = previous
+        self.addCleanup(restore)
+        path = session_audit.session_path(sid) / "events.jsonl"
+        path.parent.mkdir(parents=True)
+        path.write_text("".join(json.dumps(e) + "\n" for e in events), encoding="utf-8")
+        return session_audit.collect([sid], []), path
+
+    def activity_event(self, eid: str, kind: str, second: int, **data: object) -> dict:
+        return {"id": eid, "type": kind, "timestamp": f"2027-01-01T00:00:{second:02d}Z", "data": data}
+
+    def test_audit_activity_unions_permissions_and_separates_child_roles(self) -> None:
+        e = self.activity_event
+        packet, path = self.audit_events([
+            e("p1", "permission.requested", 0, requestId="one"),
+            e("p2", "permission.requested", 5, requestId="two"),
+            e("t1", "tool.execution_start", 0, toolCallId="review", toolName="task",
+              arguments={"agent_type": "code-review"}),
+            e("t2", "tool.execution_start", 5, toolCallId="builder", toolName="task", arguments={}),
+            e("r1", "subagent.started", 0, toolCallId="review"),
+            e("i1", "subagent.started", 5, toolCallId="builder", agentName="general-purpose"),
+            e("d1", "permission.completed", 10, requestId="one", result={"kind": "approved"}),
+            e("d2", "permission.completed", 15, requestId="two", result={"kind": "cancelled"}),
+            e("r2", "subagent.completed", 20, toolCallId="review"),
+            e("i2", "subagent.completed", 25, toolCallId="builder"),
+            e("pending", "permission.requested", 26, requestId="pending"),
+        ])
+        activity = packet["sessions"][0]["activity"]
+        self.assertEqual(15, activity["permissions"]["union_seconds"])
+        self.assertEqual(1, activity["permissions"]["cancelled"])
+        self.assertEqual(1, activity["permissions"]["unresolved"])
+        self.assertEqual({"approved": 1, "cancelled": 1}, activity["permissions"]["decisions"])
+        self.assertEqual(20, activity["children"]["semantic_review"]["union_seconds"])
+        self.assertEqual(5, activity["children"]["semantic_review"]["outside_permission_seconds"])
+        self.assertEqual(20, activity["children"]["implementation"]["union_seconds"])
+        self.assertEqual(10, activity["children"]["implementation"]["outside_permission_seconds"])
+        session_audit.validate_analysis(packet, {
+            "packet_sha256": packet["packet_sha256"], "reviewer": "test-reviewer",
+            "summary": "Recorded interval attribution only; no owner outcome asserted.", "goals": [],
+            "findings": [], "strengths": [{"session": packet["sessions"][0]["session"],
+                                          "events": ["p1", "d1", "r1", "r2"],
+                                          "practice": "Retain observed source interval identities."}]})
+        path.write_text(path.read_text(encoding="utf-8") + json.dumps(
+            e("later", "permission.completed", 30, requestId="pending", result={"kind": "denied"})) + "\n",
+            encoding="utf-8")
+        session_audit.validate_packet(packet)
+        current = session_audit.collect([packet["sessions"][0]["session"]], [])
+        self.assertEqual(19, current["sessions"][0]["activity"]["permissions"]["union_seconds"])
+        self.assertEqual(0, current["sessions"][0]["activity"]["permissions"]["unresolved"])
+
+    def test_audit_activity_retains_invalid_and_ambiguous_intervals(self) -> None:
+        e = self.activity_event
+        packet, _ = self.audit_events([
+            e("negative", "permission.requested", 10, requestId="negative"),
+            e("negative-end", "permission.completed", 5, requestId="negative", result={"kind": "denied"}),
+            {"id": "missing-time", "type": "permission.requested", "data": {"requestId": "missing"}},
+            e("missing-end", "permission.completed", 20, requestId="missing", result={"kind": "approved"}),
+            e("duplicate1", "permission.requested", 0, requestId="duplicate"),
+            e("duplicate2", "permission.requested", 1, requestId="duplicate"),
+            e("duplicate-end", "permission.completed", 2, requestId="duplicate", result={"kind": "approved"}),
+            e("orphan", "permission.completed", 3, requestId="orphan", result={"kind": "cancelled"}),
+            e("no-id", "permission.requested", 4),
+            e("cancelled-no-id", "permission.completed", 5, result={"kind": "cancelled"}),
+            e("child", "subagent.started", 0, toolCallId="custom", agentName="custom-review-sounding-name"),
+            e("child-end", "subagent.completed", 20, toolCallId="custom"),
+        ])
+        row = packet["sessions"][0]
+        permissions, children = row["activity"]["permissions"], row["activity"]["children"]
+        self.assertIsNone(permissions["union_seconds"])
+        self.assertEqual(0, permissions["observed_union_seconds"])
+        self.assertEqual(6, permissions["unknown_intervals"])
+        self.assertEqual(2, permissions["cancelled"])
+        self.assertEqual("cancelled", next(r["decision"] for r in permissions["records"]
+                                         if r.get("completion_event") == "cancelled-no-id"))
+        self.assertEqual(1, permissions["unmatched_completions"])
+        self.assertEqual(20, children["unclassified"]["union_seconds"])
+        self.assertEqual(0, children["semantic_review"]["union_seconds"])
+        self.assertIsNone(children["unclassified"]["outside_permission_seconds"])
+        self.assertTrue(any("negative" in warning for warning in row["warnings"]))
+        session_audit.validate_packet(packet)
+
+    def test_audit_activity_turn_scope_and_old_packets_keep_original_coverage(self) -> None:
+        e = self.activity_event
+        packet, _ = self.audit_events([
+            e("before", "permission.requested", 0, requestId="before"),
+            e("turn", "assistant.turn_start", 1),
+            e("before-end", "permission.completed", 2, requestId="before", result={"kind": "approved"}),
+            e("inside", "permission.requested", 3, requestId="inside"),
+            e("inside-end", "permission.completed", 4, requestId="inside", result={"kind": "approved"}),
+            e("next", "assistant.turn_start", 5),
+        ])
+        sid = packet["sessions"][0]["session"]
+        turn = session_audit.collect([sid], [], "turn")
+        permissions = turn["sessions"][0]["activity"]["permissions"]
+        self.assertEqual(1, permissions["observed_union_seconds"])
+        self.assertIsNone(permissions["union_seconds"])
+        self.assertEqual(1, permissions["unmatched_completions"])
+        session_audit.validate_packet(turn)
+        for schema in (session_audit.PACKET, session_audit.LEGACY_PACKET):
+            old = {**packet, "schema": schema, "sessions": [
+                session_audit.collect_session(sid, include_activity=False,
+                                              include_compaction=schema == session_audit.PACKET)]}
+            old["packet_sha256"] = session_audit.digest(
+                {k: v for k, v in old.items() if k != "packet_sha256"})
+            session_audit.validate_packet(old)
 
 
 if __name__ == "__main__":
