@@ -11,9 +11,28 @@ Preserve user specification documents; do not introduce a formal SDD procedure.
 If copied alone, follow repository instructions without claiming adoption.
 Read-only questions and trivial edits need no board or sidebar.
 
-Development loop: one case, take the shortest real executable action against
+Development loop: dependency-ready coherent slices; take the shortest real executable action against
 the actual target, implement before scaffolding, run focused real checks, and
 use independent review per owner/risk only. Commit only when authorized.
+User journeys define deliverables/evidence, not a forced implementation order.
+Build connected cases together, then validate affected behavior. When consequential
+integration is in scope, exercise an early representative real path. Exercise a
+risky dependency discriminator only when it can materially change implementation.
+Ordinary bounded/source-only work needs focused checks only. Shared
+foundations need actual consumers; no implementation/review round-trip per case.
+Keep the original journey progress count separate from Code ready, live
+qualification and owner authority; slices never change its denominator.
+Routine bugs/tickets use direct focused work; medium cross-component features
+use targeted existing skills/notes; complex ambiguous work may use optional UE.
+Default to the smallest useful team, one owner for coupled/local work. Permit
+disjoint independently verifiable slices early without a forced serial trial,
+shared interfaces/contracts and one lead integration owner. Return code/results;
+reduce concurrency when coordination/rework outweighs useful progress.
+Only repeated discovery/ongoing multi-component work justifies an optional
+source-cited revision-aware map in existing notes/profile/architecture docs.
+Reconcile current owner WIP and affected original journey IDs, distinguish
+proposed seams from observed code, update material changes selectively.
+Mature bugs read source directly; no graph software, new ledger or code-edge DAG.
 Trace prerequisites to their producer and authority; reject circular gates.
 Do not introduce gates, mandatory checks, timeouts, hash requirements or limits unless explicitly required by the design or a genuine underlying technical/security requirement.
 Pass that sentence and the functionality-first order to standalone builders and direct specialists.

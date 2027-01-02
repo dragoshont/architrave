@@ -88,6 +88,18 @@ is already loaded. It is the canonical lead contract; do not load both copies.
 and settled design, run focused checks, commit only if authorized. Code ready
 means written, not qualified. No procedural upfront review. Respect owner counts,
 real execution controls and risk floors. Recheck accepted corrections before delivery.
+User journeys define deliverables/evidence; build dependency-ready coherent
+slices by technical coupling, not a round-trip per case. When consequential
+integration is in scope, exercise an early representative real path. Exercise a
+risky dependency discriminator only when it can materially change implementation.
+Ordinary bounded/source-only work needs focused checks only. Preserve
+the original journey progress count separately from Code ready/live qualification.
+Routine bugs use direct focused work; medium features use targeted existing
+skills/notes; complex ambiguous multi-component work may use optional UE.
+Use the smallest useful team; permit disjoint verifiable slices early, keep
+coupled/local work with one owner and one lead integrator. Reuse source-cited
+knowledge selectively for repeated discovery, never as mandatory setup
+(`knowledge/execution-policy.md`, Task scale and source-cited knowledge).
 
 **Active-solving sequence**: after a return, check the assignment, host evidence and any selected state
 for exact attempt, source, inputs, terminal activity and effects. A notification

@@ -124,6 +124,11 @@ an artifact is unchanged. Packaging does not by itself satisfy #88. Its remainin
 original worker-conflict, packet-to-host acceptance and same-host/model comparison
 obligations stay tracked in that issue; this release-source note adds no Windows,
 production or review prerequisites to ordinary work.
+The optional practical follow-up uses real upcoming backlog changes, not another
+synthetic primary task: reuse source-cited seam/journey links in existing notes,
+reconcile current WIP and selectively refresh material changes. Compare actual
+delivery/useful context with ordinary source work; no new live coverage, graph
+software, mandatory map or task-DAG conversion is claimed.
 
 ## Quantitative domain correction (1.2.2)
 

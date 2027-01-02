@@ -259,6 +259,32 @@ class Lifecycle(unittest.TestCase):
         self.assertEqual(snapshot(s, now=NOW, task_ids=["b"])["tasks"][0]["readiness"], "unavailable")
         self.assertNotIn("consumed", self.store.read()["attempts"]["b1"])
 
+    def test_source_consumers_do_not_require_whole_journey_live_qualification(self):
+        self.request("policy")
+        self.command("add_criterion", dict(id="live-policy", task_id="policy",
+            expected="Installed guidance is actually consumed", source_refs=["owner"], kind="runtime"))
+        self.candidate("policy", "policy-source", "tree:policy", selected=True)
+        for tid in ("lead-entry", "work-skill", "install"):
+            self.consumer(tid, "policy")
+        self.command("observe_prerequisite", dict(
+            criterion_id="criterion-install", status="denied",
+            evidence="Host denied the installation operation", owner="owner:installation",
+            release_condition="Host permits that exact installation", reference="host:denial",
+            observed_at=NOW))
+        view = snapshot(self.store.read(), now=NOW)
+        tasks = {task["id"]: task for task in view["tasks"]}
+        self.assertEqual(tasks["policy"]["progress"], "Code ready")
+        self.assertEqual(tasks["policy"]["acceptance"][1]["qualification"]["status"], "unavailable")
+        self.assertEqual(tasks["install"]["classification"], "blocked")
+        for tid in ("lead-entry", "work-skill"):
+            self.assertEqual(tasks[tid]["holds"], [])
+            self.assertTrue(tasks[tid]["dispatch"]["eligible"])
+            self.claim(tid, tid + "-source", consumed={"policy": "policy-source"})
+        self.assertEqual(len([a for a in self.store.read()["attempts"].values()
+                              if a["activity"] not in {"completed", "failed", "cancelled", "stopped"}]), 2)
+        with self.assertRaisesRegex(StateError, "HELD: prerequisite criterion-install denied"):
+            self.claim("install", "install-denied", consumed={"policy": "policy-source"})
+
     def test_comparable_conflict_cannot_hide_behind_selected_passing_subset(self):
         self.request()
         self.candidate("local", "first", "tree:first", integrate=False)

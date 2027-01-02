@@ -7,6 +7,30 @@ Releases at or before **v0.8.12** are on the
 
 ## Unreleased
 
+## 1.2.12
+
+### Changed
+
+- Use a supplied authorized application entry before optional discovery, retaining
+  destination, live-owner, source-only, denial and UNKNOWN constraints.
+- Build technically connected cases as coherent slices; keep original journey
+  evidence/counts separate from written readiness, live qualification and authority.
+  Representative integration paths and risky dependency probes are proportional,
+  not mandatory for bounded source work.
+- Prefer the smallest useful team while admitting disjoint verifiable slices early.
+  Reuse optional source-cited knowledge for ongoing work without graph tooling,
+  a new ledger or code-edge task dependencies.
+- Batch coupled accepted corrections before affected rechecks. A checkpoint
+  preserves work, not an automatic full-review cycle.
+
+### Fixed
+
+- Retrospective session audits retain permission request/decision interval unions,
+  explicit unresolved/cancelled records and separate review/implementation child
+  intervals, including unknown timestamps and overlap caveats.
+- Activity evidence remains citable by the existing assessment consumer.
+  Existing v1/v2 packets keep their original prefix and coverage semantics.
+
 ## 1.2.9
 
 ### Changed

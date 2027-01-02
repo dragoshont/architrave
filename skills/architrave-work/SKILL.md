@@ -191,13 +191,35 @@ Never use an SDK fallback to bypass a denied objective; source-only work needs n
 provider check. Preserve historical positives on their original candidate and
 criterion, checking current applicability before reuse.
 
-For a multi-case assignment, follow the parent's development loop one case at
-a time: acceptance/design, implementation, focused checks, then an authorized
-scoped commit. Return unclear specifications to the parent with the affected
+For a multi-case assignment, user journeys define deliverables and original
+evidence; implementation order follows actual technical coupling and
+dependency-ready coherent slices. Build connected cases together, then validate
+affected behavior and commit within authorization. When consequential integration
+is in scope, exercise an early representative real path. Exercise a risky
+dependency discriminator only when it can materially change implementation.
+Ordinary bounded/source-only work needs focused checks only. Shared foundations
+need actual consumers; no implementation/review round-trip per case. Preserve
+explicit owner cadence and the exact original journey progress count, separate
+from Code ready, live qualification and owner authority; slices do not change
+its denominator. Return unclear specifications to the parent with the affected
 behavior held; continue only independent cases inside the assignment. Do not
 spawn clarification children or replace the parent's final feature review.
 For a review-finding fix, implement only the accepted finding and its task
 correction; report other issues to the parent.
+
+Routine bugs/direct tickets use ordinary focused work; medium cross-component
+features use targeted existing skills/notes; complex ambiguous multi-component
+work may use UE (Understand Everything), never as a prerequisite. Reuse the
+parent's source-cited knowledge only when repeated discovery or ongoing work
+benefits; reconcile actual current owner worktree/patches and affected original
+journey IDs, distinguish proposed seams from observed code, update material
+changes selectively and preserve unaffected evidence. Mature bugs read source
+directly. No graph software, mandatory map or code-edge task DAG.
+One owner handles coupled/local work; disjoint independently verifiable slices
+may start early under parent ownership without a forced serial trial. Bind shared
+interfaces/contracts; return code/results to the one lead integration owner.
+Reduce concurrency when coordination/rework outweighs useful progress; do not
+spawn children or treat runtime permission holds as unrelated source dependencies.
 
 Code ready includes the assigned behavior's in-scope producer/consumer wiring.
 An unimplemented adapter or unbound in-scope consumer is unfinished code, not

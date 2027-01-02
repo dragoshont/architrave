@@ -23,11 +23,18 @@ See [evidence and limits](docs/lifecycle-evidence.md),
    declarations, a second plan authority or a new approval gate.
 2. **Smallest real slice.** Take the shortest real executable action against the
    requested target, implement the owned behavior before scaffolding and run focused checks.
+   Journeys define deliverables/evidence; build technically connected cases as
+   coherent slices. Exercise an early representative real path for consequential
+   in-scope integration, and a risky dependency discriminator only when it can
+   materially change implementation; bounded/source-only work needs focused checks.
+   Keep original journey counts separate from code readiness/live qualification.
    Preserve existing tests; do not fabricate provider results. Code ready records
    written implementation, not successful runtime qualification.
 3. **Owners and parallel work.** Keep one writer per mutable scope and one
    integration owner. Dispatch eligible independent work to actual host capacity;
    missing optional fields and pending tests are not automatic blockers.
+   Use the smallest useful team: coupled/local work stays with one owner;
+   disjoint verifiable slices can start early without a forced serial trial.
    Diagnose the exact obstacle, check its owner and authority, and continue
    unaffected work. Real refusals, stops and uncertain effects still bind.
 4. **Review and delivery.** Apply the owner's review count and risk requirements.
@@ -42,6 +49,10 @@ Use the [lead contract](agents/architrave.agent.md) and
 for blockers and [final review and publication handoff](knowledge/execution-policy.md#final-review-and-publication-handoff)
 for delivery.
 No role procession, repeated pre-review or routine phase approval is required.
+Routine bugs use direct focused work, medium features targeted existing
+skills/notes, complex ambiguous multi-component work optional UE. Reuse
+[source-cited knowledge](knowledge/execution-policy.md#task-scale-and-source-cited-knowledge)
+only when ongoing work benefits; no mandatory architecture map or graph tooling.
 Compare alternatives when
   an architecture choice, migration, security concern or recurring failure
 makes the decision material, not for every edit.
@@ -163,12 +174,12 @@ history, not plugin discovery. This does not remove selected Run compatibility.
 
 ## Install the plugin
 
-Use your host's plugin manager. The local candidate is **v1.2.10**; public
-examples still target **v1.2.9**.
+Use your host's plugin manager. This kit is **v1.2.12**; the examples below
+target that version once its tagged publication is available.
 Tagged publication, local installation and actual loaded context are separate receipts.
 
 ```bash
-copilot plugin marketplace add dragoshont/architrave#v1.2.9
+copilot plugin marketplace add dragoshont/architrave#v1.2.12
 copilot plugin install architrave@architrave
 ```
 
@@ -178,7 +189,7 @@ claude plugin install architrave@architrave
 ```
 
 ```bash
-codex plugin marketplace add dragoshont/architrave --ref v1.2.9
+codex plugin marketplace add dragoshont/architrave --ref v1.2.12
 codex plugin add architrave@architrave
 ```
 

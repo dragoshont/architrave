@@ -59,6 +59,29 @@ source-backed findings, valid alternatives and unknowns, no automatic fixes or
 compliance score. Architecture tools enforce only declared supported rules;
 they neither determine business truth nor grant mutation authority.
 
+### Task scale and source-cited knowledge
+
+1. Routine bug or direct ticket: read the relevant source and implement with
+   ordinary focused checks; no architecture map or discovery phase.
+2. Medium cross-component feature: use targeted existing skills and notes,
+   contracts and actual producer/consumer seams, not a new framework.
+3. Complex ambiguous multi-component work: UE (Understand Everything) may help
+   discovery when available and authorized; it is optional, never a prerequisite.
+
+Only repeated discovery or ongoing multi-component work justifies a narrow
+revision-aware advisory map in existing source-cited profile/spec, architecture
+docs or notes. Reuse the optional architecture adapter and selected lifecycle
+state when applicable; neither adoption nor a model is required. Link existing
+seam paths/symbols/interfaces to affected original journey IDs and accepted
+goals/evidence. Distinguish greenfield proposed seams from observed code.
+For WIP, reconcile the actual current owner's worktree/patches with that intent,
+not just main or a stale summary; do not duplicate an owner or expose private inputs.
+Update affected links only on material source/contract/goal changes and preserve
+unaffected evidence. Stale or missing links prompt scoped source inspection,
+not an execution hold. This advisory map cannot grant authority, replace original
+evidence, convert code graph edges into task dependencies or create a graph
+database, mandatory ledger, installed graph software or new check/gate.
+
 ### Active-solving sequence
 
 For unfinished work, use this sequence in the existing task context, not a new
@@ -424,8 +447,14 @@ retrying, rephrasing, rerouting or disguising a real external refusal as a local
 experiment, including by changing model/account/provider/tool/path. Preserve
 UNKNOWN reservations/no-resend and the existing 2-4 outcome milestones.
 
-1. Select one implementation case at a time unless the owner requested parallel
-   implementation. Read its full acceptance and relevant architecture/design
+1. User journeys define deliverables and original evidence; implementation order
+   follows actual technical coupling and dependency-ready coherent slices.
+   Build connected cases together, then validate affected behavior. When
+   consequential integration is in scope, exercise an early representative real
+   path. Exercise a risky dependency discriminator only when it can materially
+   change implementation. Ordinary bounded/source-only work needs focused checks only.
+   Shared foundations need actual consumers; no implementation/review round-trip
+   per case. Preserve explicit owner cadence. Read full acceptance and relevant architecture/design
    contracts (high- and low-level designs when present).
    Analyze the acceptance and implement the behavior before adding test support.
    Exercise the earliest safe producer-to-consumer path, then run focused checks.
@@ -437,6 +466,15 @@ UNKNOWN reservations/no-resend and the existing 2-4 outcome milestones.
    grows while product behavior stays unchanged, return to the case. Mark code ready when implementation is written;
    record checking failures separately. Commit scoped work when authorized,
    without bundling unrelated dirty work or making each case await final review.
+   Keep the exact original journey progress count separate from Code ready, live
+   qualification and owner authority; slices/milestones never change its denominator.
+   Distinguish a genuine producer/consumer dependency from a sequencing preference
+   or runtime authorization hold. In selected lifecycle work, model the actual
+   code producer and consumers through existing tasks/`consumes`; keep live
+   qualification and permission on their affected operations/criteria. Do not
+   make unrelated scoped code await whole-journey qualification; do not add
+   preference edges to `depends_on`. Change scheduling only if representative task modeling
+   cannot express the real dependency, not for a speculative graph.
 2. Investigate discoverable facts directly, settle routine choices by repository
    conventions, and ask only consequential unresolved owner choices. Use a
    bounded read-only sidebar child when technical research genuinely needs its
@@ -460,8 +498,9 @@ UNKNOWN reservations/no-resend and the existing 2-4 outcome milestones.
    architecture, migration, data-loss, security or runtime risk may justify a visible
    tournament within the owner's mandate. Record the decision as a source-linked task correction citing
    its evidence before releasing the hold. Clarification is not another mutable
-   implementation wave. Requested parallel research does not authorize parallel
-   implementation or early delivery.
+   implementation wave. Research delegation does not establish implementation
+   readiness or authorize early delivery; independently eligible source slices
+   may proceed under the existing mandate and ownership.
 3. Select independent review by owner direction and the Verification risk floors.
    Preserve the owner's requested review count, coverage split and host routing.
    When multiple independent reviews are required, give reviewers the same frozen revision
@@ -618,6 +657,11 @@ No second spec ledger, mandatory planning document or keyword quality score.
 
 ## Delegation
 
+Default to the smallest useful team, one owner for coupled/local work. Permit
+genuinely disjoint independently verifiable slices early without a forced serial
+trial. Bind shared interfaces/contracts and retain one lead integration owner;
+handoff by code/results, not excessive messages. Reduce concurrency when
+coordination or rework outweighs useful progress. Existing owner/host limits bind.
 Within the owner's loop, identify independent deliverables and
 whether they can advance concurrently without shared mutable files or a
 dependency between them. Parallel implementation must follow the mandate, not

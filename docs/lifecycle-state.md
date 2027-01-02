@@ -207,6 +207,19 @@ failure. A dependency routes to its existing owner, not a new global gate.
 `runnable_actions` lists all independently eligible scoped actions; `next_action`
 chooses one. The claim transaction still checks ownership and current state.
 
+Model actual technical coupling, not journey display order: a shared code
+producer can be Code ready with unrun live qualification, and consumers can bind
+its selected integrated output through `consumes`. Put genuinely separate live
+qualification/permission work on its actual scoped task or criterion; do not
+make unrelated source consumers depend on it. `depends_on` requires current
+written readiness, not full acceptance or a host grant. It is still a real
+scheduling hold, so do not add sequencing preferences as dependencies.
+Existing task/criterion modeling keeps original journey evidence and counts
+separate from implementation readiness; it does not require a new scheduler.
+Within one task an affected prerequisite can hold implementation; splitting
+actual independently actionable code and runtime work is not permission to
+split away an in-scope outcome or clear a denial.
+
 An existing criterion may receive an `observe_prerequisite` payload:
 
 ```json

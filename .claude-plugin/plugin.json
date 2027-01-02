@@ -1,7 +1,7 @@
 {
   "name": "architrave",
   "description": "Task-driven domain-aware development and read-only application audits, with canonical lifecycle state, bounded host-native collaboration and independent review. No mandatory modeling ceremony.",
-  "version": "1.2.11",
+  "version": "1.2.12",
   "author": {
     "name": "dragoshont"
   },

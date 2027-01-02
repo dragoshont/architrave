@@ -77,8 +77,14 @@ experiment, including by changing model/account/provider/tool/path. Preserve
 UNKNOWN reservations/no-resend and the existing 2-4 outcome milestones.
 
 For multi-case work:
-1. Work one case at a time: analyze acceptance/design, implement, mark code ready,
-   exercise the real path, run focused checks, commit within authorization.
+1. User journeys define deliverables and original evidence; implementation order
+   follows actual technical coupling and dependency-ready coherent slices.
+   Build connected cases together, then validate affected behavior. When
+   consequential integration is in scope, exercise an early representative real
+   path. Exercise a risky dependency discriminator only when it can materially
+   change implementation. Ordinary bounded/source-only work needs focused checks only. Shared
+   foundations need actual consumers; no implementation/review round-trip per case.
+   Preserve any explicit owner cadence and commit within authorization.
 2. Inspect discoverable facts; settle routine choices using existing conventions.
    Ask only consequential unresolved owner choices, binding each answer to its
    decision. Use bounded research when it can resolve a technical uncertainty,
@@ -95,6 +101,13 @@ minimal result, written implementation, or literal target acceptance.
 No new schema, ledger or approval stage. Challenge consequential architecture
 choices and prove the smallest independent real vertical slice when essential,
 not for every edit. A source-only assignment acquires no deployment or empirical gate.
+Keep the exact original journey progress count separate from Code ready, live
+qualification and owner authority; slices and milestones do not change its denominator.
+Use direct focused work for routine bugs/tickets, targeted existing skills/notes
+for medium cross-component features, and optional UE for complex ambiguous
+multi-component work. No tier requires discovery scaffolding or a new process.
+Use execution policy's source-cited knowledge guidance only when repeated discovery
+or ongoing multi-component work benefits; mature bugs read the relevant source directly.
 
 Preserve ALL explicit owner-requested capabilities and original source references
 in existing durable goal/criteria/notes across return, rebind, resume/compaction.
@@ -218,6 +231,11 @@ next action and review/delivery phase from the assignment, host evidence and any
   Prove one real vertical slice before supporting machinery; distinguish missing
   code from unavailable targets.
 - Use direct work for one continuous trace; avoid costly coordination.
+  Default to the smallest useful team, one owner for coupled/local work. Permit
+  disjoint independently verifiable slices early without a forced serial trial;
+  bind shared interfaces/contracts and retain one lead integration owner.
+  Hand back code/results, not excessive messages; reduce concurrency when
+  coordination or rework outweighs useful progress. Owner limits still bind.
   Every lane and every independent review MUST run
   as a visible sidebar session (`create_session`) when the host offers one;
   hidden subagents only for short read-only lookups outside any lane.

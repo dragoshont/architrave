@@ -31,6 +31,8 @@ cto_skill = (root / "skills/architrave-cto/SKILL.md").read_text(encoding="utf-8"
 tournament_skill = (root / "skills/architrave-tournament/SKILL.md").read_text(encoding="utf-8")
 review_skill = (root / "skills/architrave-review/SKILL.md").read_text(encoding="utf-8")
 work_skill = (root / "skills/architrave-work/SKILL.md").read_text(encoding="utf-8")
+architecture_doc = (root / "docs/architecture-integration.md").read_text(encoding="utf-8")
+lifecycle_doc = (root / "docs/lifecycle-state.md").read_text(encoding="utf-8")
 long_programs = (root / "docs/long-programs.md").read_text(encoding="utf-8")
 tournament_agent = (root / "agents/tournament-analyst.agent.md").read_text(encoding="utf-8")
 generator = (root / "scripts/generate-codex-agents.py").read_text(encoding="utf-8")
@@ -212,6 +214,79 @@ def check_producer_continuation():
 
 
 check_producer_continuation()
+
+
+def check_coherent_delivery():
+    routes = {"lead": agent, "policy": execution, "worker": work_skill, "adoption": stanza}
+    cases = {
+        "technical slices preserve original journey outcomes": (
+            agent + execution + work_skill + stanza,
+            ("User journeys define deliverables", "dependency-ready coherent slices",
+             "Shared foundations need actual consumers", "no implementation/review round-trip per case",
+             "original journey progress count", "Code ready", "live qualification", "owner authority",
+             "denominator"),
+            ("Work one case at a time", "Select one implementation case at a time",
+             "Development loop: one case", "follow the parent's development loop one case at a time")),
+        "integration and dependency probes stay proportional": (
+            execution,
+            ("When consequential integration is in scope, exercise an early representative real path",
+             "Exercise a risky dependency discriminator only when it can materially change implementation",
+             "Ordinary bounded/source-only work needs focused checks only"),
+            ("Require a real journey and a dependency discriminator for every source-only task",)),
+        "smallest useful team admits disjoint work early": (
+            agent + execution + work_skill + stanza,
+            ("one owner for coupled/local work", "disjoint independently verifiable slices early",
+             "without a forced serial trial", "shared interfaces/contracts",
+             "one lead integration owner", "code/results", "reduce concurrency"),
+            ("Run a serial trial before any disjoint implementation", "Fill every worker slot")),
+        "three levels remain proportional and UE optional": (
+            execution,
+            ("Routine bug or direct ticket", "Medium cross-component feature",
+             "Complex ambiguous multi-component work", "UE (Understand Everything)",
+             "optional, never a prerequisite"),
+            ("Require UE before every feature",)),
+        "revision-aware knowledge is advisory and source-cited": (
+            execution + architecture_doc,
+            ("revision-aware advisory map", "existing", "source-cited",
+             "seam paths/symbols/interfaces", "original journey IDs",
+             "accepted goals/evidence", "greenfield", "observed code",
+             "current owner's worktree/patches", "material", "preserve unaffected evidence"),
+            ("Install a graph database before source work", "Convert every code edge into a task dependency")),
+        "source modeling does not inherit whole-journey qualification": (
+            execution + lifecycle_doc,
+            ("sequencing preference", "runtime authorization hold", "existing tasks/`consumes`",
+             "do not add preference edges to `depends_on`",
+             "not full acceptance or a host grant", "splitting actual independently actionable code and runtime work",
+             "not permission to split away an in-scope outcome or clear a denial"),
+            ("Require whole-journey live success before any source consumer",)),
+        "practical architecture follow-up remains real and optional": (
+            architecture_doc + roadmap,
+            ("real upcoming backlog changes", "ordinary source", "synthetic", "not a primary backlog task",
+             "no new live coverage"),
+            ("Create a synthetic primary backlog task for ongoing discovery",)),
+    }
+    for route, text in routes.items():
+        cases[route + " rejects serial-case ritual"] = (
+            text, ("connected cases together",),
+            ("Work one case at a time", "Select one implementation case at a time",
+             "Development loop: one case", "follow the parent's development loop one case at a time"))
+        cases[route + " does not force a probe pair"] = (
+            text, ("Ordinary bounded/source-only work needs focused checks only",),
+            ("with an early representative real journey and a difficult dependency discriminator",))
+    for name, (text, required, forbidden) in cases.items():
+        if not scenario_supported(text.lower(), tuple(p.lower() for p in required),
+                                  tuple(p.lower() for p in forbidden)):
+            raise SystemExit(f"coherent delivery source control failed: {name}")
+        for phrase in forbidden:
+            if scenario_supported((text + "\n" + phrase).lower(),
+                                  tuple(p.lower() for p in required), tuple(p.lower() for p in forbidden)):
+                raise SystemExit(f"coherent delivery contradiction control failed: {name}")
+    print("coherent delivery source controls passed; not native-agent adherence or live acceptance")
+
+
+check_coherent_delivery()
+if sys.argv[1:] == ["--coherent-delivery"]:
+    raise SystemExit(0)
 if sys.argv[1:] == ["--producer-continuation"]:
     raise SystemExit(0)
 
@@ -593,7 +668,7 @@ required = {
     "policy preserves denial while independent review runs": (execution, "A paid-action denial holds that action, not permitted independent metadata/source review"),
     "lead foregrounds development loop": (agent, "## Development loop"),
     "lead honors owner loop corrections": (agent, "explicit owner changes take precedence"),
-    "policy one implementation case": (execution, "Select one implementation case at a time"),
+    "policy coherent implementation slices": (execution, "dependency-ready coherent slices"),
     "policy grounded case design": (execution, "high- and low-level designs when present"),
     "policy authorized scoped commits": (execution, "Commit scoped work when authorized"),
     "policy unknown specification child": (execution, "bounded read-only sidebar child"),
@@ -656,7 +731,7 @@ required = {
     "adopted board boundary": (stanza, "Use a board on request or for needed evidence"),
     "policy task-scoped final review": (execution, "review count, coverage split and host routing"),
     "policy resumes loop phase": (execution, "At every resumption, recover that loop"),
-    "adopted development loop": (stanza, "Development loop: one case"),
+    "adopted development loop": (stanza, "Development loop: dependency-ready coherent slices"),
     "skill routes development loop": (lead_skill, "**Development loop**"),
     "skill prohibits extra approval stages": (lead_skill, "Never add approval stages for authorized work"),
     "skill preserves real stops and permissions": (lead_skill, "Honor host permissions, stops and scoped grants"),
@@ -1180,7 +1255,7 @@ precaution_scenarios = {
         ("Release the hold once research returns",)),
     "parallel research preserves implementation and delivery boundaries": (
         execution,
-        ("Requested parallel research does not authorize parallel implementation or early delivery",
+        ("Research delegation does not establish implementation readiness or authorize early delivery",
          "Parallel implementation must follow the mandate"),
         ("Research delegation marks the affected case code ready",)),
     "review and deployment settings stay task-specific": (

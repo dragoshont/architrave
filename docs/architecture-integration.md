@@ -35,6 +35,23 @@ Normal backend configuration continues to identify architecture documents and
 contracts through `backend.architectureDocs` / `backend.contracts`; this explicit
 optional command introduces no mandatory configuration or second authoring store.
 
+## Optional ongoing knowledge
+
+For repeated discovery or ongoing multi-component work, reuse existing
+source-cited architecture/profile/spec or notes as a narrow revision-aware
+advisory map. Link seam paths/symbols/interfaces, accepted goals/evidence and
+affected original journey IDs; distinguish greenfield proposals from observed
+code. Reconcile current owner worktree/patches, not just a stale main index.
+Refresh affected links on material changes and retain unaffected evidence.
+Mature bug fixes read source directly; no map prerequisite, graph database,
+graph software, extra ledger or code-graph-to-task-DAG conversion.
+
+The next practical #88 follow-up should use real upcoming backlog changes to
+compare useful context and actual delivery against the ordinary source workflow.
+The existing synthetic fixture remains parser/conformance regression evidence,
+not a primary backlog task or new live coverage. Missing tools or declined
+optional discovery leave ordinary source work runnable.
+
 ## Real parser and restricted execution
 
 Pinned parser/model API: **Structurizr DSL/core 5.0.2**, obtained from the official
